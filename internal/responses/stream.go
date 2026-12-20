@@ -44,12 +44,14 @@ type outputTextPart struct {
 }
 
 type functionCallItem struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Status    string `json:"status"`
-	CallID    string `json:"call_id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	ID        string  `json:"id"`
+	Type      string  `json:"type"`
+	Status    string  `json:"status"`
+	CallID    string  `json:"call_id"`
+	Name      string  `json:"name"`
+	Namespace string  `json:"namespace,omitempty"`
+	Arguments *string `json:"arguments,omitempty"`
+	Input     *string `json:"input,omitempty"`
 }
 
 type responseLifecycleEvent struct {
@@ -100,15 +102,6 @@ type functionCallArgsDeltaEvent struct {
 	Delta          string `json:"delta"`
 }
 
-type functionCallArgsDoneEvent struct {
-	Type           string `json:"type"`
-	SequenceNumber int    `json:"sequence_number"`
-	ItemID         string `json:"item_id"`
-	OutputIndex    int    `json:"output_index"`
-	Name           string `json:"name"`
-	Arguments      string `json:"arguments"`
-}
-
 func completedMessageItem(id, text string) messageItem {
 	return messageItem{
 		ID:     id,
@@ -126,14 +119,13 @@ func completedMessageItem(id, text string) messageItem {
 }
 
 func completedFunctionCallItem(id string, call turn.Call) functionCallItem {
-	return functionCallItem{
-		ID:        id,
-		Type:      "function_call",
-		Status:    "completed",
-		CallID:    call.ID,
-		Name:      call.Name,
-		Arguments: call.Arguments,
+	item := functionCallItem{ID: id, Type: "function_call", Status: "completed", CallID: call.ID, Name: call.Name, Namespace: call.Namespace, Arguments: &call.Arguments}
+	if call.Custom {
+		item.Type = "custom_tool_call"
+		item.Arguments = nil
+		item.Input = &call.Arguments
 	}
+	return item
 }
 
 func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session string, turnReq turn.Request) {
@@ -374,41 +366,29 @@ func (s *sseStream) emitCall(call turn.Call) error {
 	s.nextOutputIndex++
 	itemID := newID("fc")
 
+	first := call
+	first.Arguments = ""
+	pending := completedFunctionCallItem(itemID, first)
+	pending.Status = "in_progress"
 	if err := s.send("response.output_item.added", outputItemEvent{
-		Type:           "response.output_item.added",
-		SequenceNumber: s.seq,
-		OutputIndex:    idx,
-		Item: functionCallItem{
-			ID:        itemID,
-			Type:      "function_call",
-			Status:    "in_progress",
-			CallID:    call.ID,
-			Name:      call.Name,
-			Arguments: "",
-		},
+		Type: "response.output_item.added", SequenceNumber: s.seq, OutputIndex: idx, Item: pending,
 	}); err != nil {
 		return err
 	}
-
+	kind, field := "response.function_call_arguments", "arguments"
+	if call.Custom {
+		kind, field = "response.custom_tool_call_input", "input"
+	}
 	if call.Arguments != "" {
-		if err := s.send("response.function_call_arguments.delta", functionCallArgsDeltaEvent{
-			Type:           "response.function_call_arguments.delta",
-			SequenceNumber: s.seq,
-			ItemID:         itemID,
-			OutputIndex:    idx,
-			Delta:          call.Arguments,
+		if err := s.send(kind+".delta", functionCallArgsDeltaEvent{
+			Type: kind + ".delta", SequenceNumber: s.seq, ItemID: itemID, OutputIndex: idx, Delta: call.Arguments,
 		}); err != nil {
 			return err
 		}
 	}
-
-	if err := s.send("response.function_call_arguments.done", functionCallArgsDoneEvent{
-		Type:           "response.function_call_arguments.done",
-		SequenceNumber: s.seq,
-		ItemID:         itemID,
-		OutputIndex:    idx,
-		Name:           call.Name,
-		Arguments:      call.Arguments,
+	if err := s.send(kind+".done", map[string]any{
+		"type": kind + ".done", "sequence_number": s.seq, "item_id": itemID,
+		"output_index": idx, "name": call.Name, field: call.Arguments,
 	}); err != nil {
 		return err
 	}
