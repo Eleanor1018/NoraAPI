@@ -356,138 +356,144 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
       </div>
 
       <Dialog
-        open={createOpen}
+        open={createOpen || issuedKey !== null}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && !isCreating) setCreateOpen(false)
+          if (nextOpen) return
+          if (issuedKey) {
+            handleCloseIssued()
+            return
+          }
+          if (!isCreating) setCreateOpen(false)
         }}
       >
-        <DialogContent showCloseButton={!isCreating} className="max-h-[85svh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>新建密钥</DialogTitle>
-            <DialogDescription className="sr-only">创建平台密钥</DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleCreateSubmit} className="space-y-4" noValidate>
-            <div className="space-y-1.5">
-              <label htmlFor="key-name" className="text-sm font-medium">
-                名称
-              </label>
-              <Input
-                id="key-name"
-                value={keyName}
-                onChange={(event) => {
-                  setKeyName(event.target.value)
-                  if (createError) setCreateError(null)
-                }}
-                placeholder="例如 Mac"
-                maxLength={128}
-                autoComplete="off"
-                disabled={isCreating}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="key-seat" className="text-sm font-medium">
-                席位
-              </label>
-              <Select
-                value={seatId}
-                onValueChange={(value) => {
-                  setSeatId(value)
-                  if (createError) setCreateError(null)
-                }}
-                disabled={isCreating || seats.length === 0}
-              >
-                <SelectTrigger id="key-seat" aria-label="席位" className="w-full font-mono">
-                  <SelectValue placeholder={seats.length === 0 ? '请先新建席位' : '选择席位'} />
-                </SelectTrigger>
-                <SelectContent>
-                  {seats.map((seat) => (
-                    <SelectItem key={seat.id} value={seat.id} className="font-mono">
-                      {seat.id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {createError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {createError}
-              </p>
-            ) : null}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCreateOpen(false)}
-                disabled={isCreating}
-              >
-                取消
-              </Button>
-              <Button
-                type="submit"
-                disabled={isCreating || !keyName.trim() || !seatId.trim()}
-              >
-                {isCreating ? '创建中…' : '创建'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={issuedKey !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) handleCloseIssued()
-        }}
-      >
-        <DialogContent className="max-h-[85svh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>密钥已创建</DialogTitle>
-            <DialogDescription className="sr-only">新创建的密钥内容</DialogDescription>
-          </DialogHeader>
-
+        <DialogContent
+          showCloseButton={issuedKey !== null || !isCreating}
+          className="max-h-[85svh] overflow-y-auto"
+        >
           {issuedKey ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-                <AlertTriangle className="size-4 shrink-0" />
-                <span>仅显示一次，关闭后无法再次查看</span>
+            <>
+              <DialogHeader>
+                <DialogTitle>密钥已创建</DialogTitle>
+                <DialogDescription className="sr-only">新创建的密钥内容</DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <span>仅显示一次，关闭后无法再次查看</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>
+                    名称 <strong className="font-medium text-foreground">{issuedKey.name}</strong>
+                  </span>
+                  <span>
+                    席位{' '}
+                    <strong className="font-mono font-medium text-foreground">
+                      {issuedKey.seat}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 rounded-md border border-border bg-muted/50 p-2.5">
+                  <code className="min-w-0 flex-1 break-all select-all font-mono text-xs text-foreground">
+                    {issuedKey.key}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyIssued}
+                    className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
+                  >
+                    {copiedIssued ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copiedIssued ? '已复制' : '复制'}
+                  </Button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span>
-                  名称 <strong className="font-medium text-foreground">{issuedKey.name}</strong>
-                </span>
-                <span>
-                  席位 <strong className="font-mono font-medium text-foreground">{issuedKey.seat}</strong>
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 rounded-md border border-border bg-muted/50 p-2.5">
-                <code className="min-w-0 flex-1 break-all select-all font-mono text-xs text-foreground">
-                  {issuedKey.key}
-                </code>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopyIssued}
-                  className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
-                >
-                  {copiedIssued ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                  {copiedIssued ? '已复制' : '复制'}
+              <DialogFooter>
+                <Button type="button" onClick={handleCloseIssued}>
+                  完成
                 </Button>
-              </div>
-            </div>
-          ) : null}
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>新建密钥</DialogTitle>
+                <DialogDescription className="sr-only">创建平台密钥</DialogDescription>
+              </DialogHeader>
 
-          <DialogFooter>
-            <Button type="button" onClick={handleCloseIssued}>
-              完成
-            </Button>
-          </DialogFooter>
+              <form onSubmit={handleCreateSubmit} className="space-y-4" noValidate>
+                <div className="space-y-1.5">
+                  <label htmlFor="key-name" className="text-sm font-medium">
+                    名称
+                  </label>
+                  <Input
+                    id="key-name"
+                    value={keyName}
+                    onChange={(event) => {
+                      setKeyName(event.target.value)
+                      if (createError) setCreateError(null)
+                    }}
+                    placeholder="例如 Mac"
+                    maxLength={128}
+                    autoComplete="off"
+                    disabled={isCreating}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="key-seat" className="text-sm font-medium">
+                    席位
+                  </label>
+                  <Select
+                    value={seatId}
+                    onValueChange={(value) => {
+                      setSeatId(value)
+                      if (createError) setCreateError(null)
+                    }}
+                    disabled={isCreating || seats.length === 0}
+                  >
+                    <SelectTrigger id="key-seat" aria-label="席位" className="w-full font-mono">
+                      <SelectValue placeholder={seats.length === 0 ? '请先新建席位' : '选择席位'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {seats.map((seat) => (
+                        <SelectItem key={seat.id} value={seat.id} className="font-mono">
+                          {seat.id}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {createError ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {createError}
+                  </p>
+                ) : null}
+
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setCreateOpen(false)}
+                    disabled={isCreating}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={isCreating || !keyName.trim() || !seatId.trim()}
+                  >
+                    {isCreating ? '创建中…' : '创建'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 

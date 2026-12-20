@@ -170,7 +170,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   const runnerId = `e2e-runner-${suffix}`
   const dialog = page.getByRole('dialog')
 
-  await page.getByRole('button', { name: /^席位/ }).click()
+  await page.getByRole('button', { name: /^席位\s*\d+$/ }).click()
   await expect(page).toHaveURL(/seats/)
   await button('新建席位').click()
   await expect(dialog.getByRole('heading', { name: '新建席位' })).toBeVisible()
@@ -183,7 +183,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(seatRow).toBeVisible()
   await expect(seatRow).toContainText(/0\s*\/\s*3/)
 
-  await page.getByRole('button', { name: /^密钥/ }).click()
+  await page.getByRole('button', { name: /^密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
   await button('新建密钥').click()
   await expect(dialog.getByRole('heading', { name: '新建密钥' })).toBeVisible()
@@ -212,7 +212,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(keyRow).toContainText('有效')
   await expect(page.locator('body')).not.toContainText(issuedSecret)
 
-  await page.getByRole('button', { name: /^工作实例/ }).click()
+  await page.getByRole('button', { name: /^工作实例\s*\d+$/ }).click()
   await expect(page).toHaveURL(/workers/)
   await button('添加后端').click()
   await expect(dialog.getByRole('heading', { name: '添加后端' })).toBeVisible()
@@ -248,7 +248,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(runnerRow).toContainText(seatId)
   await expect(page.locator('body')).not.toContainText(runnerSecret)
 
-  await page.getByRole('button', { name: /^密钥/ }).click()
+  await page.getByRole('button', { name: /^密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
   await expect(keyRow).toBeVisible()
   await keyRow.getByRole('button', { name: '吊销', exact: true }).click()
