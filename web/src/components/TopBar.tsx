@@ -1,6 +1,5 @@
 import { LogOut, RefreshCw, Timer } from 'lucide-react'
-import { BrandMark } from '@/components/BrandMark'
-import { Badge } from '@/components/ui/badge'
+import { Header } from '@/components/layout/header'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -19,6 +18,7 @@ import { formatClockTime, formatSyncRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface TopBarProps {
+  title?: string
   lastSyncedAt: Date | null
   nowMs: number
   isRefreshing: boolean
@@ -30,13 +30,14 @@ interface TopBarProps {
 }
 
 const POLL_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: '5000', label: '每 5 秒' },
-  { value: '10000', label: '每 10 秒' },
-  { value: '30000', label: '每 30 秒' },
-  { value: '0', label: '暂停自动' },
+  { value: '5000', label: '5 秒' },
+  { value: '10000', label: '10 秒' },
+  { value: '30000', label: '30 秒' },
+  { value: '0', label: '手动' },
 ]
 
 export function TopBar({
+  title = '总览',
   lastSyncedAt,
   nowMs,
   isRefreshing,
@@ -47,121 +48,99 @@ export function TopBar({
   onSignOut,
 }: TopBarProps) {
   const syncLabel = isRefreshing
-    ? '同步中…'
+    ? '同步中'
     : hasError
       ? '同步异常'
       : formatSyncRelative(lastSyncedAt, nowMs)
 
   return (
-    <header className="sticky top-0 z-30 border-b border-outline-variant/65 bg-surface/88 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-        <div className="flex min-w-0 items-center gap-3">
-          <BrandMark size="sm" />
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-base font-semibold tracking-tight text-on-surface">
-              NoraAPI
-            </span>
-            <Badge variant="default" className="hidden sm:inline-flex">
-              控制面
-            </Badge>
-          </div>
-        </div>
+    <Header fixed className="bg-background border-b">
+      <h1 className="truncate text-sm font-semibold sm:text-base">{title}</h1>
 
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div
-                className={cn(
-                  'hidden items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium tabular-nums md:inline-flex',
-                  hasError
-                    ? 'bg-error-container text-on-error-container'
-                    : 'bg-surface-container text-on-surface-variant',
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'h-2 w-2 rounded-full',
-                    hasError
-                      ? 'bg-error'
-                      : isRefreshing
-                        ? 'animate-pulse bg-info'
-                        : 'bg-success',
-                  )}
-                />
-                <span>{syncLabel}</span>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>
-              最近成功同步时间：{formatClockTime(lastSyncedAt)}
-            </TooltipContent>
-          </Tooltip>
-
-          <Select
-            value={String(pollIntervalMs)}
-            onValueChange={(value) => {
-              const numeric = Number(value)
-              if (
-                numeric === 5000 ||
-                numeric === 10000 ||
-                numeric === 30000 ||
-                numeric === 0
-              ) {
-                onPollIntervalChange(numeric)
-              }
-            }}
-          >
-            <SelectTrigger
-              aria-label="自动刷新间隔"
-              className="h-9 w-[108px] bg-surface-container-low/80 px-3 sm:w-[116px]"
+      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div
+              className={cn(
+                'hidden items-center gap-1.5 px-2 text-xs tabular-nums md:inline-flex',
+                hasError ? 'text-destructive' : 'text-muted-foreground',
+              )}
             >
-              <span className="flex items-center gap-1.5 truncate">
-                <Timer className="h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
-                <SelectValue />
-              </span>
-            </SelectTrigger>
-            <SelectContent align="end">
-              {POLL_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-2 rounded-full',
+                  hasError
+                    ? 'bg-destructive'
+                    : isRefreshing
+                      ? 'animate-pulse bg-amber-500'
+                      : 'bg-emerald-500',
+                )}
+              />
+              <span>{syncLabel}</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>{formatClockTime(lastSyncedAt)}</TooltipContent>
+        </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onRefresh}
-                disabled={isRefreshing}
-                aria-label="立即刷新网关状态"
-                className="h-9 px-3 sm:px-3.5"
-              >
-                <RefreshCw
-                  className={cn('h-3.5 w-3.5', isRefreshing && 'animate-spin')}
-                />
-                <span className="hidden sm:inline">刷新</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              立即刷新（最近同步 {formatClockTime(lastSyncedAt)}）
-            </TooltipContent>
-          </Tooltip>
-
-          <Button
-            variant="tonal"
+        <Select
+          value={String(pollIntervalMs)}
+          onValueChange={(value) => {
+            const numeric = Number(value)
+            if (
+              numeric === 5000 ||
+              numeric === 10000 ||
+              numeric === 30000 ||
+              numeric === 0
+            ) {
+              onPollIntervalChange(numeric)
+            }
+          }}
+        >
+          <SelectTrigger
             size="sm"
-            onClick={onSignOut}
-            aria-label="退出登录并清除内存令牌"
-            className="h-9 px-3 sm:px-3.5"
+            aria-label="自动刷新间隔"
+            className="w-[88px] text-xs sm:w-[96px]"
           >
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">退出登录</span>
-          </Button>
-        </div>
+            <span className="flex items-center gap-1.5 truncate">
+              <Timer className="size-3.5 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </span>
+          </SelectTrigger>
+          <SelectContent align="end">
+            {POLL_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRefresh}
+          disabled={isRefreshing}
+          aria-label="刷新"
+          className="px-2.5"
+        >
+          <RefreshCw
+            className={cn('size-3.5', isRefreshing && 'animate-spin')}
+          />
+          <span className="hidden sm:inline">刷新</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onSignOut}
+          aria-label="退出登录"
+          className="px-2.5"
+        >
+          <LogOut className="size-3.5" />
+          <span className="hidden sm:inline">退出登录</span>
+        </Button>
       </div>
-    </header>
+    </Header>
   )
 }
