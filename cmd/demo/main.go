@@ -1,0 +1,67 @@
+// Command demo starts the real gateway with loopback-only simulated CLI workers.
+// It cannot read CLI credentials or contact upstream services.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/gateway"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
+)
+
+type echo string
+
+func (id echo) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
+	for _, part := range []string{"NoraAPI ", string(id), " · ", "offline demo"} {
+		if err := emit(turn.Event{Delta: part}); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return nil
+}
+func main() {
+	var entries []string
+	for _, env := range []string{"DEMO_OPERATOR", "DEMO_CLIENT", "DEMO_BACKEND_0", "DEMO_BACKEND_1"} {
+		if err := os.Setenv(env, rand.Text()+rand.Text()); err != nil {
+			log.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		id := fmt.Sprintf("demo-codex-%d", i)
+		env := fmt.Sprintf("DEMO_BACKEND_%d", i)
+		identity := worker.Identity{ID: id, Model: "demo", Seat: "demo-seat"}
+		server := httptest.NewServer(worker.Handler(identity, os.Getenv(env), echo(id)))
+		defer server.Close()
+		entries = append(entries, fmt.Sprintf(`{"id":%q,"model":"demo","seat":"demo-seat","url":%q,"secret_env":%q}`, id, server.URL, env))
+	}
+	g, err := gateway.Load(strings.NewReader(`{"admin_env":"DEMO_OPERATOR","queue_limit":8,"wait_seconds":10,
+ "seats":[{"id":"demo-seat","capacity":1,"key_env":"DEMO_CLIENT"}],"workers":[` + strings.Join(entries, ",") + `]}`))
+	if err != nil {
+		log.Fatal(err)
+	}
+	g.Monitor(context.Background())
+	root, err := os.OpenRoot("web/dist")
+	if err != nil {
+		log.Fatal("build web/dist first")
+	}
+	defer root.Close()
+	fmt.Println("Offline demo at http://127.0.0.1:8181/admin/")
+	fmt.Println("Operator:", os.Getenv("DEMO_OPERATOR"))
+	fmt.Println("Client:", os.Getenv("DEMO_CLIENT"))
+	server := http.Server{Addr: "127.0.0.1:8181", Handler: g.Handler(root.FS()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	log.Fatal(server.ListenAndServe())
+}
