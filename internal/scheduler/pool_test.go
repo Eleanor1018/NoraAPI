@@ -224,3 +224,39 @@ func TestPendingNotRoutable(t *testing.T) {
 		t.Fatal("route not available")
 	}
 }
+
+// A throttled replica must not prevent waiting for another in-flight slot.
+func TestRateLimitAndSaturation(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 2}}, []Worker{
+		{ID: "limited", Seat: "s", Model: "m", Kind: API, RPM: 1},
+		{ID: "free", Seat: "s", Model: "m", Kind: API},
+	}, 2, time.Second)
+	if err := p.Run(t.Context(), "s", "m", "", accept); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	err := p.Run(t.Context(), "s", "m", "", func(id string) error {
+		if id != "free" {
+			t.Fatal(id)
+		}
+		go func() { done <- p.Run(t.Context(), "s", "m", "", accept) }()
+		for deadline := time.Now().Add(time.Second); p.Status().Queued < 1; {
+			select {
+			case err := <-done:
+				t.Fatalf("rejected: %v", err)
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("never queued")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

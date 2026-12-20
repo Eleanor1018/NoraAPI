@@ -210,7 +210,7 @@ func (p *Pool) try(t *ticket) bool {
 	}
 	preferred, _ := p.affinity.Peek(t.thread)
 	var best *Worker
-	available, throttled := false, false
+	available, throttled, saturated := false, false, false
 	now := time.Now()
 	for _, w := range workers {
 		if !w.Healthy || w.Draining {
@@ -218,6 +218,7 @@ func (p *Pool) try(t *ticket) bool {
 		}
 		available = true
 		if w.Busy {
+			saturated = true
 			continue
 		}
 		if limiter := p.rates[w.ID]; limiter != nil && limiter.TokensAt(now) < 1 {
@@ -237,7 +238,7 @@ func (p *Pool) try(t *ticket) bool {
 		return true
 	}
 	// A refill alone cannot wake the capacity queue. Signal backpressure now.
-	if best == nil && throttled {
+	if best == nil && throttled && !saturated {
 		t.err = turn.ErrBusy
 		return true
 	}
