@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
@@ -19,6 +21,7 @@ import (
 
 type Store struct {
 	db      *sql.DB
+	conn    *sql.Conn
 	box     cipher.AEAD
 	kind    string
 	version int64
@@ -68,15 +71,69 @@ func Open(ctx context.Context, path, postgres, master string) (*Store, []byte, e
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, box: box, kind: kind}
+	// A pinned connection owns the lock for its entire lifetime. Never let
+	// database/sql silently reconnect a process with stale authorization state.
+	s.conn, err = db.Conn(ctx)
+	if err != nil || !s.acquire(ctx) {
+		s.Close()
+		return nil, nil, errors.New("cannot acquire control database: check access or stop the other gateway")
+	}
 	data, err := s.read(ctx)
 	if err != nil {
-		db.Close()
+		s.Close()
 		return nil, nil, errors.New("cannot open state database: check connectivity, permissions and master key")
 	}
 	return s, data, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) acquire(ctx context.Context) bool {
+	if s.kind == "postgres" {
+		var held bool
+		return s.conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(1313821249, 1)").Scan(&held) == nil && held
+	}
+	// Force the exclusive lock now, including on an existing database.
+	if _, err := s.conn.ExecContext(ctx, "PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		return false
+	}
+	if _, err := s.conn.ExecContext(ctx, "BEGIN EXCLUSIVE"); err != nil {
+		return false
+	}
+	_, err := s.conn.ExecContext(ctx, "COMMIT")
+	return err == nil
+}
+
+func (s *Store) Close() error {
+	if s.conn != nil {
+		_ = s.conn.Close()
+	}
+	return s.db.Close()
+}
+
+// Monitor stops a PostgreSQL gateway when the session holding its lock dies.
+// A restart must reload the latest control snapshot and acquire a new lock.
+func (s *Store) Monitor(ctx context.Context, lost func()) {
+	if s.kind != "postgres" {
+		return
+	}
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := s.conn.PingContext(probe)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					lost()
+				}
+				return
+			}
+		}
+	}
+}
 func (s *Store) Kind() string {
 	if s == nil {
 		return "memory"
@@ -87,12 +144,12 @@ func (s *Store) Kind() string {
 func domain(rev int64) []byte { return []byte(fmt.Sprintf("nora-control/v1/%d", rev)) }
 
 func (s *Store) read(ctx context.Context) ([]byte, error) {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS nora_control (
+	if _, err := s.conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS nora_control (
 		id INTEGER PRIMARY KEY CHECK(id=1), revision BIGINT NOT NULL, payload BYTEA NOT NULL)`); err != nil {
 		return nil, err
 	}
 	var sealed []byte
-	err := s.db.QueryRowContext(ctx, "SELECT revision,payload FROM nora_control WHERE id=1").Scan(&s.version, &sealed)
+	err := s.conn.QueryRowContext(ctx, "SELECT revision,payload FROM nora_control WHERE id=1").Scan(&s.version, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err = s.Save(ctx, []byte("{}")); err != nil {
 			return nil, err
@@ -117,15 +174,26 @@ func (s *Store) Save(ctx context.Context, data []byte) error {
 	var result sql.Result
 	var err error
 	if s.version == 0 {
-		result, err = s.db.ExecContext(ctx, "INSERT INTO nora_control (id,revision,payload) VALUES(1,$1,$2)", next, blob)
+		result, err = s.conn.ExecContext(ctx, "INSERT INTO nora_control (id,revision,payload) VALUES(1,$1,$2)", next, blob)
 	} else {
-		result, err = s.db.ExecContext(ctx, "UPDATE nora_control SET revision=$1,payload=$2 WHERE id=1 AND revision=$3", next, blob, s.version)
+		result, err = s.conn.ExecContext(ctx, "UPDATE nora_control SET revision=$1,payload=$2 WHERE id=1 AND revision=$3", next, blob, s.version)
+	}
+	if err == nil {
+		var count int64
+		count, err = result.RowsAffected()
+		if err == nil && count != 1 {
+			return errors.New("state changed outside this gateway")
+		}
 	}
 	if err != nil {
-		return errors.New("state write failed")
-	}
-	if count, err := result.RowsAffected(); err != nil || count != 1 {
-		return errors.New("state changed outside this gateway")
+		// A lost acknowledgement does not imply rollback. Only accept the
+		// exact ciphertext issued for this revision, never another writer's.
+		verify, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		var saved []byte
+		if s.conn.QueryRowContext(verify, "SELECT payload FROM nora_control WHERE id=1 AND revision=$1", next).Scan(&saved) != nil || !bytes.Equal(saved, blob) {
+			return errors.New("state write failed")
+		}
 	}
 	s.version = next
 	return nil

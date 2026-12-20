@@ -35,6 +35,10 @@ func main() {
 			log.Fatal(err)
 		}
 		defer db.Close()
+		go db.Monitor(ctx, func() {
+			log.Print("control database session lost, stopping gateway")
+			stop()
+		})
 	}
 	g, err := gateway.LoadState(file, db, data)
 	file.Close()

@@ -33,19 +33,15 @@ func testStore(t *testing.T, path, dsn string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := Open(ctx, path, dsn, key)
-	if err != nil {
-		t.Fatal(err)
+	if second, _, err := Open(ctx, path, dsn, key); err == nil {
+		second.Close()
+		t.Fatal("two active gateways could serve stale keys")
 	}
-	defer second.Close()
 	data := []byte(`{"token":"vendor-secret"}`)
 	if err = first.Save(ctx, data); err != nil {
 		t.Fatal(err)
 	}
 	first.Close()
-	if second.Save(ctx, []byte("{}")) == nil {
-		t.Fatal("stale writer clobbered state")
-	}
 	if _, _, err := Open(ctx, path, dsn, strings.Repeat("02", 32)); err == nil {
 		t.Fatal("wrong key accepted")
 	}
