@@ -6,6 +6,10 @@ NoraAPI 让本地编程助手通过平台 API Key 和 Base URL 访问所属席�
 
 [架构 RFC](docs/architecture.md) · [部署与运维](deploy/README.md) · [管理 API](docs/control-plane.md) · [管理台组件来源](web/THIRD_PARTY.md)
 
+![NoraAPI 控制台，使用本机模拟 Worker](docs/images/console.png)
+
+[移动端](docs/images/mobile.png) · [登录](docs/images/login.png) · [席位](docs/images/seats.png)
+
 ## 本地演示
 
 需要 Go 1.25+ 和 Node.js 24。以下命令启动真实网关和两个回环模拟 Worker，使用一次性演示密钥，无需订阅。
@@ -16,7 +20,7 @@ npm run build --prefix web
 go run ./cmd/demo
 ```
 
-打开 [本地管理台](http://127.0.0.1:8181/admin/)，输入终端输出的 Operator 值。使用 Client 值测试 SSE。两个实例共用一个并发名额。可以排空其中一个实例，再发请求观察调度结果。
+打开 [本地管理台](http://127.0.0.1:8181/admin/)，输入终端输出的 Operator 值。将终端输出的 Client 值设为 NORA_DEMO_CLIENT 后测试 SSE。两个实例共用一个并发名额。可以排空其中一个实例，再发请求观察调度结果。
 
 ```sh
 curl -N http://127.0.0.1:8181/v1/responses \
@@ -25,7 +29,7 @@ curl -N http://127.0.0.1:8181/v1/responses \
   -d '{"model":"demo","input":"hello","stream":true}'
 ```
 
-将终端的 Client 值设置为 NORA_DEMO_CLIENT 后执行上面的命令。真实 CLI 的配置见[部署说明](deploy/README.md)。
+真实 CLI 的配置见[部署说明](deploy/README.md)。
 
 ## 请求路径
 
