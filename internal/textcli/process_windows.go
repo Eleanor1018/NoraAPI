@@ -1,8 +1,20 @@
 package textcli
 
-import "os/exec"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
 
-// cmd/runner already owns the process tree via a Windows Job.
+	"github.com/Eleanor1018/NoraAPI/internal/clijob"
+)
+
 func isolate(cmd *exec.Cmd) {
-	cmd.Env = append(cmd.Env, "USERPROFILE="+cmd.Dir, "TEMP="+cmd.Dir, "TMP="+cmd.Dir)
+	home := filepath.Dir(cmd.Dir)
+	cmd.Env = append(cmd.Env, "USERPROFILE="+home, "TEMP="+home, "TMP="+home, "APPDATA="+filepath.Join(home, "Roaming"), "LOCALAPPDATA="+filepath.Join(home, "Local"))
+	for _, k := range []string{"SystemRoot", "ComSpec", "PATHEXT"} {
+		if v := os.Getenv(k); v != "" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	clijob.Supervise(cmd)
 }

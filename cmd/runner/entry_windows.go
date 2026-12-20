@@ -1,8 +1,8 @@
 package main
 
-import "github.com/Eleanor1018/NoraAPI/internal/codex"
+import "github.com/Eleanor1018/NoraAPI/internal/clijob"
 
 func main() {
-	codex.EnterJob()
+	clijob.EnterJob()
 	run()
 }

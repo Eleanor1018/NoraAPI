@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/clijob"
 	"golang.org/x/sys/windows"
 )
 
 func TestMain(m *testing.M) {
-	EnterJob()
+	clijob.EnterJob()
 	// The fixture is a copy of this test binary named codex.exe.
 	if len(os.Args) == 2 && os.Args[1] == "job-fixture" {
 		fmt.Println(os.Getpid())

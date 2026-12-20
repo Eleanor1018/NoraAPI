@@ -3,12 +3,13 @@ package codex
 import (
 	"context"
 	"errors"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
 	"unsafe"
+
+	"github.com/Eleanor1018/NoraAPI/internal/clijob"
 
 	"golang.org/x/sys/windows"
 )
@@ -68,45 +69,12 @@ func lockDirectory(dir string) (*os.File, error) {
 	return os.NewFile(uintptr(h), name), nil
 }
 
-const supervisorFlag = "--nora-supervise-codex"
-
 func (r Runner) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	self, err := os.Executable()
-	cmd := exec.CommandContext(ctx, self, append([]string{supervisorFlag}, args...)...)
-	if err != nil {
-		cmd.Err = err
-	}
+	cmd := exec.CommandContext(ctx, "codex.exe", args...)
+	clijob.Supervise(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(cliEnv(), "HOME="+dir, "USERPROFILE="+dir, "TEMP="+dir, "TMP="+dir,
 		"APPDATA="+filepath.Join(dir, "Roaming"), "LOCALAPPDATA="+filepath.Join(dir, "Local"))
 	cmd.WaitDelay = 2 * time.Second
 	return cmd
-}
-
-// EnterJob creates an outer job for the Runner and a nested one in each
-// per-turn helper. Each process keeps its non-inheritable job handle until
-// exit. A crash of either supervisor then terminates all its descendants.
-func EnterJob() {
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		log.Fatal("cannot create Runner job: ", err)
-	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
-	if err != nil {
-		log.Fatal("cannot configure Runner job: ", err)
-	}
-	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
-		log.Fatal("cannot enter Runner job: ", err)
-	}
-	if len(os.Args) < 2 || os.Args[1] != supervisorFlag {
-		return
-	}
-	child := exec.Command("codex.exe", os.Args[2:]...)
-	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if child.Run() != nil {
-		os.Exit(1)
-	}
-	os.Exit(0)
 }
