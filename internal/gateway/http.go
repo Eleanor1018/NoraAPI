@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"io/fs"
 	"net/http"
 	"time"
@@ -88,36 +87,10 @@ func (g *Gateway) adminAPI() http.Handler {
 	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
 	mux.HandleFunc("POST /admin/api/keys", g.issueKey)
 	mux.HandleFunc("DELETE /admin/api/keys/{id}", g.revokeKey)
-	mux.HandleFunc("POST /admin/api/workers/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
-		if !g.pool.Activate(r.PathValue("id")) {
-			reject(w, http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("PUT /admin/api/workers/{id}/drain", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Draining *bool `json:"draining"`
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&body) != nil || body.Draining == nil || dec.Decode(new(any)) != io.EOF {
-			reject(w, 400)
-			return
-		}
-		if !g.pool.Drain(r.PathValue("id"), *body.Draining) {
-			reject(w, 404)
-			return
-		}
-		w.WriteHeader(204)
-	})
-	mux.HandleFunc("POST /admin/api/seats/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
-		if !g.pool.ResumeSeat(r.PathValue("id")) {
-			reject(w, 404)
-			return
-		}
-		w.WriteHeader(204)
-	})
+	mux.HandleFunc("POST /admin/api/backends", g.createBackend)
+	mux.HandleFunc("POST /admin/api/workers/{id}/activate", g.operatorAction)
+	mux.HandleFunc("PUT /admin/api/workers/{id}/drain", g.operatorAction)
+	mux.HandleFunc("POST /admin/api/seats/{id}/resume", g.operatorAction)
 	return mux
 }
 

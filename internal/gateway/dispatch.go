@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -88,6 +89,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 			return endpoint.Execute(out, r, body)
 		})
+		if errors.Is(err, turn.ErrQuota) && g.persistPause(seat) != nil {
+			log.Print("quota pause could not be persisted")
+		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			return
 		}

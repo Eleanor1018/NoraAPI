@@ -3,7 +3,9 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +79,57 @@ func TestIssueRevokeRestart(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	if bytes.Contains(raw, []byte(os.Getenv("FIRST"))) {
 		t.Fatal("secret persisted")
+	}
+}
+
+func TestProvisionBackendRestartAndRollback(t *testing.T) {
+	tokens(t)
+	path := filepath.Join(t.TempDir(), "state.db")
+	g, h := loadDB(t, path)
+	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":2}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	result := call(h, "POST", "/admin/api/keys", "ADMIN", `{"seat":"s","name":"client"}`)
+	var k struct{ Key string }
+	if json.Unmarshal(result.Body.Bytes(), &k) != nil {
+		t.Fatal("key")
+	}
+	t.Setenv("CLIENT", k.Key)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer private-vendor-key" {
+			t.Error("credential mismatch")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"output":"ok"}`))
+	}))
+	defer up.Close()
+	b := strings.Replace(fmt.Sprintf(apiEntry, up.URL), `"secret_env":"UPSTREAM"`, `"secret":"private-vendor-key"`, 1)
+	add := func(payload string) int { return call(h, "POST", "/admin/api/backends", "ADMIN", payload).Code }
+	if add(strings.Replace(b, `"secret":`, `"secret_env":"ADMIN","secret":`, 1)) != 400 || add(b) != 201 || add(b) != 409 {
+		t.Fatal("backend admission")
+	}
+	run := func() int { return call(h, "POST", "/v1/responses", "CLIENT", `{"model":"paid","input":"test"}`).Code }
+	if run() != 200 {
+		t.Fatal("no hot route")
+	}
+	const drain = "/admin/api/workers/direct/drain"
+	if call(h, "PUT", drain, "ADMIN", `{"draining":true}`).Code != 204 {
+		t.Fatal("drain")
+	}
+	g.db.Close()
+	g, h = loadDB(t, path)
+	if run() != 503 {
+		t.Fatal("drain did not survive restart")
+	}
+	if call(h, "PUT", drain, "ADMIN", `{"draining":false}`).Code != 204 || run() != 200 {
+		t.Fatal("restored target unusable")
+	}
+	g.db.Close()
+	if call(h, "PUT", drain, "ADMIN", `{"draining":true}`).Code != 503 || run() != 200 {
+		t.Fatal("failed store write changed live route")
+	}
+	raw, _ := os.ReadFile(path)
+	if bytes.Contains(raw, []byte("private-vendor-key")) || strings.Contains(call(h, "GET", "/admin/api/status", "ADMIN", "").Body.String(), "private-vendor-key") {
+		t.Fatal("leaked upstream secret")
 	}
 }

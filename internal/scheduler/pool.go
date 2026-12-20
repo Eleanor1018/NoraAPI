@@ -408,3 +408,9 @@ func (p *Pool) Models(seat string) []string {
 	slices.Sort(models)
 	return models
 }
+
+func (p *Pool) Paused(seat string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.seats[seat] != nil && p.seats[seat].Paused
+}
