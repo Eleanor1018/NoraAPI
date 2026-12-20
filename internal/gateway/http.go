@@ -57,6 +57,7 @@ func (g *Gateway) client(seat string) http.Handler {
 		}
 		respond(w, 200, map[string]any{"object": "list", "data": data})
 	})
+	mux.HandleFunc("GET /v1/responses", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUpgradeRequired) })
 	mux.Handle("POST /v1/responses", responses.New(func(ctx context.Context, session string, req turn.Request, emit turn.Emit) error {
 		err := g.pool.Run(ctx, seat, req.Model, session, func(id string) error {
 			err := g.clients[id].Run(ctx, req, emit)

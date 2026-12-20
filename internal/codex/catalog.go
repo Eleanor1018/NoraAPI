@@ -122,7 +122,15 @@ func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 func (c *catalog) register(ns string, tools []json.RawMessage) error {
 	for _, raw := range tools {
 		var t tool
-		if json.Unmarshal(raw, &t) != nil || t.Name == "" || len(t.Name) > 128 {
+		if json.Unmarshal(raw, &t) != nil {
+			return turn.ErrInvalid
+		}
+		// Auto-advertised hosted search has no local executor. Never expose
+		// a backend browser as a tool belonging to the client.
+		if t.Type == "web_search" || t.Type == "web_search_preview" {
+			continue
+		}
+		if t.Name == "" || len(t.Name) > 128 {
 			return turn.ErrInvalid
 		}
 		if t.Type == "namespace" && ns == "" {
