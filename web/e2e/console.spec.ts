@@ -129,6 +129,24 @@ test('activate pending API backend', async ({ page }) => {
   await expect(page.locator('body')).not.toContainText(
     /Bearer|授权范围|控制面|提示词|排空标记|API Key|\/admin\/api|点击席位|调度器进程/,
   )
+  await page.getByLabel('类型筛选').click()
+  await page.getByRole('option', { name: '全部类型' }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 960 : 844 })
+    await expect(page.getByText('demo-api', { exact: true }).filter({ visible: true })).toHaveCount(1)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    if (process.env.SNAPSHOT_DIR) {
+      await expect(page.getByText('已恢复 demo-api 调度')).toBeHidden()
+      await page.getByLabel('类型筛选').blur()
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.screenshot({
+        path: `${process.env.SNAPSHOT_DIR}/mixed-${width}.png`,
+        fullPage: true,
+        animations: 'disabled',
+      })
+    }
+  }
   await page.getByLabel('退出登录').click()
   await expect(input).toHaveValue('')
   expect(errors).toEqual([])
