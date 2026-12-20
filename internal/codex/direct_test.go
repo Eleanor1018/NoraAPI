@@ -72,7 +72,7 @@ func TestOfflineDirectAPI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	// The local client creates its own read-only sandbox for tool calls.
-	cmd := exec.CommandContext(ctx, cli, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "-m", "gpt-5.4",
+	cmd := exec.CommandContext(ctx, cli, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
 		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, "Check the offline test file.")
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + os.Getenv("PLATFORM")}

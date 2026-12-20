@@ -129,7 +129,7 @@ func TestOfflineCLI(t *testing.T) {
 	g.Monitor(ctx)
 	edge := httptest.NewServer(g.Handler(nil))
 	defer edge.Close()
-	cmd := exec.CommandContext(ctx, path, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "-m", "gpt-5.4",
+	cmd := exec.CommandContext(ctx, path, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
 		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, "Check the offline local tool fixture.")
 	cmd.Env = append(cliEnv(), "HOME="+t.TempDir(), "CODEX_HOME="+t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY="+os.Getenv("PLATFORM"))
 	cmd.Dir = t.TempDir()

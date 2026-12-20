@@ -74,7 +74,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 		return turn.ErrUnavailable
 	}
 	defer os.RemoveAll(dir)
-	args := []string{"app-server", "--stdio", "-c", "check_for_update_on_startup=false", "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`}
+	args := []string{"app-server", "--stdio", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-c", "check_for_update_on_startup=false", "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`}
 	cmd := r.command(ctx, dir, append(args, r.offlineArgs...)...)
 	if len(r.offlineArgs) > 0 {
 		cmd.Env = append(cmd.Env, "OPENAI_API_KEY=offline-placeholder")
