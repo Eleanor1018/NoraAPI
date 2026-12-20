@@ -65,9 +65,10 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
 		workers: map[string]*Worker{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
 	for _, s := range seats {
-		p.seats[s.ID] = &s
+		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
-	for _, w := range workers {
+	for _, spec := range workers {
+		w := Worker{ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model}
 		r := route{w.Seat, w.Model}
 		p.workers[w.ID] = &w
 		p.routes[r] = append(p.routes[r], &w)
@@ -94,9 +95,8 @@ func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(wo
 		if errors.Is(err, turn.ErrQuota) {
 			p.seats[seat].Paused = true
 		}
-		if errors.Is(err, turn.ErrUnavailable) {
-			w.Healthy = false
-		}
+		// Only an independent probe changes health. A rejected turn or
+		// disconnected client is not evidence that the runner is offline.
 		p.release(t)
 		p.dispatch()
 	}()
@@ -116,7 +116,15 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		p.mu.Unlock()
 		return t.err
 	}
-	if len(p.queue) >= p.limit {
+	// Reserve queue space for other authorized seats.
+	perSeat := (p.limit + len(p.seats) - 1) / len(p.seats)
+	count := 0
+	for _, q := range p.queue {
+		if q.seat == t.seat {
+			count++
+		}
+	}
+	if count >= perSeat || len(p.queue) >= p.limit {
 		p.mu.Unlock()
 		return turn.ErrBusy
 	}
@@ -133,6 +141,9 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 	// A concurrent release may already have granted this ticket.
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if ctx.Err() == nil && (t.worker != nil || t.err != nil) {
+		return t.err
+	}
 	if t.worker != nil {
 		p.release(t)
 		p.dispatch()

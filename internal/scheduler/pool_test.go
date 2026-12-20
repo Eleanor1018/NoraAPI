@@ -99,7 +99,7 @@ func TestWaitAndCancel(t *testing.T) {
 }
 func TestContention(t *testing.T) {
 	p := pool(1)
-	p.limit = 512
+	p.limit = 1024
 	var calls atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 500; i++ {
@@ -130,5 +130,20 @@ func BenchmarkAdmission(b *testing.B) {
 	p := pool(2)
 	for b.Loop() {
 		_ = p.Run(b.Context(), "a", "m", "s", accept)
+	}
+}
+
+func TestTurnFailureDoesNotChangeHealth(t *testing.T) {
+	p := pool(1)
+	_ = p.Run(t.Context(), "a", "m", "chat", func(string) error { return turn.ErrUnavailable })
+	if !p.Status().Workers[0].Healthy {
+		t.Fatal("only probes can change health")
+	}
+	p.wait = time.Millisecond
+	err := p.Run(t.Context(), "a", "m", "", func(string) error {
+		return p.Run(t.Context(), "a", "m", "", accept)
+	})
+	if err != turn.ErrBusy || p.Status().Queued != 0 {
+		t.Fatal("timeout leaked ticket", err)
 	}
 }
