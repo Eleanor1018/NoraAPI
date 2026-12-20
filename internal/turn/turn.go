@@ -1,0 +1,46 @@
+// Package turn is the narrow boundary between wire protocols and CLI workers.
+// Each request includes its own history. A worker never needs a client key.
+package turn
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+// Request carries a complete Responses conversation, normalized to input items.
+// Input may include configuration_update and additional_tools from Codex.
+type Request struct {
+	Model        string            `json:"model"`
+	Instructions string            `json:"instructions,omitempty"`
+	Input        []json.RawMessage `json:"input"`
+	Tools        []json.RawMessage `json:"tools,omitempty"`
+	ToolChoice   string            `json:"tool_choice,omitempty"`
+	Effort       string            `json:"effort,omitempty"`
+}
+
+// Event is one visible text delta OR a terminal client-side function request.
+// An error-free return from Execute signals completion.
+type Event struct {
+	Delta string `json:"delta,omitempty"`
+	Call  *Call  `json:"call,omitempty"`
+}
+
+type Call struct {
+	ID        string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type Emit func(Event) error
+
+// Execute must stop when ctx is canceled or emit fails. Session is an
+// affinity hint, never an identity or permission. Empty disables affinity.
+type Execute func(ctx context.Context, session string, req Request, emit Emit) error
+
+var (
+	ErrInvalid     = errors.New("unsupported or malformed input")
+	ErrBusy        = errors.New("worker capacity exceeded")
+	ErrUnavailable = errors.New("no available worker")
+	ErrModel       = errors.New("model not available")
+)
