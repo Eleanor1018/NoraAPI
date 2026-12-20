@@ -89,7 +89,7 @@ function FilterSelect({
       <SelectTrigger
         size="sm"
         aria-label={label}
-        className={cn('w-full min-w-0 sm:w-[124px]', className)}
+        className={cn('w-full min-w-0 sm:w-[132px]', className)}
       >
         {icon && <ArrowUpDown className="size-3.5 text-muted-foreground" />}
         <SelectValue />

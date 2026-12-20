@@ -1,7 +1,13 @@
 import { Activity, CheckCircle2, Layers, Server } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { GatewayStatus } from '@/lib/api'
-import { computeSuccessRate, formatCount, formatRate, getWorkerFreeSlots } from '@/lib/format'
+import {
+  computeSuccessRate,
+  formatCount,
+  formatRate,
+  getWorkerFreeSlots,
+  isWorkerSeatPaused,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface OverviewSectionProps {
@@ -32,7 +38,9 @@ export function OverviewSection({ status }: OverviewSectionProps) {
     ) + unseatedFree
   const totalCapacity = status.seats.reduce((sum, s) => sum + s.capacity, 0) + unseatedCapacity
   const activeCount = status.workers.reduce((sum, w) => sum + w.active, 0)
-  const availableCount = status.workers.filter((w) => w.healthy && !w.draining).length
+  const availableCount = status.workers.filter(
+    (w) => w.healthy && !w.draining && !isWorkerSeatPaused(w, seatMap.get(w.seat)),
+  ).length
   const runnerCount = status.workers.filter((w) => w.kind === 'runner').length
   const apiCount = status.workers.filter((w) => w.kind === 'api').length
   const drainingCount = status.workers.filter((w) => w.draining).length
