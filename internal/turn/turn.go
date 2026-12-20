@@ -19,11 +19,12 @@ type Request struct {
 	Effort       string            `json:"effort,omitempty"`
 }
 
-// Event is one visible text delta OR a terminal client-side function request.
+// Event is a text delta, a terminal client-side function request or a keepalive.
 // An error-free return from Execute signals completion.
 type Event struct {
-	Delta string `json:"delta,omitempty"`
-	Call  *Call  `json:"call,omitempty"`
+	KeepAlive bool   `json:"keep_alive,omitempty"`
+	Delta     string `json:"delta,omitempty"`
+	Call      *Call  `json:"call,omitempty"`
 }
 
 type Call struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -152,6 +153,22 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 		}
 		if emitErr != nil {
 			return emitErr
+		}
+		if ev.KeepAlive {
+			if err := s.ensureStarted(); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				s.writeErr = err
+				cancel()
+				return err
+			}
+			if err := s.rc.Flush(); err != nil {
+				s.writeErr = err
+				cancel()
+				return err
+			}
+			return nil
 		}
 		if ev.Delta == "" && ev.Call == nil {
 			return nil

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -71,11 +72,18 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		rc := http.NewResponseController(w)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 		defer cancel()
-		err := runner.Run(ctx, req, func(e turn.Event) error {
+		err := withHeartbeat(ctx, 15*time.Second, func(emit turn.Emit) error {
+			return runner.Run(ctx, req, emit)
+		}, func(e turn.Event) error {
 			if err := enc.Encode(frame{Event: &e}); err != nil {
+				cancel()
 				return err
 			}
-			return rc.Flush()
+			if err := rc.Flush(); err != nil {
+				cancel()
+				return err
+			}
+			return nil
 		})
 		_ = enc.Encode(frame{End: terminal(err)})
 	})
@@ -176,4 +184,38 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 			return turn.ErrUnavailable
 		}
 	}
+}
+
+// Only admitted turns send keepalives. The scheduler can still return a
+// normal 429 or 503 until a worker accepts the request.
+func withHeartbeat(ctx context.Context, interval time.Duration, run func(turn.Emit) error, emit turn.Emit) error {
+	var mu sync.Mutex
+	send := func(e turn.Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return emit(e)
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if send(turn.Event{KeepAlive: true}) != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	return run(send)
 }

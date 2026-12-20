@@ -82,3 +82,27 @@ func TestRejectTruncatedStream(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHeartbeatStopsBeforeTerminalFrame(t *testing.T) {
+	ping := make(chan struct{}, 1)
+	err := withHeartbeat(t.Context(), time.Millisecond, func(emit turn.Emit) error {
+		select {
+		case <-ping:
+			return emit(turn.Event{Delta: "ok"})
+		case <-time.After(time.Second):
+			t.Fatal("no ping")
+		}
+		return nil
+	}, func(e turn.Event) error {
+		if e.KeepAlive {
+			select {
+			case ping <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
