@@ -75,7 +75,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund @anthropic-ai/claude-code@2.1.309 @google/gemini-cli@0.74.1
           export PATH="$RUNNER_TEMP/native/node_modules/.bin:$PATH"
-          NORA_NATIVE_TEST=1 go test -race -count=1 -run TestOfflineNativeCLI -v ./internal/gateway
+          NORA_NATIVE_TEST=1 go test -race -count=1 -run TestOfflineNative -v ./internal/gateway
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 15
