@@ -1,0 +1,256 @@
+package codex
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// Runner runs one CLI process per request. Only a dedicated, pre-authenticated
+// CODEX_HOME persists in this worker. Never start it with a desktop user's home.
+type Runner struct {
+	Binary  string
+	Account string
+	// Only set in integration tests with isolated credentials and a fake upstream.
+	offlineArgs []string
+}
+
+// Verify fails closed for older CLIs that could silently ignore isolation flags.
+func (r Runner) Verify(ctx context.Context) error {
+	dir, err := os.MkdirTemp("", "nora-schema-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	cmd := exec.CommandContext(ctx, r.Binary, "app-server", "generate-json-schema", "--experimental", "--out", dir)
+	cmd.Env = cliEnv()
+	if err = cmd.Run(); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "v2", "ThreadStartParams.json"))
+	if err != nil {
+		return err
+	}
+	var schema struct{ Properties map[string]json.RawMessage }
+	if json.Unmarshal(raw, &schema) != nil || schema.Properties["isolatedDynamicTools"] == nil {
+		return errors.New("codex CLI lacks isolatedDynamicTools")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "v2", "ThreadInjectItemsParams.json")); err != nil {
+		return err
+	}
+	return r.withServer(ctx, func(*rpc) error { return nil })
+}
+
+func cliEnv() []string {
+	var env []string
+	for _, key := range []string{"PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if v := os.Getenv(key); v != "" {
+			env = append(env, key+"="+v)
+		}
+	}
+	return env
+}
+
+func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
+	dir, err := os.MkdirTemp("", "nora-turn-")
+	if err != nil {
+		return turn.ErrUnavailable
+	}
+	defer os.RemoveAll(dir)
+	args := []string{"app-server", "--stdio", "-c", "check_for_update_on_startup=false"}
+	cmd := exec.CommandContext(ctx, r.Binary, append(args, r.offlineArgs...)...)
+	cmd.Dir = dir
+	cmd.Env = cliEnv()
+	if len(r.offlineArgs) > 0 {
+		cmd.Env = append(cmd.Env, "OPENAI_API_KEY=offline-placeholder")
+	}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return turn.ErrUnavailable
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return turn.ErrUnavailable
+	}
+	if cmd.Start() != nil {
+		return turn.ErrUnavailable
+	}
+	defer func() {
+		in.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	s := newRPC(in, out)
+	if err = s.initialize(); err != nil {
+		return err
+	}
+	if len(r.offlineArgs) == 0 {
+		var auth struct{ Account struct{ Type, Email string } }
+		if s.call("account/read", object{"refreshToken": false}, &auth) != nil || auth.Account.Type != "chatgpt" ||
+			r.Account == "" || !strings.EqualFold(auth.Account.Email, r.Account) {
+			return turn.ErrUnavailable
+		}
+	}
+	return fn(s)
+}
+
+func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	c, history, err := prepare(req)
+	if err != nil {
+		return err
+	}
+	return r.withServer(ctx, func(s *rpc) error {
+		var start struct{ Thread struct{ ID string } }
+		err := s.call("thread/start", object{
+			"model": req.Model, "ephemeral": true, "isolatedDynamicTools": true,
+			"baseInstructions": req.Instructions, "developerInstructions": "",
+			"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
+		}, &start)
+		if err != nil || start.Thread.ID == "" {
+			return turn.ErrUnavailable
+		}
+		id := start.Thread.ID
+		if err := s.call("thread/inject_items", object{"threadId": id, "items": history}, nil); err != nil {
+			return err
+		}
+		params := object{"threadId": id, "input": []string{}}
+		if req.Effort != "" {
+			params["effort"] = req.Effort
+		}
+		if err := s.call("turn/start", params, nil); err != nil {
+			return err
+		}
+		return s.stream(id, c, emit)
+	})
+}
+
+// This is the App Server stdio dialect: one JSON object per line, no
+// jsonrpc field. Only one client request is outstanding at a time.
+type rpc struct {
+	write *json.Encoder
+	scan  *bufio.Scanner
+	seq   int
+}
+type message struct {
+	ID     json.RawMessage
+	Method string
+	Params json.RawMessage
+	Result json.RawMessage
+	Error  json.RawMessage
+}
+
+func newRPC(w io.Writer, r io.Reader) *rpc {
+	scan := bufio.NewScanner(r)
+	scan.Buffer(make([]byte, 32<<10), 16<<20)
+	return &rpc{write: json.NewEncoder(w), scan: scan}
+}
+func (s *rpc) initialize() error {
+	if err := s.call("initialize", object{
+		"clientInfo":   object{"name": "noraapi", "version": "0.1.0"},
+		"capabilities": object{"experimentalApi": true},
+	}, nil); err != nil {
+		return err
+	}
+	return s.write.Encode(object{"method": "initialized", "params": object{}})
+}
+func (s *rpc) next() (message, error) {
+	var m message
+	if !s.scan.Scan() || json.Unmarshal(s.scan.Bytes(), &m) != nil {
+		return m, turn.ErrUnavailable
+	}
+	return m, nil
+}
+func (s *rpc) call(method string, params object, result any) error {
+	s.seq++
+	if s.write.Encode(object{"method": method, "id": s.seq, "params": params}) != nil {
+		return turn.ErrUnavailable
+	}
+	for {
+		m, err := s.next()
+		if err != nil {
+			return err
+		}
+		if m.ID == nil {
+			continue
+		}
+		var id int
+		if m.Method != "" || json.Unmarshal(m.ID, &id) != nil || id != s.seq {
+			return turn.ErrUnavailable
+		}
+		if m.Error != nil {
+			if method == "thread/inject_items" || method == "turn/start" {
+				return turn.ErrInvalid
+			}
+			return turn.ErrUnavailable
+		}
+		if result != nil && json.Unmarshal(m.Result, result) != nil {
+			return turn.ErrUnavailable
+		}
+		return nil
+	}
+}
+func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
+	for {
+		m, err := s.next()
+		if err != nil {
+			return err
+		}
+		var p struct {
+			ThreadID, TurnID, Delta, CallID, Tool string
+			Arguments                             json.RawMessage
+			Turn                                  struct {
+				Status string
+				Error  struct{ CodexErrorInfo json.RawMessage }
+			}
+		}
+		if m.Method != "item/tool/call" && m.ID != nil {
+			return turn.ErrUnavailable
+		}
+		switch m.Method {
+		case "item/agentMessage/delta", "item/tool/call", "turn/completed":
+			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != thread {
+				return turn.ErrUnavailable
+			}
+		default:
+			continue
+		}
+		switch m.Method {
+		case "item/agentMessage/delta":
+			if p.Delta != "" {
+				if err := emit(turn.Event{Delta: p.Delta}); err != nil {
+					return err
+				}
+			}
+		case "item/tool/call":
+			if m.ID == nil || p.TurnID == "" {
+				return turn.ErrUnavailable
+			}
+			event, err := c.resolve(p.Tool, p.CallID, p.Arguments)
+			if err != nil {
+				return err
+			}
+			// No tool runs here. The next HTTP request supplies the result in history.
+			_ = s.write.Encode(object{"id": s.seq + 1, "method": "turn/interrupt", "params": object{"threadId": thread, "turnId": p.TurnID}})
+			return emit(event)
+		case "turn/completed":
+			if p.Turn.Status == "completed" {
+				return nil
+			}
+			switch string(p.Turn.Error.CodexErrorInfo) {
+			case `"usageLimitExceeded"`, `"organizationSpendLimitExceeded"`, `"projectSpendLimitExceeded"`:
+				return turn.ErrQuota
+			case `"contextWindowExceeded"`:
+				return turn.ErrInvalid
+			}
+			return turn.ErrUnavailable
+		}
+	}
+}
