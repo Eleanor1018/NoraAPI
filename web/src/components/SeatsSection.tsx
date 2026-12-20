@@ -101,8 +101,8 @@ export function SeatsSection({
                     : 'border-outline-variant/65 bg-surface-container-lowest hover:border-outline/55 hover:bg-surface-container-low/60',
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
+                <span className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 space-y-0.5">
                     <span className="block truncate font-mono text-sm font-semibold text-on-surface">
                       {seat.id}
                     </span>
@@ -111,22 +111,22 @@ export function SeatsSection({
                         ? `${formatCount(linked.length)} 个实例 · ${formatCount(healthyCount)} 健康${drainingCount > 0 ? ` · ${formatCount(drainingCount)} 排空` : ''}`
                         : '暂未关联实例'}
                     </span>
-                  </div>
+                  </span>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="flex shrink-0 items-center gap-1.5">
                     {isSelected ? (
                       <Badge variant="default">已筛选</Badge>
                     ) : null}
                     <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
-                  </div>
-                </div>
+                  </span>
+                </span>
 
-                <div className="space-y-2">
-                  <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                <span className="block space-y-2">
+                  <span className="flex items-baseline justify-between gap-2 tabular-nums">
                     <span className="text-xs text-on-surface-variant">
                       活跃并发
                     </span>
-                    <div className="flex items-baseline gap-1.5">
+                    <span className="flex items-baseline gap-1.5">
                       <span className="text-lg font-semibold text-on-surface">
                         {formatCount(seat.active)}
                       </span>
@@ -138,21 +138,21 @@ export function SeatsSection({
                           ({percent}%)
                         </span>
                       ) : null}
-                    </div>
-                  </div>
+                    </span>
+                  </span>
 
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-container-high">
-                    <div
+                  <span className="block h-2 w-full overflow-hidden rounded-full bg-surface-container-high">
+                    <span
                       className={cn(
-                        'h-full rounded-full transition-all duration-300',
+                        'block h-full rounded-full transition-all duration-300',
                         statusBadge.bar,
                       )}
                       style={{
                         width: `${seat.active > 0 && seat.capacity > 0 ? Math.max(6, percent) : 0}%`,
                       }}
                     />
-                  </div>
-                </div>
+                  </span>
+                </span>
               </button>
             )
           })}

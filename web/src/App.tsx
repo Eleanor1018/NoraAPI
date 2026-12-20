@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils'
 
 export function App() {
   const gateway = useGatewayConsole()
+  const { signOut: gatewaySignOut, updateWorkerDrain } = gateway
 
   const [selectedSeat, setSelectedSeat] = useState<string>('all')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
@@ -61,8 +62,8 @@ export function App() {
     setInspectedWorkerId(null)
     setDrainTarget(null)
     setToastNotice(null)
-    gateway.signOut()
-  }, [clearToastTimer, gateway])
+    gatewaySignOut()
+  }, [clearToastTimer, gatewaySignOut])
 
   const handleRequestDrainAction = useCallback(
     (worker: WorkerStatus, targetDraining: boolean) => {
@@ -77,7 +78,7 @@ export function App() {
 
   const handleConfirmDrain = useCallback(
     async (workerId: string, targetDraining: boolean) => {
-      await gateway.updateWorkerDrain(workerId, targetDraining)
+      await updateWorkerDrain(workerId, targetDraining)
       showToast(
         targetDraining
           ? `已开启实例 ${workerId} 排空模式`
@@ -85,7 +86,7 @@ export function App() {
         'success',
       )
     },
-    [gateway, showToast],
+    [updateWorkerDrain, showToast],
   )
 
   const status = gateway.status

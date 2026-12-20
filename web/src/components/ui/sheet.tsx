@@ -50,7 +50,7 @@ function SheetContent({
       ? 'md3-sheet-bottom inset-x-0 bottom-0 max-h-[88dvh] rounded-t-[28px] border-t'
       : side === 'right'
         ? 'md3-sheet-right inset-y-0 right-0 h-full w-full max-w-[460px] rounded-l-[28px] border-l'
-        : 'md3-sheet-bottom sm:md3-sheet-right inset-x-0 bottom-0 max-h-[90dvh] rounded-t-[28px] border-t sm:inset-x-auto sm:inset-y-0 sm:right-0 sm:h-full sm:max-h-none sm:w-full sm:max-w-[460px] sm:rounded-t-none sm:rounded-l-[28px] sm:border-t-0 sm:border-l'
+        : 'md3-sheet-responsive inset-x-0 bottom-0 max-h-[90dvh] rounded-t-[28px] border-t sm:inset-x-auto sm:inset-y-0 sm:right-0 sm:h-full sm:max-h-none sm:w-full sm:max-w-[460px] sm:rounded-t-none sm:rounded-l-[28px] sm:border-t-0 sm:border-l'
 
   return (
     <SheetPortal>

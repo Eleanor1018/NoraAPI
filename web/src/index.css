@@ -312,6 +312,24 @@
   animation: md3-sheet-bottom-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
 }
 
+.md3-sheet-responsive[data-state="open"] {
+  animation: md3-sheet-bottom-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+.md3-sheet-responsive[data-state="closed"] {
+  animation: md3-sheet-bottom-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
+}
+
+@media (min-width: 640px) {
+  .md3-sheet-responsive[data-state="open"] {
+    animation: md3-sheet-right-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+  }
+
+  .md3-sheet-responsive[data-state="closed"] {
+    animation: md3-sheet-right-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
+  }
+}
+
 .md3-popover[data-state="open"] {
   animation: md3-pop-in 160ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
@@ -329,6 +347,8 @@
   .md3-sheet-right[data-state="closed"],
   .md3-sheet-bottom[data-state="open"],
   .md3-sheet-bottom[data-state="closed"],
+  .md3-sheet-responsive[data-state="open"],
+  .md3-sheet-responsive[data-state="closed"],
   .md3-popover[data-state="open"],
   .md3-rise-in {
     animation: none;

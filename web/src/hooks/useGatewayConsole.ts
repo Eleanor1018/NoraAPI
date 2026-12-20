@@ -106,8 +106,11 @@ export function useGatewayConsole(): GatewayConsoleState {
       }
       return false
     } finally {
-      if (authEpochRef.current === epoch) {
-        setIsSigningIn(false)
+      if (activeFetchRef.current === controller) {
+        activeFetchRef.current = null
+        if (authEpochRef.current === epoch) {
+          setIsSigningIn(false)
+        }
       }
     }
   }, [])
@@ -144,8 +147,11 @@ export function useGatewayConsole(): GatewayConsoleState {
         setRefreshError('刷新网关状态失败，请检查网络连接。')
       }
     } finally {
-      if (authEpochRef.current === epoch) {
-        setIsRefreshing(false)
+      if (activeFetchRef.current === controller) {
+        activeFetchRef.current = null
+        if (authEpochRef.current === epoch) {
+          setIsRefreshing(false)
+        }
       }
     }
   }, [evictSession])

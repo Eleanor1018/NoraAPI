@@ -213,7 +213,8 @@ export function WorkersSection({
                 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
               />
               <Input
-                type="search"
+                type="text"
+                inputMode="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="搜索实例 ID、提供方、模型或席位…"
@@ -275,10 +276,10 @@ export function WorkersSection({
                   aria-label="排序方式"
                   className="col-span-2 h-9.5 sm:col-span-1 sm:w-[152px]"
                 >
-                  <div className="flex items-center gap-1.5 truncate">
+                  <span className="flex items-center gap-1.5 truncate">
                     <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
                     <SelectValue />
-                  </div>
+                  </span>
                 </SelectTrigger>
                 <SelectContent align="end">
                   <SelectItem value="priority">按状态优先级</SelectItem>
@@ -315,7 +316,7 @@ export function WorkersSection({
                   <span>{chip.label}</span>
                   <span
                     className={cn(
-                      'rounded-full px-1.5 py-0.2 text-[11px] tabular-nums',
+                      'rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums',
                       active
                         ? 'bg-white/20 text-primary-foreground'
                         : 'bg-surface-container text-on-surface-variant',
