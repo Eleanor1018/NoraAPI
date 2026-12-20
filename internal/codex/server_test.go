@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -35,6 +36,9 @@ func TestExclusiveHome(t *testing.T) {
 	if _, err := lockHome(); err == nil {
 		t.Fatal("inherited desktop home")
 	}
+	if runtime.GOOS == "windows" {
+		return
+	} // TestPrivateWindowsHome creates an explicit ACL.
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)

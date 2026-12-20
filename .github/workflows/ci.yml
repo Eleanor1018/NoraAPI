@@ -20,8 +20,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: go vet ./... && go test -race ./...
-      - name: Build the independent Windows gateway
-        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o "$RUNNER_TEMP/nora-gateway.exe" ./cmd/gateway
       - run: npm ci && npm run build
         working-directory: web
       - name: Exercise console against loopback workers
@@ -34,6 +32,16 @@ jobs:
           export NORA_DEMO_TOKEN=$(awk '/^Operator:/{print $2}' "$RUNNER_TEMP/demo.log")
           test -n "$NORA_DEMO_TOKEN"
           BROWSER_CHANNEL=chrome npm --prefix web run test:e2e
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+      - run: go build ./cmd/gateway ./cmd/runner
+      - run: go test -count=1 -v ./internal/codex ./internal/tunnel ./internal/gateway
   codex:
     runs-on: macos-latest
     timeout-minutes: 8
