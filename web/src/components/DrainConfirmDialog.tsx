@@ -76,7 +76,9 @@ export function DrainConfirmDialog({
           <AlertDialogTitle>{isDrainingAction ? '排空实例' : '恢复调度'}</AlertDialogTitle>
           <AlertDialogDescription className="break-all">
             {worker?.id}
-            {isDrainingAction && worker?.busy ? ' · 当前请求将继续执行' : ''}
+            {isDrainingAction && ((worker?.active ?? 0) > 0 || worker?.busy)
+              ? ' · 当前请求将继续执行'
+              : ''}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {submitError && (

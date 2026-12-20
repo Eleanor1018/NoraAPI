@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
+import { AddBackendDialog } from '@/components/AddBackendDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { OverviewSection } from '@/components/OverviewSection'
 import { SeatsSection } from '@/components/SeatsSection'
@@ -38,13 +39,14 @@ function routeToHash(route: ConsoleRoute): string {
 
 export function App() {
   const gateway = useGatewayConsole()
-  const { signOut: gatewaySignOut, updateWorkerDrain } = gateway
+  const { signOut: gatewaySignOut, updateWorkerDrain, activateWorker } = gateway
 
   const [route, setRoute] = useState<ConsoleRoute>(() => parseRouteFromHash(window.location.hash))
   const [resuming, setResuming] = useState(false)
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
+  const [addBackendOpen, setAddBackendOpen] = useState(false)
   const [toastNotice, setToastNotice] = useState<ToastNotice | null>(null)
 
   const toastTimerRef = useRef<number | null>(null)
@@ -99,6 +101,7 @@ export function App() {
     setSelectedSeat('*')
     setInspectedWorkerId(null)
     setDrainTarget(null)
+    setAddBackendOpen(false)
     setToastNotice(null)
     navigate('overview')
     gatewaySignOut()
@@ -128,6 +131,14 @@ export function App() {
       showToast(targetDraining ? `已开启 ${workerId} 排空` : `已恢复 ${workerId} 调度`, 'success')
     },
     [updateWorkerDrain, showToast],
+  )
+
+  const handleActivateBackend = useCallback(
+    async (workerId: string) => {
+      await activateWorker(workerId)
+      showToast(`已接入 ${workerId}`, 'success')
+    },
+    [activateWorker, showToast],
   )
 
   const status = gateway.status
@@ -216,7 +227,7 @@ export function App() {
               >
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="size-4 shrink-0" />
-                  <span>席位 {seat.id} 已暂停</span>
+                  <span>席位 {seat.id} Runner 订阅已暂停</span>
                 </div>
                 <Button
                   variant="outline"
@@ -248,11 +259,13 @@ export function App() {
               <WorkersSection
                 workers={status.workers}
                 seats={status.seats}
+                pendingCount={status.pending.length}
                 nowMs={gateway.nowMs}
                 selectedSeat={selectedSeat}
                 onSeatChange={setSelectedSeat}
                 onInspectWorker={setInspectedWorkerId}
                 onRequestDrainAction={handleRequestDrainAction}
+                onOpenAddBackend={() => setAddBackendOpen(true)}
               />
             )}
 
@@ -281,6 +294,13 @@ export function App() {
           liveWorker={liveDrainWorker}
           onClose={() => setDrainTarget(null)}
           onConfirm={handleConfirmDrain}
+        />
+
+        <AddBackendDialog
+          open={addBackendOpen}
+          pending={status.pending}
+          onClose={() => setAddBackendOpen(false)}
+          onActivate={handleActivateBackend}
         />
 
         <StatusToast

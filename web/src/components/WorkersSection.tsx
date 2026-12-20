@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowUpDown, ChevronRight, Search, X } from 'lucide-react'
+import { ArrowUpDown, ChevronRight, Plus, Search, X } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -19,21 +19,33 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { SeatStatus, WorkerStatus } from '@/lib/api'
-import { formatCount, formatExactTimestamp, formatRelativeTime } from '@/lib/format'
+import type { SeatStatus, WorkerKind, WorkerStatus } from '@/lib/api'
+import {
+  formatCount,
+  formatWorkerConnection,
+  formatWorkerKind,
+  formatWorkerLastSeenExact,
+  formatWorkerLastSeenRelative,
+  formatWorkerProtocol,
+  formatWorkerRpm,
+  isWorkerSchedulable,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+type KindFilter = '*' | WorkerKind
 type StatusFilter = '*' | 'schedulable' | 'busy' | 'draining' | 'unhealthy'
 type SortKey = 'priority' | 'id' | 'completed' | 'failed' | 'last_seen'
 
 interface WorkersSectionProps {
   workers: WorkerStatus[]
   seats: SeatStatus[]
+  pendingCount: number
   nowMs: number
   selectedSeat: string
   onSeatChange: (seat: string) => void
   onInspectWorker: (workerId: string) => void
   onRequestDrainAction: (worker: WorkerStatus, targetDraining: boolean) => void
+  onOpenAddBackend: () => void
 }
 
 const SORT_OPTIONS = [
@@ -41,11 +53,12 @@ const SORT_OPTIONS = [
   { value: 'id', label: '实例 ID' },
   { value: 'completed', label: '已完成' },
   { value: 'failed', label: '失败数' },
-  { value: 'last_seen', label: '最近心跳' },
+  { value: 'last_seen', label: '最近活动' },
 ]
 
 const compareNatural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' }).compare
-const priorityRank = (w: WorkerStatus) => (!w.healthy ? 0 : w.draining ? 1 : w.busy ? 2 : 3)
+const priorityRank = (w: WorkerStatus) =>
+  !w.healthy ? 0 : w.draining ? 1 : w.busy ? 2 : w.active > 0 ? 3 : 4
 const parseSeen = (iso: string | null) => {
   const t = iso ? Date.parse(iso) : Number.NEGATIVE_INFINITY
   return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t
@@ -62,16 +75,22 @@ function FilterSelect({
   label,
   options,
   icon,
+  className,
 }: {
   value: string
   onValueChange: (value: string) => void
   label: string
   options: Array<{ value: string; label: string }>
   icon?: boolean
+  className?: string
 }) {
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger size="sm" aria-label={label} className="w-full min-w-0 sm:w-[132px]">
+      <SelectTrigger
+        size="sm"
+        aria-label={label}
+        className={cn('w-full min-w-0 sm:w-[124px]', className)}
+      >
         {icon && <ArrowUpDown className="size-3.5 text-muted-foreground" />}
         <SelectValue />
       </SelectTrigger>
@@ -83,6 +102,19 @@ function FilterSelect({
         ))}
       </SelectContent>
     </Select>
+  )
+}
+
+function KindBadge({ kind }: { kind: WorkerKind }) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        kind === 'api' && 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+      )}
+    >
+      {formatWorkerKind(kind)}
+    </Badge>
   )
 }
 
@@ -101,13 +133,16 @@ function RequestCounts({ completed, failed }: { completed: number; failed: numbe
 export function WorkersSection({
   workers,
   seats,
+  pendingCount,
   nowMs,
   selectedSeat,
   onSeatChange,
   onInspectWorker,
   onRequestDrainAction,
+  onOpenAddBackend,
 }: WorkersSectionProps) {
   const [searchQuery, setSearchQuery] = useState('')
+  const [kindFilter, setKindFilter] = useState<KindFilter>('*')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('*')
   const [providerFilter, setProviderFilter] = useState('*')
   const [sortBy, setSortBy] = useState<SortKey>('priority')
@@ -124,38 +159,44 @@ export function WorkersSection({
     () => uniqueSorted([...seats.map((s) => s.id), ...workers.map((w) => w.seat)], selectedSeat),
     [seats, workers, selectedSeat],
   )
-  const availableSeats = useMemo(
-    () => new Set(seats.filter((s) => !s.paused && s.active < s.capacity).map((s) => s.id)),
-    [seats],
+  const seatMap = useMemo(() => new Map(seats.map((s) => [s.id, s])), [seats])
+
+  const kindCounts = useMemo(
+    () => ({
+      runner: workers.filter((w) => w.kind === 'runner').length,
+      api: workers.filter((w) => w.kind === 'api').length,
+    }),
+    [workers],
   )
 
   const counts = useMemo(
     () => ({
       all: workers.length,
-      schedulable: workers.filter(
-        (w) => w.healthy && !w.draining && !w.busy && availableSeats.has(w.seat),
-      ).length,
-      busy: workers.filter((w) => w.busy).length,
+      schedulable: workers.filter((w) => isWorkerSchedulable(w, seatMap.get(w.seat))).length,
+      busy: workers.filter((w) => w.active > 0 || w.busy).length,
       draining: workers.filter((w) => w.draining).length,
       unhealthy: workers.filter((w) => !w.healthy).length,
     }),
-    [workers, availableSeats],
+    [workers, seatMap],
   )
 
   const filteredWorkers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     const matched = workers.filter((w) => {
+      if (kindFilter !== '*' && w.kind !== kindFilter) return false
       if (selectedSeat !== '*' && w.seat !== selectedSeat) return false
       if (providerFilter !== '*' && w.provider !== providerFilter) return false
-      if (
-        statusFilter === 'schedulable' &&
-        !(w.healthy && !w.draining && !w.busy && availableSeats.has(w.seat))
-      )
+      if (statusFilter === 'schedulable' && !isWorkerSchedulable(w, seatMap.get(w.seat)))
         return false
-      if (statusFilter === 'busy' && !w.busy) return false
+      if (statusFilter === 'busy' && !(w.active > 0 || w.busy)) return false
       if (statusFilter === 'draining' && !w.draining) return false
       if (statusFilter === 'unhealthy' && w.healthy) return false
-      return !q || `${w.id} ${w.provider} ${w.model} ${w.seat}`.toLowerCase().includes(q)
+      return (
+        !q ||
+        `${w.id} ${w.provider} ${w.model} ${w.seat} ${w.kind} ${w.protocol} ${w.connection}`
+          .toLowerCase()
+          .includes(q)
+      )
     })
     return matched.sort((a, b) => {
       if (sortBy === 'id') return compareNatural(a.id, b.id)
@@ -165,15 +206,17 @@ export function WorkersSection({
         return parseSeen(b.last_seen) - parseSeen(a.last_seen) || compareNatural(a.id, b.id)
       return priorityRank(a) - priorityRank(b) || compareNatural(a.id, b.id)
     })
-  }, [workers, searchQuery, statusFilter, providerFilter, selectedSeat, sortBy, availableSeats])
+  }, [workers, searchQuery, kindFilter, statusFilter, providerFilter, selectedSeat, sortBy, seatMap])
 
   const hasFilters =
     Boolean(searchQuery.trim()) ||
+    kindFilter !== '*' ||
     statusFilter !== '*' ||
     providerFilter !== '*' ||
     selectedSeat !== '*'
   const resetFilters = () => {
     setSearchQuery('')
+    setKindFilter('*')
     setStatusFilter('*')
     setProviderFilter('*')
     onSeatChange('*')
@@ -189,21 +232,40 @@ export function WorkersSection({
             {formatCount(filteredWorkers.length)} / {formatCount(workers.length)}
           </span>
         </div>
-        {hasFilters && (
+        <div className="flex items-center gap-1.5">
+          {hasFilters && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="h-7 px-2 text-xs text-muted-foreground"
+            >
+              <X className="size-3.5" />
+              重置
+            </Button>
+          )}
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            onClick={resetFilters}
-            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={onOpenAddBackend}
+            className="h-8 gap-1.5 px-2.5 text-xs"
           >
-            <X className="size-3.5" />
-            重置
+            <Plus className="size-3.5" />
+            添加后端
+            {pendingCount > 0 ? (
+              <span
+                aria-hidden="true"
+                className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums"
+              >
+                {formatCount(pendingCount)}
+              </span>
+            ) : null}
           </Button>
-        )}
+        </div>
       </div>
 
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative w-full lg:max-w-xs">
+        <div className="relative w-full lg:max-w-[240px]">
           <Search
             aria-hidden="true"
             className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -233,12 +295,22 @@ export function WorkersSection({
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <FilterSelect
+            value={kindFilter}
+            onValueChange={(v) => setKindFilter(v as KindFilter)}
+            label="类型筛选"
+            options={[
+              { value: '*', label: '全部类型' },
+              { value: 'runner', label: `Runner (${formatCount(kindCounts.runner)})` },
+              { value: 'api', label: `API (${formatCount(kindCounts.api)})` },
+            ]}
+          />
+          <FilterSelect
             value={statusFilter}
             onValueChange={(v) => setStatusFilter(v as StatusFilter)}
             label="状态筛选"
             options={[
               { value: '*', label: `全部 (${formatCount(counts.all)})` },
-              { value: 'schedulable', label: `候选实例 (${formatCount(counts.schedulable)})` },
+              { value: 'schedulable', label: `可调度 (${formatCount(counts.schedulable)})` },
               { value: 'busy', label: `执行中 (${formatCount(counts.busy)})` },
               { value: 'draining', label: `排空中 (${formatCount(counts.draining)})` },
               { value: 'unhealthy', label: `异常 (${formatCount(counts.unhealthy)})` },
@@ -267,6 +339,7 @@ export function WorkersSection({
             onValueChange={(v) => setSortBy(v as SortKey)}
             label="排序方式"
             icon
+            className="col-span-2 sm:col-span-1"
             options={SORT_OPTIONS}
           />
         </div>
@@ -286,9 +359,11 @@ export function WorkersSection({
                   <ArrowUpDown className="size-3 text-muted-foreground" />
                 </button>
               </TableHead>
+              <TableHead>类型</TableHead>
               <TableHead>提供方 / 模型</TableHead>
               <TableHead>席位</TableHead>
               <TableHead>状态</TableHead>
+              <TableHead className="text-right">并发</TableHead>
               <TableHead className="text-right">
                 <button
                   type="button"
@@ -305,7 +380,7 @@ export function WorkersSection({
                   onClick={() => setSortBy('last_seen')}
                   className="inline-flex items-center gap-1 hover:text-foreground"
                 >
-                  最近心跳
+                  最近活动
                   <ArrowUpDown className="size-3 text-muted-foreground" />
                 </button>
               </TableHead>
@@ -315,80 +390,115 @@ export function WorkersSection({
           <TableBody>
             {filteredWorkers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={9} className="h-20 text-center text-sm text-muted-foreground">
                   {emptyLabel}
                 </TableCell>
               </TableRow>
             ) : (
-              filteredWorkers.map((worker) => (
-                <TableRow
-                  key={worker.id}
-                  onClick={() => onInspectWorker(worker.id)}
-                  className={cn(
-                    'cursor-pointer',
-                    !worker.healthy && 'bg-destructive/5 hover:bg-destructive/10',
-                  )}
-                >
-                  <TableCell className="pl-3">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onInspectWorker(worker.id)
-                      }}
-                      className="font-mono text-sm font-medium text-foreground underline-offset-4 hover:underline"
-                    >
-                      {worker.id}
-                    </button>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="secondary" className="font-mono">
-                        {worker.provider || '—'}
-                      </Badge>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {worker.model || '—'}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {worker.seat || '—'}
-                  </TableCell>
-                  <TableCell>
-                    <WorkerStatusBadges worker={worker} />
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    <RequestCounts completed={worker.completed} failed={worker.failed} />
-                  </TableCell>
-                  <TableCell
-                    title={formatExactTimestamp(worker.last_seen)}
-                    className="text-right text-xs text-muted-foreground tabular-nums"
+              filteredWorkers.map((worker) => {
+                const seatPaused = Boolean(seatMap.get(worker.seat)?.paused)
+                return (
+                  <TableRow
+                    key={worker.id}
+                    onClick={() => onInspectWorker(worker.id)}
+                    className={cn(
+                      'cursor-pointer',
+                      !worker.healthy && 'bg-destructive/5 hover:bg-destructive/10',
+                    )}
                   >
-                    {formatRelativeTime(worker.last_seen, nowMs)}
-                  </TableCell>
-                  <TableCell className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="inline-flex items-center justify-end gap-1">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onRequestDrainAction(worker, !worker.draining)}
-                        className="h-7 px-2.5 text-xs"
+                    <TableCell className="pl-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onInspectWorker(worker.id)
+                        }}
+                        className="font-mono text-sm font-medium text-foreground underline-offset-4 hover:underline"
                       >
-                        {worker.draining ? '恢复' : '排空'}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onInspectWorker(worker.id)}
-                        aria-label={`查看 ${worker.id}`}
-                        className="size-7 text-muted-foreground"
+                        {worker.id}
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5">
+                        <KindBadge kind={worker.kind} />
+                        <span className="text-xs text-muted-foreground">
+                          {formatWorkerConnection(worker.connection)}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="secondary" className="font-mono">
+                            {worker.provider || '—'}
+                          </Badge>
+                          <span className="font-mono text-xs text-foreground">
+                            {worker.model || '—'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {formatWorkerProtocol(worker.protocol)}
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {worker.seat || '—'}
+                    </TableCell>
+                    <TableCell>
+                      <WorkerStatusBadges worker={worker} seatPaused={seatPaused} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <div
+                        className={cn(
+                          'font-medium',
+                          worker.busy && 'text-blue-600 dark:text-blue-400',
+                        )}
                       >
-                        <ChevronRight className="size-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
+                        {formatCount(worker.active)}
+                        <span className="font-normal text-muted-foreground">
+                          {' '}
+                          / {formatCount(worker.capacity)}
+                        </span>
+                      </div>
+                      {worker.rpm > 0 ? (
+                        <div className="text-[11px] text-muted-foreground">
+                          {formatWorkerRpm(worker.rpm)}
+                        </div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      <RequestCounts completed={worker.completed} failed={worker.failed} />
+                    </TableCell>
+                    <TableCell
+                      title={formatWorkerLastSeenExact(worker)}
+                      className="text-right text-xs text-muted-foreground tabular-nums"
+                    >
+                      {formatWorkerLastSeenRelative(worker, nowMs)}
+                    </TableCell>
+                    <TableCell className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onRequestDrainAction(worker, !worker.draining)}
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          {worker.draining ? '恢复' : '排空'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => onInspectWorker(worker.id)}
+                          aria-label={`查看 ${worker.id}`}
+                          className="size-7 text-muted-foreground"
+                        >
+                          <ChevronRight className="size-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })
             )}
           </TableBody>
         </Table>
@@ -400,69 +510,93 @@ export function WorkersSection({
             {emptyLabel}
           </div>
         ) : (
-          filteredWorkers.map((worker) => (
-            <div
-              key={worker.id}
-              className={cn(
-                'space-y-2 rounded-md border border-border bg-card p-3',
-                !worker.healthy && 'border-destructive/40 bg-destructive/5',
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <button
-                    type="button"
+          filteredWorkers.map((worker) => {
+            const seatPaused = Boolean(seatMap.get(worker.seat)?.paused)
+            return (
+              <div
+                key={worker.id}
+                className={cn(
+                  'space-y-2 rounded-md border border-border bg-card p-3',
+                  !worker.healthy && 'border-destructive/40 bg-destructive/5',
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => onInspectWorker(worker.id)}
+                      className="block max-w-full truncate font-mono text-sm font-medium text-foreground"
+                    >
+                      {worker.id}
+                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <WorkerStatusBadges worker={worker} seatPaused={seatPaused} />
+                      <KindBadge kind={worker.kind} />
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {formatWorkerLastSeenRelative(worker, nowMs)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border pt-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-muted-foreground">提供方</span>
+                    <p className="truncate font-mono">{worker.provider || '—'}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-muted-foreground">模型</span>
+                    <p className="truncate font-mono">{worker.model || '—'}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-muted-foreground">连接 / 协议</span>
+                    <p className="truncate">
+                      {formatWorkerConnection(worker.connection)} ·{' '}
+                      {formatWorkerProtocol(worker.protocol)}
+                    </p>
+                  </div>
+                  <div className="min-w-0 tabular-nums">
+                    <span className="text-muted-foreground">并发</span>
+                    <p className="truncate">
+                      <span className="font-medium">{formatCount(worker.active)}</span>
+                      <span className="text-muted-foreground">
+                        {' '}
+                        / {formatCount(worker.capacity)}
+                      </span>
+                      {worker.rpm > 0 ? ` · ${formatWorkerRpm(worker.rpm)}` : ''}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-muted-foreground">席位</span>
+                    <p className="truncate font-mono">{worker.seat || '—'}</p>
+                  </div>
+                  <div className="tabular-nums">
+                    <span className="text-muted-foreground">完成 / 失败</span>
+                    <p>
+                      <RequestCounts completed={worker.completed} failed={worker.failed} />
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 border-t border-border pt-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     onClick={() => onInspectWorker(worker.id)}
-                    className="block max-w-full truncate font-mono text-sm font-medium text-foreground"
+                    className="h-8 text-xs"
                   >
-                    {worker.id}
-                  </button>
-                  <WorkerStatusBadges worker={worker} />
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {formatRelativeTime(worker.last_seen, nowMs)}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border pt-2 text-xs">
-                <div className="min-w-0">
-                  <span className="text-muted-foreground">提供方</span>
-                  <p className="truncate font-mono">{worker.provider || '—'}</p>
-                </div>
-                <div className="min-w-0">
-                  <span className="text-muted-foreground">模型</span>
-                  <p className="truncate font-mono">{worker.model || '—'}</p>
-                </div>
-                <div className="min-w-0">
-                  <span className="text-muted-foreground">席位</span>
-                  <p className="truncate font-mono">{worker.seat || '—'}</p>
-                </div>
-                <div className="tabular-nums">
-                  <span className="text-muted-foreground">完成 / 失败</span>
-                  <p>
-                    <RequestCounts completed={worker.completed} failed={worker.failed} />
-                  </p>
+                    详情
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onRequestDrainAction(worker, !worker.draining)}
+                    className="h-8 text-xs"
+                  >
+                    {worker.draining ? '恢复' : '排空'}
+                  </Button>
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2 border-t border-border pt-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onInspectWorker(worker.id)}
-                  className="h-8 text-xs"
-                >
-                  详情
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onRequestDrainAction(worker, !worker.draining)}
-                  className="h-8 text-xs"
-                >
-                  {worker.draining ? '恢复' : '排空'}
-                </Button>
-              </div>
-            </div>
-          ))
+            )
+          })
         )}
       </div>
     </section>

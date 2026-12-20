@@ -1,7 +1,7 @@
 import { Activity, CheckCircle2, Layers, Server } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { GatewayStatus } from '@/lib/api'
-import { computeSuccessRate, formatCount, formatRate } from '@/lib/format'
+import { computeSuccessRate, formatCount, formatRate, getWorkerFreeSlots } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface OverviewSectionProps {
@@ -10,21 +10,31 @@ interface OverviewSectionProps {
 
 export function OverviewSection({ status }: OverviewSectionProps) {
   const totalWorkers = status.workers.length
-  const idle = new Map<string, number>()
+  const seatMap = new Map(status.seats.map((s) => [s.id, s]))
+  const freeBySeat = new Map<string, number>()
+  let unseatedFree = 0
+  let unseatedCapacity = 0
   for (const w of status.workers) {
-    if (w.healthy && !w.draining && !w.busy) {
-      idle.set(w.seat, (idle.get(w.seat) ?? 0) + 1)
+    const seat = seatMap.get(w.seat)
+    const free = getWorkerFreeSlots(w, seat)
+    if (seat) {
+      freeBySeat.set(seat.id, (freeBySeat.get(seat.id) ?? 0) + free)
+    } else {
+      unseatedFree += free
+      unseatedCapacity += w.capacity
     }
   }
 
-  const schedulableCount = status.seats.reduce(
-    (sum, s) =>
-      sum + (s.paused ? 0 : Math.min(idle.get(s.id) ?? 0, Math.max(0, s.capacity - s.active))),
-    0,
-  )
-  const totalCapacity = status.seats.reduce((sum, s) => sum + s.capacity, 0)
-  const busyCount = status.workers.filter((w) => w.busy).length
-  const healthyCount = status.workers.filter((w) => w.healthy).length
+  const schedulableCount =
+    status.seats.reduce(
+      (sum, s) => sum + Math.min(freeBySeat.get(s.id) ?? 0, Math.max(0, s.capacity - s.active)),
+      0,
+    ) + unseatedFree
+  const totalCapacity = status.seats.reduce((sum, s) => sum + s.capacity, 0) + unseatedCapacity
+  const activeCount = status.workers.reduce((sum, w) => sum + w.active, 0)
+  const availableCount = status.workers.filter((w) => w.healthy && !w.draining).length
+  const runnerCount = status.workers.filter((w) => w.kind === 'runner').length
+  const apiCount = status.workers.filter((w) => w.kind === 'api').length
   const drainingCount = status.workers.filter((w) => w.draining).length
   const unhealthyCount = status.workers.filter((w) => !w.healthy).length
   const pausedSeats = status.seats.filter((s) => s.paused).length
@@ -72,7 +82,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            执行中 {formatCount(busyCount)}
+            执行中 {formatCount(activeCount)}
             {pausedSeats > 0 ? (
               <span className="text-amber-600 dark:text-amber-400">
                 {' '}
@@ -85,22 +95,35 @@ export function OverviewSection({ status }: OverviewSectionProps) {
 
       <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-          <CardTitle className="text-sm font-medium">健康实例</CardTitle>
+          <CardTitle className="text-sm font-medium">可用后端</CardTitle>
           <Server className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
           <div className="text-2xl font-bold tabular-nums">
-            {formatCount(healthyCount)}
+            {formatCount(availableCount)}
             <span className="text-base font-normal text-muted-foreground">
               {' '}
               / {formatCount(totalWorkers)}
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            排空 {formatCount(drainingCount)} ·{' '}
-            <span className={cn(unhealthyCount > 0 && 'text-destructive')}>
-              异常 {formatCount(unhealthyCount)}
-            </span>
+            {apiCount > 0 ? (
+              <>
+                {runnerCount > 0 ? `Runner ${formatCount(runnerCount)} · ` : ''}
+                API {formatCount(apiCount)}
+                {drainingCount > 0 ? ` · 排空 ${formatCount(drainingCount)}` : ''}
+                {unhealthyCount > 0 ? (
+                  <span className="text-destructive"> · 异常 {formatCount(unhealthyCount)}</span>
+                ) : null}
+              </>
+            ) : (
+              <>
+                排空 {formatCount(drainingCount)} ·{' '}
+                <span className={cn(unhealthyCount > 0 && 'text-destructive')}>
+                  异常 {formatCount(unhealthyCount)}
+                </span>
+              </>
+            )}
           </p>
         </CardContent>
       </Card>

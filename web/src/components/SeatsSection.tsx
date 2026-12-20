@@ -10,7 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { SeatStatus, WorkerStatus } from '@/lib/api'
-import { formatCount } from '@/lib/format'
+import { formatCount, isWorkerSeatPaused } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface SeatsSectionProps {
@@ -21,7 +21,12 @@ interface SeatsSectionProps {
 }
 
 function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
-  if (seat.paused) return { label: '已暂停', variant: 'destructive' as const }
+  const hasApi = linked.some((w) => w.kind === 'api')
+  if (seat.paused) {
+    return hasApi
+      ? { label: 'Runner 已暂停', variant: 'secondary' as const }
+      : { label: '已暂停', variant: 'destructive' as const }
+  }
   if (!linked.some((w) => w.healthy && !w.draining))
     return { label: '无可用实例', variant: 'outline' as const, muted: true }
   if (seat.capacity === 0) return { label: '无额度', variant: 'outline' as const, muted: true }
@@ -83,7 +88,11 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
             ) : (
               seats.map((seat) => {
                 const linked = workersBySeat.get(seat.id) ?? []
-                const healthy = linked.filter((w) => w.healthy).length
+                const available = linked.filter(
+                  (w) => w.healthy && !w.draining && !isWorkerSeatPaused(w, seat),
+                ).length
+                const runners = linked.filter((w) => w.kind === 'runner').length
+                const apis = linked.filter((w) => w.kind === 'api').length
                 const draining = linked.filter((w) => w.draining).length
                 const selected = selectedSeat === seat.id
                 const state = getSeatState(seat, linked)
@@ -139,9 +148,17 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
                       </div>
                     </TableCell>
                     <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">
-                      {linked.length > 0
-                        ? `${formatCount(healthy)}/${formatCount(linked.length)} 健康${draining > 0 ? ` · ${formatCount(draining)} 排空` : ''}`
-                        : '0'}
+                      {linked.length > 0 ? (
+                        <>
+                          {`${formatCount(available)}/${formatCount(linked.length)} 可用`}
+                          {apis > 0
+                            ? ` · ${runners > 0 ? `${formatCount(runners)} Runner · ` : ''}${formatCount(apis)} API`
+                            : ''}
+                          {draining > 0 ? ` · ${formatCount(draining)} 排空` : ''}
+                        </>
+                      ) : (
+                        '0'
+                      )}
                     </TableCell>
                   </TableRow>
                 )

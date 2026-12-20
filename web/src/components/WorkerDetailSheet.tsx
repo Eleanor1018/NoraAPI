@@ -11,7 +11,17 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { SeatStatus, WorkerStatus } from '@/lib/api'
-import { computeSuccessRate, formatCount, formatExactTimestamp, formatRate } from '@/lib/format'
+import {
+  computeSuccessRate,
+  formatCount,
+  formatRate,
+  formatWorkerConnection,
+  formatWorkerKind,
+  formatWorkerLastSeenExact,
+  formatWorkerProtocol,
+  formatWorkerRpm,
+  isWorkerSeatPaused,
+} from '@/lib/format'
 
 interface Props {
   workerId: string | null
@@ -30,16 +40,29 @@ export function WorkerDetailSheet({
   onRequestDrainAction,
 }: Props) {
   const [copied, setCopied] = useState('')
+  const seatPausedForWorker = worker ? isWorkerSeatPaused(worker, seat) : false
   const rows = worker
     ? [
-        ['模型', worker.model],
-        ['提供方', worker.provider],
-        ['席位', worker.seat],
-        ['席位并发', seat?.paused ? '已暂停' : seat ? `${seat.active} / ${seat.capacity}` : '—'],
+        ['类型', formatWorkerKind(worker.kind)],
+        ['连接', formatWorkerConnection(worker.connection)],
+        ['协议', formatWorkerProtocol(worker.protocol)],
+        ['模型', worker.model || '—'],
+        ['提供方', worker.provider || '—'],
+        ['并发', `${formatCount(worker.active)} / ${formatCount(worker.capacity)}`],
+        ['速率上限', formatWorkerRpm(worker.rpm)],
+        ['席位', worker.seat || '—'],
+        [
+          '席位并发',
+          seatPausedForWorker
+            ? '已暂停'
+            : seat
+              ? `${formatCount(seat.active)} / ${formatCount(seat.capacity)}`
+              : '—',
+        ],
         ['已完成', formatCount(worker.completed)],
         ['失败', formatCount(worker.failed)],
         ['成功率', formatRate(computeSuccessRate(worker.completed, worker.failed))],
-        ['最近心跳', formatExactTimestamp(worker.last_seen)],
+        [worker.kind === 'api' ? '最近请求' : '最近心跳', formatWorkerLastSeenExact(worker)],
       ]
     : []
 
@@ -77,7 +100,7 @@ export function WorkerDetailSheet({
                   {copied === worker.id ? <Check /> : <Copy />}
                 </Button>
               )}
-              <WorkerStatusBadges worker={worker} />
+              <WorkerStatusBadges worker={worker} seatPaused={Boolean(seat?.paused)} />
             </div>
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (
