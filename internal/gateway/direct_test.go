@@ -114,3 +114,45 @@ func TestMixedBillingAndActivation(t *testing.T) {
 		t.Fatal("drain failed")
 	}
 }
+
+func TestDirectStreamAbortsOnTruncation(t *testing.T) {
+	tokens(t)
+	t.Setenv("UPSTREAM", "vendor-key")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(b), `"store":false`) {
+			t.Error("stateful response allowed")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"delta\":\"text\"}\n\n")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer up.Close()
+	g, err := Load(strings.NewReader(fmt.Sprintf(apiOnly, up.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	for _, field := range []string{`"background":true`, `"store":true`, `"previous_response_id":"resp_1"`, `"conversation":"c"`} {
+		if call(h, "POST", "/v1/responses", "KEY", `{"model":"paid",`+field+`}`).Code != 400 {
+			t.Fatal(field)
+		}
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	r, _ := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/v1/responses", strings.NewReader(`{"model":"paid","input":"hi","stream":true}`))
+	r.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
+	resp, err := srv.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err == nil || !strings.Contains(string(data), "text") {
+		t.Fatalf("truncation looked like success: %q %v", data, err)
+	}
+	if status := g.pool.Status(); status.Failed != 1 || status.Seats[0].Active != 0 {
+		t.Fatal("lease not released")
+	}
+}

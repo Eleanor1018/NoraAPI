@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
+	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -59,6 +61,10 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			responses.WriteError(w, turn.ErrModel)
 			return
 		}
+		if route.Kind == scheduler.API && !foreground(fields, protocol) {
+			responses.WriteError(w, turn.ErrInvalid)
+			return
+		}
 		// Canonicalize the top-level object. In particular duplicated 'model'
 		// keys can never authorize one model while forwarding another.
 		fields["model"], _ = json.Marshal(route.UpstreamModel)
@@ -71,8 +77,36 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		err = g.pool.Run(r.Context(), seat, model, responses.SessionHint(r.Header), func(id string) error {
 			return g.backends.Endpoint(id).Execute(out, r, body)
 		})
-		if err != nil && !out.started && !errors.Is(err, context.Canceled) {
+		if err == nil || errors.Is(err, context.Canceled) {
+			return
+		}
+		if out.started && route.Kind == scheduler.API {
+			// The native stream has no synthetic error envelope. Reset the
+			// transport after releasing the lease instead of signaling success.
+			panic(http.ErrAbortHandler)
+		}
+		if !out.started {
 			responses.WriteError(w, err)
 		}
 	}
+}
+
+// A direct lease only covers synchronous generation. This gateway does not
+// expose upstream job polling or retrieval of stored conversations.
+func foreground(fields map[string]json.RawMessage, protocol string) bool {
+	for _, k := range []string{"background", "store"} {
+		v := fields[k]
+		if len(v) > 0 && string(v) != "false" && string(v) != "null" {
+			return false
+		}
+	}
+	if protocol == backend.Responses {
+		for _, k := range []string{"previous_response_id", "conversation", "prompt"} {
+			if v := fields[k]; len(v) > 0 && string(v) != "null" && string(v) != `""` {
+				return false
+			}
+		}
+		fields["store"] = json.RawMessage("false")
+	}
+	return true
 }
