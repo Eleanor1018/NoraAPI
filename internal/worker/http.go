@@ -1,0 +1,177 @@
+// Package worker transports a single turn to a specific runner. A stream
+// without a terminal frame is always a failure, even after visible output.
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+type Identity struct {
+	ID    string `json:"id"`
+	Seat  string `json:"seat"`
+	Model string `json:"model"`
+}
+
+type Runner interface {
+	Run(context.Context, turn.Request, turn.Emit) error
+}
+
+type frame struct {
+	Event *turn.Event `json:"event,omitempty"`
+	End   string      `json:"end,omitempty"`
+}
+
+func terminal(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, turn.ErrQuota):
+		return "quota"
+	case errors.Is(err, turn.ErrInvalid):
+		return "invalid"
+	case errors.Is(err, turn.ErrBusy):
+		return "busy"
+	default:
+		return "unavailable"
+	}
+}
+
+func Handler(identity Identity, secret string, runner Runner) http.Handler {
+	key := auth.Key(secret)
+	var active atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /internal/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(identity)
+	})
+	mux.HandleFunc("POST /internal/run", func(w http.ResponseWriter, r *http.Request) {
+		if !active.CompareAndSwap(false, true) {
+			w.WriteHeader(429)
+			return
+		}
+		defer active.Store(false)
+		var req turn.Request
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req) != nil || req.Model != identity.Model {
+			w.WriteHeader(400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		enc := json.NewEncoder(w)
+		rc := http.NewResponseController(w)
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+		defer cancel()
+		err := runner.Run(ctx, req, func(e turn.Event) error {
+			if err := enc.Encode(frame{Event: &e}); err != nil {
+				return err
+			}
+			return rc.Flush()
+		})
+		_ = enc.Encode(frame{End: terminal(err)})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if secret == "" || auth.From(r) != key {
+			w.WriteHeader(401)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+type Client struct {
+	Identity
+	URL    string
+	Secret string
+}
+
+// No redirects, environment proxy, or automatic application-level retry.
+var client = &http.Client{
+	Transport:     &http.Transport{MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func (c Client) request(ctx context.Context, method, path string, body io.Reader) (io.ReadCloser, error) {
+	r, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.URL, "/")+path, body)
+	if err != nil {
+		return nil, turn.ErrUnavailable
+	}
+	r.Header.Set("Authorization", "Bearer "+c.Secret)
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(r)
+	if err != nil {
+		return nil, turn.ErrUnavailable
+	}
+	if resp.StatusCode == 200 {
+		return resp.Body, nil
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case 400:
+		return nil, turn.ErrInvalid
+	case 429:
+		return nil, turn.ErrBusy
+	default:
+		return nil, turn.ErrUnavailable
+	}
+}
+
+func (c Client) Healthy(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	body, err := c.request(ctx, http.MethodGet, "/internal/health", nil)
+	if err != nil {
+		return false
+	}
+	defer body.Close()
+	var id Identity
+	return json.NewDecoder(io.LimitReader(body, 4096)).Decode(&id) == nil && id == c.Identity
+}
+
+func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return turn.ErrInvalid
+	}
+	body, err := c.request(ctx, http.MethodPost, "/internal/run", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	dec := json.NewDecoder(io.LimitReader(body, 64<<20))
+	for {
+		var f frame
+		if dec.Decode(&f) != nil {
+			return turn.ErrUnavailable
+		}
+		if f.Event != nil {
+			if err := emit(*f.Event); err != nil {
+				return err
+			}
+			continue
+		}
+		switch f.End {
+		case "ok":
+			return nil
+		case "quota":
+			return turn.ErrQuota
+		case "invalid":
+			return turn.ErrInvalid
+		case "busy":
+			return turn.ErrBusy
+		default:
+			return turn.ErrUnavailable
+		}
+	}
+}
