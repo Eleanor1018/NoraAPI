@@ -16,7 +16,7 @@ import (
 type reverseRunner struct {
 	id    string
 	link  *tunnel.Link
-	probe func(context.Context) bool
+	probe func(context.Context, http.RoundTripper) bool
 }
 
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,11 @@ func TestReverseStream(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		link.Accept(w, r, c.Healthy, func(ok bool) {
+		link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
+			pinned := c
+			pinned.Transport = transport
+			return pinned.Healthy(ctx)
+		}, func(ok bool) {
 			if ok {
 				select {
 				case ready <- struct{}{}:
@@ -88,6 +93,48 @@ func TestRejectInsecureOrigin(t *testing.T) {
 	for _, u := range []string{"http://public.example", "http://localhost", "https://user@example.org", "https://example.org/?a", "https://example.org/path"} {
 		if Connect(ctx, u, "host", "token", http.NotFoundHandler()) == nil {
 			t.Fatal("accepted", u)
+		}
+	}
+}
+
+func TestReconnectAndRejectMismatchedIdentity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	id := worker.Identity{ID: "home", Seat: "s", Model: "m"}
+	const token = "example"
+	link := new(Link)
+	result := make(chan bool, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
+			c := worker.Client{Identity: id, URL: "https://runner.invalid", Secret: token, Transport: transport}
+			ok := c.Healthy(ctx)
+			select {
+			case result <- ok:
+			case <-ctx.Done():
+			}
+			return ok
+		}, func(bool) {})
+	}))
+	defer server.Close()
+	wrong := id
+	wrong.Seat = "other"
+	var attempts atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity := id
+		if attempts.Add(1) == 1 {
+			identity = wrong
+		}
+		worker.Handler(identity, token, echo{}).ServeHTTP(w, r)
+	})
+	go Connect(ctx, server.URL, id.ID, token, handler)
+	for _, want := range []bool{false, true} {
+		select {
+		case got := <-result:
+			if got != want {
+				t.Fatalf("identity verification got %v want %v", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal("failed to reconnect")
 		}
 	}
 }

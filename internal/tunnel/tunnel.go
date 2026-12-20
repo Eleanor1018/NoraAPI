@@ -34,7 +34,7 @@ func (l *Link) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Accept must only be called after authentication. Never replace a live
 // connection or publish one to the scheduler until its identity matches.
-func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context.Context) bool, observe func(bool)) {
+func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context.Context, http.RoundTripper) bool, observe func(bool)) {
 	if !l.lock.TryLock() {
 		w.WriteHeader(http.StatusConflict)
 		return
@@ -52,25 +52,47 @@ func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context
 	if err != nil {
 		return
 	}
+	transport.ReadIdleTimeout = 20 * time.Second
+	transport.PingTimeout = 10 * time.Second
 	transport.WriteByteTimeout = 10 * time.Second
 	cc, err := transport.NewClientConn(conn)
 	if err != nil {
 		return
 	}
 	defer cc.Close()
+	// Validate on the private connection before making the transport visible.
+	if !probe(ctx, cc) {
+		return
+	}
 	l.conn.Store(cc)
+	observe(true)
 	defer func() {
 		l.conn.Store(nil)
 		observe(false)
 	}()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	for probe(ctx) {
-		observe(true)
+	failures := 0
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		}
+		if cc.State().Closed {
+			return
+		}
+		// Stop admission immediately, but preserve active streams across
+		// a transient missed probe. Dead peers are also detected by HTTP/2.
+		if probe(ctx, cc) {
+			failures = 0
+			observe(true)
+		} else {
+			failures++
+			observe(false)
+			if failures >= 3 {
+				return
+			}
 		}
 	}
 }

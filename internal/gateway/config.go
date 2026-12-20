@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -173,7 +175,11 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 			link := new(tunnel.Link)
 			c.URL, c.Transport = "https://runner.invalid", link
 			ep = backend.Runner(c)
-			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: ep.Probe}
+			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: func(ctx context.Context, transport http.RoundTripper) bool {
+				pinned := c
+				pinned.Transport = transport
+				return pinned.Healthy(ctx)
+			}}
 			ep.Probe = nil // The reverse connection owns its health lifecycle.
 		default:
 			return spec, errors.New("expected http or reverse runner connection")
