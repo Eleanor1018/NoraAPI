@@ -142,6 +142,7 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 		output:    make([]any, 0, 2),
 	}
 
+	var emitErr error
 	emit := func(ev turn.Event) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -149,11 +150,15 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 		if s.writeErr != nil {
 			return s.writeErr
 		}
+		if emitErr != nil {
+			return emitErr
+		}
 		if ev.Delta == "" && ev.Call == nil {
 			return nil
 		}
 		if ev.Call != nil && (ev.Call.ID == "" || ev.Call.Name == "") {
-			return errMalformedCall
+			emitErr = errMalformedCall
+			return emitErr
 		}
 		if ev.Delta != "" {
 			if err := s.emitDelta(ev.Delta); err != nil {
@@ -171,6 +176,9 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 	err := h.execute(ctx, session, turnReq, emit)
 	if s.writeErr != nil || errors.Is(r.Context().Err(), context.Canceled) {
 		return
+	}
+	if err == nil {
+		err = emitErr
 	}
 	if err == nil {
 		if ctxErr := r.Context().Err(); ctxErr != nil {
