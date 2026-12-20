@@ -115,10 +115,10 @@ export function TopBar({
               aria-label="自动刷新间隔"
               className="h-9 w-[108px] bg-surface-container-low/80 px-3 sm:w-[116px]"
             >
-              <div className="flex items-center gap-1.5 truncate">
+              <span className="flex items-center gap-1.5 truncate">
                 <Timer className="h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
                 <SelectValue />
-              </div>
+              </span>
             </SelectTrigger>
             <SelectContent align="end">
               {POLL_OPTIONS.map((option) => (
