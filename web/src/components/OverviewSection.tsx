@@ -45,9 +45,9 @@ export function OverviewSection({ status }: OverviewSectionProps) {
   return (
     <section
       aria-label="核心指标"
-      className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
     >
-      <Card className="gap-2 py-4">
+      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
           <CardTitle className="text-sm font-medium">请求队列</CardTitle>
           <Layers className="size-4 text-muted-foreground" />
@@ -71,7 +71,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4">
+      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
           <CardTitle className="text-sm font-medium">可用并发</CardTitle>
           <Activity className="size-4 text-muted-foreground" />
@@ -96,7 +96,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4">
+      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
           <CardTitle className="text-sm font-medium">健康实例</CardTitle>
           <Server className="size-4 text-muted-foreground" />
@@ -118,7 +118,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4">
+      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
           <CardTitle className="text-sm font-medium">已完成请求</CardTitle>
           <CheckCircle2 className="size-4 text-muted-foreground" />

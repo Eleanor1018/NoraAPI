@@ -49,7 +49,8 @@ export function App() {
   const [route, setRoute] = useState<ConsoleRoute>(() =>
     parseRouteFromHash(window.location.hash),
   )
-  const [selectedSeat, setSelectedSeat] = useState<string>('all')
+  const [resuming,setResuming] = useState(false)
+  const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
   const [toastNotice, setToastNotice] = useState<ToastNotice | null>(null)
@@ -103,7 +104,7 @@ export function App() {
 
   const handleSignOut = useCallback(() => {
     clearToastTimer()
-    setSelectedSeat('all')
+    setSelectedSeat('*')
     setInspectedWorkerId(null)
     setDrainTarget(null)
     setToastNotice(null)
@@ -114,7 +115,7 @@ export function App() {
   const handleSelectSeat = useCallback(
     (seatId: string) => {
       setSelectedSeat(seatId)
-      if (seatId !== 'all') {
+      if (seatId !== '*') {
         navigate('workers')
       }
     },
@@ -241,15 +242,19 @@ export function App() {
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={resuming}
                   onClick={async () => {
                     if (!window.confirm(`确认恢复席位 ${seat.id} 的调度？`)) {
                       return
                     }
                     try {
+                      setResuming(true)
                       await gateway.resume(seat.id)
                       showToast(`已恢复席位 ${seat.id}`)
-                    } catch {
-                      showToast('恢复失败，请重试', 'error')
+                    } catch (error) {
+                      if (!(error instanceof DOMException && error.name === 'AbortError')) showToast('恢复失败，请重试', 'error')
+                    } finally {
+                      setResuming(false)
                     }
                   }}
                 >
@@ -258,22 +263,8 @@ export function App() {
               </div>
             ))}
 
-            {route === 'overview' ? (
-              <>
-                <OverviewSection status={status} />
-                <WorkersSection
-                  workers={status.workers}
-                  seats={status.seats}
-                  nowMs={gateway.nowMs}
-                  selectedSeat={selectedSeat}
-                  onSeatChange={setSelectedSeat}
-                  onInspectWorker={setInspectedWorkerId}
-                  onRequestDrainAction={handleRequestDrainAction}
-                />
-              </>
-            ) : null}
-
-            {route === 'workers' ? (
+            {route === 'overview' && <OverviewSection status={status} />}
+            {route !== 'seats' && (
               <WorkersSection
                 workers={status.workers}
                 seats={status.seats}
@@ -283,7 +274,7 @@ export function App() {
                 onInspectWorker={setInspectedWorkerId}
                 onRequestDrainAction={handleRequestDrainAction}
               />
-            ) : null}
+            )}
 
             {route === 'seats' ? (
               <SeatsSection

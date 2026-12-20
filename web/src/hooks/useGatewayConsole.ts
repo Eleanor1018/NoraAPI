@@ -142,7 +142,7 @@ export function useGatewayConsole(): GatewayConsoleState {
         return
       }
       if (error instanceof ApiError && error.kind === 'auth') {
-        evictSession('运维令牌已被网关拒绝（401），已清除内存会话，请重新验证。')
+        evictSession('登录已过期')
         return
       }
       if (error instanceof ApiError) {
@@ -169,21 +169,22 @@ export function useGatewayConsole(): GatewayConsoleState {
       const epoch = authEpochRef.current
 
       const controller = new AbortController()
+      if (mutation.current) throw new ApiError("操作进行中", {kind:"http"})
       mutation.current = controller
       try {
         await send(activeToken, controller.signal)
+        if (authEpochRef.current === epoch) await refresh()
+        if (authEpochRef.current !== epoch) throw new DOMException("Signed out", "AbortError")
       } catch (error) {
         if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
-          evictSession('运维令牌已失效（401），未能完成变更，请重新验证。')
+          evictSession('登录已过期')
         }
         throw error
       } finally {
         if (mutation.current === controller) mutation.current = null
       }
 
-      if (authEpochRef.current === epoch) {
-        await refresh()
-      }
+
     },
     [evictSession, refresh],
   )

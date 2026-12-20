@@ -107,7 +107,7 @@ function parseSeat(raw: unknown): SeatStatus | null {
 
 function parseGatewayStatus(raw: unknown): GatewayStatus {
   if (!isRecord(raw)) {
-    throw new ApiError('控制面返回了无效的数据结构，请确认接口版本是否匹配。', {
+    throw new ApiError('状态数据无效', {
       kind: 'parse',
     })
   }
@@ -119,7 +119,7 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
     'uptime_seconds' in raw
 
   if (!hasCoreMetric) {
-    throw new ApiError('控制面响应缺少预期状态字段，请检查网关反向代理配置。', {
+    throw new ApiError('状态数据不完整', {
       kind: 'parse',
     })
   }
@@ -175,7 +175,7 @@ function formatHttpErrorMessage(status: number, serverMessage: string | null): s
     return `当前令牌无权访问控制面接口${detail}`
   }
   if (status === 404) {
-    return `未找到目标资源或控制面接口${detail}`
+    return `未找到资源${detail}`
   }
   if (status === 409) {
     return `当前实例状态冲突，请刷新后重试${detail}`
@@ -221,7 +221,7 @@ async function fetchWithTimeout(
     })
   } catch (error) {
     if (timedOut) {
-      throw new ApiError('连接网关控制面超时，请检查网络或服务负载。', {
+      throw new ApiError('连接超时', {
         kind: 'timeout',
       })
     }
@@ -269,7 +269,7 @@ export async function fetchGatewayStatus(
   try {
     data = await response.json()
   } catch {
-    throw new ApiError('控制面未返回有效的 JSON 状态数据，请检查 /admin/api/status 路由。', {
+    throw new ApiError('状态数据无效', {
       status: response.status,
       kind: 'parse',
     })
