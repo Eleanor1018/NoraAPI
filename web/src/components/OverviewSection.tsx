@@ -24,9 +24,14 @@ interface OverviewSectionProps {
 
 export function OverviewSection({ status }: OverviewSectionProps) {
   const totalWorkers = status.workers.length
-  const schedulableCount = status.workers.filter(
-    (w) => w.healthy && !w.draining,
-  ).length
+  const idle = new Map<string, number>()
+  for (const w of status.workers) {
+    if (w.healthy && !w.draining && !w.busy) idle.set(w.seat, (idle.get(w.seat) ?? 0) + 1)
+  }
+  const schedulableCount = status.seats.reduce(
+    (sum, s) => sum + (s.paused ? 0 : Math.min(idle.get(s.id) ?? 0, Math.max(0, s.capacity - s.active))), 0,
+  )
+  const capacity = status.seats.reduce((sum, s) => sum + s.capacity, 0)
   const busyCount = status.workers.filter((w) => w.busy).length
 
   // Strictly disjoint visual posture partition so the segmented bar always sums to totalWorkers.
@@ -61,7 +66,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
   const postureSegments = [
     {
       key: 'ready',
-      label: '空闲就绪',
+      label: '空闲',
       count: readyIdleCount,
       barClass: 'bg-success',
       dotClass: 'bg-success',
@@ -98,7 +103,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-medium text-on-surface-variant">
                 <Layers className="h-4 w-4 text-primary" />
-                <span>排队与背压水位</span>
+                <span>请求队列</span>
               </div>
               <Badge variant={queueState.badge}>{queueState.label}</Badge>
             </div>
@@ -151,13 +156,13 @@ export function OverviewSection({ status }: OverviewSectionProps) {
             <div className="min-w-0 space-y-1 border-l border-outline-variant/65 pl-2.5">
               <div className="flex items-center gap-1 text-[11px] text-on-surface-variant">
                 <Server className="h-3 w-3 shrink-0" />
-                <span className="truncate">可调度</span>
+                <span className="truncate">可用并发</span>
               </div>
               <p className="text-sm font-semibold text-on-surface tabular-nums">
                 {formatCount(schedulableCount)}
                 <span className="font-normal text-on-surface-variant">
                   {' '}
-                  / {formatCount(totalWorkers)}
+                  / {formatCount(capacity)}
                 </span>
               </p>
             </div>
@@ -242,7 +247,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
                 <Badge variant={status.failed > 0 ? 'error' : 'tonal'}>
                   {status.failed > 0 && totalHandled > 0
                     ? `占比 ${((status.failed / totalHandled) * 100).toFixed(1)}%`
-                    : '运行平稳'}
+                    : '暂无失败'}
                 </Badge>
               </div>
             </CardContent>
@@ -254,7 +259,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
           <CardContent className="space-y-3.5 p-5.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-on-surface-variant">
-                实例集群态势
+                实例状态
               </span>
               <span className="text-xs text-on-surface-variant tabular-nums">
                 共 {formatCount(totalWorkers)} 个工作实例

@@ -98,15 +98,19 @@ export function WorkersSection({
     return Array.from(set).sort(compareNatural)
   }, [seats, workers, selectedSeat])
 
+  const available = useMemo(() => new Set(
+    seats.filter((s) => !s.paused && s.active < s.capacity).map((s) => s.id),
+  ), [seats])
+
   const statusCounts = useMemo(
     () => ({
       all: workers.length,
-      schedulable: workers.filter((w) => w.healthy && !w.draining).length,
+      schedulable: workers.filter((w) => w.healthy && !w.draining && !w.busy && available.has(w.seat)).length,
       busy: workers.filter((w) => w.busy).length,
       draining: workers.filter((w) => w.draining).length,
       unhealthy: workers.filter((w) => !w.healthy).length,
     }),
-    [workers],
+    [workers, available],
   )
 
   const filteredWorkers = useMemo(() => {
@@ -116,7 +120,7 @@ export function WorkersSection({
       if (selectedSeat !== 'all' && worker.seat !== selectedSeat) return false
       if (providerFilter !== 'all' && worker.provider !== providerFilter) return false
 
-      if (statusFilter === 'schedulable' && !(worker.healthy && !worker.draining)) {
+      if (statusFilter === 'schedulable' && !(worker.healthy && !worker.draining && !worker.busy && available.has(worker.seat))) {
         return false
       }
       if (statusFilter === 'busy' && !worker.busy) return false
@@ -155,7 +159,7 @@ export function WorkersSection({
           )
       }
     })
-  }, [workers, searchQuery, statusFilter, providerFilter, selectedSeat, sortBy])
+  }, [workers, searchQuery, statusFilter, providerFilter, selectedSeat, sortBy, available])
 
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||

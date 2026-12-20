@@ -44,6 +44,10 @@ export function getWorkerDispatchSummary(
     }
   }
 
+  if (seat?.paused) {
+    return { label: '席位暂停', detail: '上游额度已耗尽，等待运维人员确认恢复。', tone: 'warning' }
+  }
+
   if (seat && seat.capacity === 0) {
     return {
       label: '空闲 · 席位无并发额度',
