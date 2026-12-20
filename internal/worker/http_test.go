@@ -14,7 +14,7 @@ type runFunc func(context.Context, turn.Request, turn.Emit) error
 
 func (fn runFunc) Run(ctx context.Context, r turn.Request, e turn.Emit) error { return fn(ctx, r, e) }
 func TestPinnedStream(t *testing.T) {
-	id := Identity{"pod", "seat", "m"}
+	id := Identity{ID: "pod", Seat: "seat", Model: "m"}
 	s := httptest.NewServer(Handler(id, "worker-key", runFunc(func(ctx context.Context, req turn.Request, e turn.Emit) error {
 		if err := e(turn.Event{Delta: "a"}); err != nil {
 			return err
@@ -43,7 +43,7 @@ func TestPinnedStream(t *testing.T) {
 }
 func TestStreamCancellation(t *testing.T) {
 	stopped := make(chan struct{})
-	id := Identity{"pod", "seat", "m"}
+	id := Identity{ID: "pod", Seat: "seat", Model: "m"}
 	s := httptest.NewServer(Handler(id, "worker-key", runFunc(func(ctx context.Context, req turn.Request, e turn.Emit) error {
 		defer close(stopped)
 		if err := e(turn.Event{Delta: "x"}); err != nil {
@@ -108,7 +108,7 @@ func TestHeartbeatStopsBeforeTerminalFrame(t *testing.T) {
 }
 
 func TestSuccessorWaitsForCanceledCLI(t *testing.T) {
-	id := Identity{"pod", "s", "m"}
+	id := Identity{ID: "pod", Seat: "s", Model: "m"}
 	release := make(chan struct{})
 	cleaning := make(chan struct{})
 	s := httptest.NewServer(Handler(id, "key", runFunc(func(ctx context.Context, _ turn.Request, emit turn.Emit) error {
@@ -147,5 +147,20 @@ func TestSuccessorWaitsForCanceledCLI(t *testing.T) {
 	time.AfterFunc(75*time.Millisecond, func() { close(release) })
 	if err := c.Run(ctx, turn.Request{Model: "m"}, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProbeProvider(t *testing.T) {
+	id := Identity{ID: "pod", Seat: "seat", Model: "m"}
+	srv := httptest.NewServer(Handler(id, "secret", nil))
+	defer srv.Close()
+	c := Client{Identity: id, URL: srv.URL, Secret: "secret"}
+	c.Provider = "codex"
+	if !c.Healthy(t.Context()) {
+		t.Fatal("legacy Codex runner unavailable")
+	}
+	c.Provider = "claude"
+	if c.Healthy(t.Context()) {
+		t.Fatal("admitted wrong CLI provider")
 	}
 }

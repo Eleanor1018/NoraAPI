@@ -19,9 +19,10 @@ import (
 )
 
 type Identity struct {
-	ID    string `json:"id"`
-	Seat  string `json:"seat"`
-	Model string `json:"model"`
+	Provider string `json:"provider,omitempty"`
+	ID       string `json:"id"`
+	Seat     string `json:"seat"`
+	Model    string `json:"model"`
 }
 
 type Runner interface {
@@ -173,7 +174,17 @@ func (c Client) Healthy(ctx context.Context) bool {
 	}
 	defer body.Close()
 	var id Identity
-	return json.NewDecoder(io.LimitReader(body, 4096)).Decode(&id) == nil && id == c.Identity
+	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&id) != nil {
+		return false
+	}
+	// Pre-v0.5 runners could only run Codex.
+	if id.Provider == "" {
+		id.Provider = "codex"
+	}
+	if c.Provider == "" {
+		c.Provider = "codex"
+	}
+	return id == c.Identity
 }
 
 func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
