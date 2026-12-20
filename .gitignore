@@ -1,0 +1,10 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+/bin/
+/config.local.json
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+coverage.out
