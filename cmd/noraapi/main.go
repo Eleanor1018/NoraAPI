@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "gateway", "gateway or runner")
+	mode := flag.String("mode", "gateway", "gateway, runner or verify")
 	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	config := flag.String("config", "deploy/gateway.json", "gateway inventory")
 	web := flag.String("web", "web/dist", "compiled console directory, empty to disable")
@@ -49,11 +49,11 @@ func main() {
 		}
 		g.Monitor(ctx)
 		handler = g.Handler(assets)
-	case "runner":
+	case "runner", "verify":
 		id := worker.Identity{ID: os.Getenv("NORA_WORKER_ID"), Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL")}
 		secret := os.Getenv("NORA_WORKER_KEY")
 		cli := codex.Runner{Binary: "codex", Account: os.Getenv("NORA_ACCOUNT_EMAIL")}
-		if id.ID == "" || id.Seat == "" || id.Model == "" || len(secret) < 32 || cli.Account == "" {
+		if cli.Account == "" || (*mode == "runner" && (id.ID == "" || id.Seat == "" || id.Model == "" || len(secret) < 32)) {
 			log.Fatal("runner requires worker identity, model, seat, account email and a dedicated key")
 		}
 		startup, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -61,6 +61,9 @@ func main() {
 		cancel()
 		if err != nil {
 			log.Fatal("check CLI compatibility, dedicated CODEX_HOME and login: ", err)
+		}
+		if *mode == "verify" {
+			return
 		}
 		handler = worker.Handler(id, secret, cli)
 	default:

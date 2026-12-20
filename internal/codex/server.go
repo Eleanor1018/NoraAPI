@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -90,9 +91,13 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 		return turn.ErrUnavailable
 	}
 	defer func() {
-		in.Close()
-		_ = cmd.Cancel()
+		// Give the official CLI a chance to flush its own state. Context
+		// cancellation still terminates the entire process group immediately.
+		_ = in.Close()
+		kill := time.AfterFunc(2*time.Second, func() { _ = cmd.Cancel() })
+		_, _ = io.Copy(io.Discard, out)
 		_ = cmd.Wait()
+		kill.Stop()
 	}()
 	s := newRPC(in, out)
 	if err = s.initialize(); err != nil {
