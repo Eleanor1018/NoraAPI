@@ -244,6 +244,7 @@ func TestForwardAuthPathAndJSON(t *testing.T) {
 		auth        string
 		contentType string
 		accept      string
+		headers     http.Header
 		body        string
 	}
 
@@ -270,6 +271,7 @@ func TestForwardAuthPathAndJSON(t *testing.T) {
 					auth:        r.Header.Get("Authorization"),
 					contentType: r.Header.Get("Content-Type"),
 					accept:      r.Header.Get("Accept"),
+					headers:     r.Header.Clone(),
 					body:        string(b),
 				}
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -306,6 +308,19 @@ func TestForwardAuthPathAndJSON(t *testing.T) {
 			}
 			if got.accept != "application/json, text/event-stream" {
 				t.Errorf("Accept = %q, want application/json, text/event-stream", got.accept)
+			}
+			allowedHeaders := map[string]bool{
+				"Authorization":   true,
+				"Content-Type":    true,
+				"Accept":          true,
+				"Content-Length":  true,
+				"User-Agent":      true,
+				"Accept-Encoding": true,
+			}
+			for k := range got.headers {
+				if !allowedHeaders[k] {
+					t.Errorf("unexpected upstream request header %q: %v", k, got.headers[k])
+				}
 			}
 			if got.body != reqBody {
 				t.Errorf("body = %q, want %q", got.body, reqBody)
@@ -503,7 +518,7 @@ func TestForwardRealStreamingBeforeFinish(t *testing.T) {
 }
 
 func TestForwardSSEVariants(t *testing.T) {
-	t.Run("keepalive_comment_and_trickled_prefix", func(t *testing.T) {
+	t.Run("trickled_sse_prefix", func(t *testing.T) {
 		const (
 			part1 = "da"
 			part2 = "ta: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"
@@ -1172,9 +1187,11 @@ func TestForwardInvalidResponses(t *testing.T) {
 			name:         "oversized_json_content_length",
 			maxJSONBytes: 32,
 			handler: func(w http.ResponseWriter, r *http.Request) {
+				body := `{"data":"` + strings.Repeat("x", 64) + `"}`
 				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Length", "75")
 				w.WriteHeader(http.StatusOK)
-				_, _ = io.WriteString(w, `{"data":"`+strings.Repeat("x", 64)+`"}`)
+				_, _ = io.WriteString(w, body)
 			},
 		},
 		{
