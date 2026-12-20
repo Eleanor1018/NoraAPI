@@ -44,7 +44,7 @@ type message struct {
 	Content string `json:"content"`
 }
 
-func buildTranscript(req turn.Request, escapeAt bool) ([]byte, error) {
+func buildTranscript(req turn.Request) ([]byte, error) {
 	if !validModel(req.Model) {
 		return nil, fmt.Errorf("%w: invalid model", turn.ErrInvalid)
 	}
@@ -76,10 +76,8 @@ func buildTranscript(req turn.Request, escapeAt bool) ([]byte, error) {
 	if err != nil {
 		return nil, turn.ErrInvalid
 	}
-	if escapeAt {
-		return bytes.ReplaceAll(buf.Bytes(), []byte("@"), []byte(`\u0040`)), nil
-	}
-	return buf.Bytes(), nil
+	// Both CLIs can expand @file references before tool permission checks.
+	return bytes.ReplaceAll(buf.Bytes(), []byte("@"), []byte(`\u0040`)), nil
 }
 
 func parseInputItem(raw json.RawMessage) (message, error) {

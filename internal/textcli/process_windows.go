@@ -18,3 +18,6 @@ func isolate(cmd *exec.Cmd) {
 	}
 	clijob.Supervise(cmd)
 }
+
+// The nested Job was closed by the supervisor on exit.
+func cleanupGroup(*exec.Cmd) {}

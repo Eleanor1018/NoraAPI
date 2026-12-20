@@ -31,7 +31,7 @@ func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
 	if emit == nil || q.Effort != "" {
 		return turn.ErrInvalid
 	}
-	input, err := buildTranscript(q, r.Provider == "gemini")
+	input, err := buildTranscript(q)
 	if err != nil {
 		return err
 	}
@@ -101,11 +101,20 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 	if err != nil || cmd.Start() != nil {
 		return turn.ErrUnavailable
 	}
-	err = readEvents(out, r.Provider, emit)
+	// A CLI may leave stdout open after its terminal event. Bound the
+	// shutdown phase independently of the generation deadline.
+	var grace *time.Timer
+	err = readEvents(out, r.Provider, emit, func() {
+		grace = time.AfterFunc(2*time.Second, func() { cancel(); _ = out.Close() })
+	})
 	if err != nil {
 		cancel()
 	}
 	wait := cmd.Wait()
+	if grace != nil {
+		grace.Stop()
+	}
+	cleanupGroup(cmd)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -118,7 +127,7 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 	return nil
 }
 
-func readEvents(out io.Reader, provider string, emit turn.Emit) error {
+func readEvents(out io.Reader, provider string, emit turn.Emit, finished func()) error {
 	limited := &io.LimitedReader{R: out, N: 32 << 20}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 32<<10), 4<<20)
@@ -143,6 +152,9 @@ func readEvents(out io.Reader, provider string, emit turn.Emit) error {
 				return turn.ErrUnavailable
 			}
 			done = true
+			if finished != nil {
+				finished()
+			}
 		case "stream_event":
 			var event struct {
 				Type  string
