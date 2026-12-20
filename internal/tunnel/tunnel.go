@@ -146,5 +146,19 @@ func serve(ctx context.Context, endpoint, secret string, handler http.Handler) {
 	defer ws.CloseNow()
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	srv := http2.Server{MaxConcurrentStreams: 4, ReadIdleTimeout: 20 * time.Second, PingTimeout: 10 * time.Second}
-	srv.ServeConn(conn, &http2.ServeConnOpts{Context: ctx, Handler: handler})
+	// ServeConn can return before its handlers. Drain the previous generation
+	// before reconnecting so a new connection cannot race CLI teardown.
+	generation, stop := context.WithCancel(ctx)
+	var active sync.RWMutex
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active.RLock()
+		defer active.RUnlock()
+		if generation.Err() == nil {
+			handler.ServeHTTP(w, r)
+		}
+	})
+	srv.ServeConn(conn, &http2.ServeConnOpts{Context: generation, Handler: guarded})
+	stop()
+	active.Lock()
+	active.Unlock()
 }
