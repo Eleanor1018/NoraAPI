@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && install -d -o 1000 -g 1000 -m 0700 /state/codex
 COPY --from=build-runner /nora-runner /usr/local/bin/nora-runner
 USER 1000:1000
-ENV CODEX_HOME=/state/codex
+ENV HOME=/home/node CODEX_HOME=/state/codex
 EXPOSE 8090
 ENTRYPOINT ["/usr/bin/tini","--","/usr/local/bin/nora-runner"]
 CMD ["-listen",":8090"]

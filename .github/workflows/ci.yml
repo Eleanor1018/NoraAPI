@@ -72,3 +72,21 @@ jobs:
             grep -q isolatedDynamicTools /tmp/schema/v2/ThreadStartParams.json
             test -f /tmp/schema/v2/ThreadInjectItemsParams.json
           '
+      - name: Run the gateway without a CLI or live credentials
+        run: |
+          export NORA_ADMIN_KEY="$(openssl rand -hex 32)"
+          export NORA_CLIENT_KEY="$(openssl rand -hex 32)"
+          export NORA_WORKER_KEY="$(openssl rand -hex 32)"
+          export NORA_ACCOUNT_EMAIL=fixture@example.org
+          docker compose -f deploy/compose.yaml config -q
+          docker run --rm --network none --entrypoint sh nora-runner:ci -ec '
+            test -w "$CODEX_HOME"
+            test "$(stat -c %a "$CODEX_HOME")" = 700
+            nora-runner -help
+          '
+          docker run -d --name api-only --read-only -p 127.0.0.1:18080:8080 \
+            -e NORA_ADMIN_KEY -e NORA_CLIENT_KEY -e NORA_UPSTREAM_KEY=offline-placeholder \
+            -v "$PWD/deploy/api.json:/etc/nora/gateway.json:ro" nora-gateway:ci
+          trap 'docker rm -f api-only' EXIT
+          curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:18080/healthz
+          curl -fsS -H "Authorization: Bearer $NORA_CLIENT_KEY" http://127.0.0.1:18080/v1/models | grep -q gpt-5.4
