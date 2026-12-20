@@ -1,0 +1,253 @@
+// Package scheduler assigns a single live request to an eligible CLI replica.
+// Admission, reservation and cancellation share one lock. No I/O holds it.
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/hashicorp/golang-lru/v2/simplelru"
+)
+
+type Seat struct {
+	ID       string `json:"id"`
+	Capacity int    `json:"capacity"`
+	Active   int    `json:"active"`
+	Paused   bool   `json:"paused"`
+}
+
+type Worker struct {
+	ID        string     `json:"id"`
+	Provider  string     `json:"provider"`
+	Model     string     `json:"model"`
+	Seat      string     `json:"seat"`
+	Healthy   bool       `json:"healthy"`
+	Draining  bool       `json:"draining"`
+	Busy      bool       `json:"busy"`
+	Completed uint64     `json:"completed"`
+	Failed    uint64     `json:"failed"`
+	LastSeen  *time.Time `json:"last_seen"`
+}
+
+type route struct{ seat, model string }
+type thread struct {
+	route
+	session string
+}
+
+type ticket struct {
+	thread
+	ready  chan struct{}
+	worker *Worker
+	err    error
+}
+
+type Pool struct {
+	mu       sync.Mutex
+	start    time.Time
+	limit    int
+	wait     time.Duration
+	seats    map[string]*Seat
+	workers  map[string]*Worker
+	routes   map[route][]*Worker
+	active   map[thread]bool
+	affinity *simplelru.LRU[thread, *Worker]
+	queue    []*ticket
+}
+
+// New accepts a validated inventory. Workers start unavailable until probed.
+func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
+	cache, _ := simplelru.NewLRU[thread, *Worker](16384, nil)
+	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
+		workers: map[string]*Worker{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
+	for _, s := range seats {
+		p.seats[s.ID] = &s
+	}
+	for _, w := range workers {
+		r := route{w.Seat, w.Model}
+		p.workers[w.ID] = &w
+		p.routes[r] = append(p.routes[r], &w)
+	}
+	return p
+}
+
+// Run never retries an admitted request, including after a partial stream.
+func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(workerID string) error) (err error) {
+	t := &ticket{thread: thread{route{seat, model}, session}, ready: make(chan struct{})}
+	if err = p.acquire(ctx, t); err != nil {
+		return err
+	}
+	finished := false
+	defer func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		w := t.worker
+		if finished && err == nil {
+			w.Completed++
+		} else {
+			w.Failed++
+		}
+		if errors.Is(err, turn.ErrQuota) {
+			p.seats[seat].Paused = true
+		}
+		if errors.Is(err, turn.ErrUnavailable) {
+			w.Healthy = false
+		}
+		p.release(t)
+		p.dispatch()
+	}()
+	if err = ctx.Err(); err == nil {
+		err = run(t.worker.ID)
+	}
+	finished = true
+	return err
+}
+
+func (p *Pool) acquire(ctx context.Context, t *ticket) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if p.try(t) {
+		p.mu.Unlock()
+		return t.err
+	}
+	if len(p.queue) >= p.limit {
+		p.mu.Unlock()
+		return turn.ErrBusy
+	}
+	p.queue = append(p.queue, t)
+	p.mu.Unlock()
+	timeout := time.NewTimer(p.wait)
+	defer timeout.Stop()
+	select {
+	case <-t.ready:
+		return t.err
+	case <-ctx.Done():
+	case <-timeout.C:
+	}
+	// A concurrent release may already have granted this ticket.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t.worker != nil {
+		p.release(t)
+		p.dispatch()
+	} else if i := slices.Index(p.queue, t); i >= 0 {
+		p.queue = slices.Delete(p.queue, i, i+1)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return turn.ErrBusy
+}
+
+func (p *Pool) release(t *ticket) {
+	t.worker.Busy = false
+	p.seats[t.seat].Active--
+	delete(p.active, t.thread)
+}
+
+// try returns false only when waiting for capacity can help.
+func (p *Pool) try(t *ticket) bool {
+	workers := p.routes[t.route]
+	if len(workers) == 0 {
+		t.err = turn.ErrModel
+		return true
+	}
+	s := p.seats[t.seat]
+	if s.Paused {
+		t.err = turn.ErrBusy
+		return true
+	}
+	if p.active[t.thread] {
+		return false
+	}
+	preferred, _ := p.affinity.Peek(t.thread)
+	var best *Worker
+	available := false
+	for _, w := range workers {
+		if !w.Healthy || w.Draining {
+			continue
+		}
+		available = true
+		if w.Busy {
+			continue
+		}
+		if w == preferred {
+			best = w
+			break
+		}
+		if best == nil || w.Completed+w.Failed < best.Completed+best.Failed {
+			best = w
+		}
+	}
+	if !available {
+		t.err = turn.ErrUnavailable
+		return true
+	}
+	if best == nil || s.Active >= s.Capacity {
+		return false
+	}
+	t.worker = best
+	best.Busy = true
+	s.Active++
+	if t.session != "" {
+		p.active[t.thread] = true
+		p.affinity.Add(t.thread, best)
+	}
+	return true
+}
+
+// Visit oldest first. An unrelated busy seat cannot block an idle one.
+func (p *Pool) dispatch() {
+	p.queue = slices.DeleteFunc(p.queue, func(t *ticket) bool {
+		if !p.try(t) {
+			return false
+		}
+		close(t.ready)
+		return true
+	})
+}
+
+func (p *Pool) Observe(id string, healthy bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	if w == nil {
+		return
+	}
+	if healthy {
+		now := time.Now().UTC()
+		w.LastSeen = &now
+	}
+	if w.Healthy != healthy {
+		w.Healthy = healthy
+		p.dispatch()
+	}
+}
+
+func (p *Pool) Drain(id string, drain bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	if w == nil {
+		return false
+	}
+	w.Draining = drain
+	p.dispatch()
+	return true
+}
+
+func (p *Pool) ResumeSeat(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.seats[id] == nil {
+		return false
+	}
+	p.seats[id].Paused = false
+	return true
+}

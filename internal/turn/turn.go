@@ -44,3 +44,6 @@ var (
 	ErrUnavailable = errors.New("no available worker")
 	ErrModel       = errors.New("model not available")
 )
+
+// ErrQuota pauses all replicas for a seat until explicit operator recovery.
+var ErrQuota = errors.New("seat quota exhausted")
