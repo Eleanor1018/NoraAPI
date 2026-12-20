@@ -372,11 +372,8 @@ func probeSSEStart(buf []byte) sseProbeResult {
 }
 
 func parseBaseURL(raw string) (string, error) {
-	if raw == "" || strings.TrimSpace(raw) != raw {
-		return "", errors.New("api: base URL is required")
-	}
-	if strings.ContainsAny(raw, "?#\\") {
-		return "", errors.New("api: base URL must not contain query, fragment or backslash")
+	if raw == "" || strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, " \t\r\n?#\\") {
+		return "", errors.New("api: invalid base URL")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -391,7 +388,7 @@ func parseBaseURL(raw string) (string, error) {
 	}
 	if strings.HasPrefix(u.Host, "[") {
 		addr, err := netip.ParseAddr(host)
-		if err != nil || !addr.Is6() || addr.Zone() != "" {
+		if err != nil || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
 			return "", errors.New("api: base URL has invalid IPv6 host")
 		}
 	}
