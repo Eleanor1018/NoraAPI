@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/textcli"
-	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
 // Exercise the other side of the gateway with real CLI processes. Only this
@@ -69,11 +69,39 @@ func TestOfflineNativeRunners(t *testing.T) {
 			if err := runner.Verify(ctx); err != nil {
 				t.Fatal("verify", err)
 			}
-			var got strings.Builder
-			req := turn.Request{Model: v.model, Input: []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":"SYNTHETIC-PROMPT"}`)}}
-			err = runner.Run(ctx, req, func(e turn.Event) error { got.WriteString(e.Delta); return nil })
-			if err != nil || hits.Load() != 1 || got.String() != "NORA_NATIVE_OK" {
-				t.Fatalf("run=%v upstream=%d text=%q", err, hits.Load(), got.String())
+			tokens(t)
+			id := worker.Identity{ID: "pod", Seat: "s", Model: v.model, Provider: v.provider}
+			srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), runner))
+			defer srv.Close()
+			g, err := Load(strings.NewReader(bootstrap))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := g.Handler(nil)
+			g.Monitor(ctx)
+			if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":1}`).Code != 201 {
+				t.Fatal("seat creation")
+			}
+			payload := fmt.Sprintf(`{"id":"pod","seat":"s","model":"%s","kind":"runner","provider":"%s","protocol":"responses","connection":"http","url":"%s","secret":"%s"}`, v.model, v.provider, srv.URL, os.Getenv("SECRET"))
+			if call(h, "POST", "/admin/api/backends", "ADMIN", payload).Code != 201 {
+				t.Fatal("runner creation")
+			}
+			issued := call(h, "POST", "/admin/api/keys", "ADMIN", `{"seat":"s","name":"test"}`)
+			var issuedKey struct{ Key string }
+			if issued.Code != 201 || json.Unmarshal(issued.Body.Bytes(), &issuedKey) != nil || issuedKey.Key == "" {
+				t.Fatal("key issuance")
+			}
+			t.Setenv("CLIENT", issuedKey.Key)
+			for !g.pool.Status().Workers[0].Healthy {
+				select {
+				case <-ctx.Done():
+					t.Fatal("new runner did not become healthy")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			answer := call(h, "POST", "/v1/responses", "CLIENT", fmt.Sprintf(`{"model":"%s","input":"SYNTHETIC-PROMPT","stream":true}`, v.model))
+			if answer.Code != 200 || hits.Load() != 1 || !strings.Contains(answer.Body.String(), "NORA_NATIVE_OK") || !strings.Contains(answer.Body.String(), "response.completed") {
+				t.Fatalf("gateway=%d upstream=%d missing complete stream", answer.Code, hits.Load())
 			}
 		})
 	}
