@@ -1,0 +1,131 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+)
+
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dst) != nil || dec.Decode(new(any)) != io.EOF {
+		reject(w, 400)
+		return false
+	}
+	return true
+}
+
+// Serialize mutations, not reads or inference. A validated change has a
+// bounded commit independent of a client disconnect during the write.
+func (g *Gateway) change(r *http.Request, prepare func(*overlay) (func(), int)) int {
+	g.writer.Lock()
+	defer g.writer.Unlock()
+	if r.Context().Err() != nil {
+		return 408
+	}
+	next := g.state.clone()
+	publish, status := prepare(&next)
+	if publish == nil {
+		return status
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancel()
+	if g.commit(ctx, next, publish) != nil {
+		return 503
+	}
+	return status
+}
+
+func (g *Gateway) createSeat(w http.ResponseWriter, r *http.Request) {
+	var seat seatSpec
+	if !decode(w, r, &seat) {
+		return
+	}
+	if !identifier.MatchString(seat.ID) || seat.Capacity < 1 || seat.Capacity > 65536 {
+		reject(w, 400)
+		return
+	}
+	code := g.change(r, func(s *overlay) (func(), int) {
+		if g.clients[seat.ID] != nil {
+			return nil, 409
+		}
+		s.Seats = append(s.Seats, seat)
+		return func() {
+			g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity}}, nil)
+			g.clients[seat.ID] = g.client(seat.ID)
+		}, 201
+	})
+	if code != 201 {
+		reject(w, code)
+		return
+	}
+	respond(w, code, seat)
+}
+
+func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name string `json:"name"`
+		Seat string `json:"seat"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if !identifier.MatchString(input.Seat) || input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.IndexFunc(input.Name, unicode.IsControl) >= 0 {
+		reject(w, 400)
+		return
+	}
+	value := "nora_" + rand.Text() + rand.Text()
+	key := issuedKey{keyInfo: keyInfo{ID: "k-" + rand.Text(), Name: input.Name, Seat: input.Seat, Created: time.Now().UTC()}, Digest: auth.Key(value)}
+	code := g.change(r, func(s *overlay) (func(), int) {
+		if g.clients[input.Seat] == nil {
+			return nil, 404
+		}
+		s.Keys = append(s.Keys, key)
+		return func() {
+			g.keys[key.Digest] = key.Seat
+			g.used[key.Digest] = true
+		}, 201
+	})
+	if code != 201 {
+		reject(w, code)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, code, struct {
+		keyInfo
+		Key string `json:"key"`
+	}{key.keyInfo, value})
+}
+
+func (g *Gateway) revokeKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	code := g.change(r, func(s *overlay) (func(), int) {
+		for i, k := range s.Keys {
+			if k.ID != id {
+				continue
+			}
+			if k.Revoked {
+				return nil, 204
+			}
+			s.Keys[i].Revoked = true
+			return func() { delete(g.keys, k.Digest) }, 204
+		}
+		return nil, 404
+	})
+	if code != 204 {
+		reject(w, code)
+		return
+	}
+	w.WriteHeader(code)
+}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
@@ -78,14 +79,19 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		out := &responseWriter{ResponseWriter: w}
 		err = g.pool.Run(r.Context(), seat, model, responses.SessionHint(r.Header), func(id string) error {
 			g.mu.RLock()
+			authorized := g.keys[auth.From(r)] == seat
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
+			if !authorized {
+				reject(out, 401)
+				return turn.ErrInvalid
+			}
 			return endpoint.Execute(out, r, body)
 		})
 		if err == nil || errors.Is(err, context.Canceled) {
 			return
 		}
-		if out.started && route.Kind == scheduler.API {
+		if out.started && route.Kind == scheduler.API && !errors.Is(err, turn.ErrInvalid) {
 			// The native stream has no synthetic error envelope. Reset the
 			// transport after releasing the lease instead of signaling success.
 			panic(http.ErrAbortHandler)

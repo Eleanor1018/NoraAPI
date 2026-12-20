@@ -85,6 +85,9 @@ func (g *Gateway) client(seat string) http.Handler {
 func (g *Gateway) adminAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/api/status", g.status)
+	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
+	mux.HandleFunc("POST /admin/api/keys", g.issueKey)
+	mux.HandleFunc("DELETE /admin/api/keys/{id}", g.revokeKey)
 	mux.HandleFunc("POST /admin/api/workers/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
 		if !g.pool.Activate(r.PathValue("id")) {
 			reject(w, http.StatusNotFound)
