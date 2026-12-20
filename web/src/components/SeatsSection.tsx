@@ -1,6 +1,16 @@
-import { X } from 'lucide-react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Plus, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import {
   Table,
   TableBody,
@@ -9,15 +19,24 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { SeatStatus, WorkerStatus } from '@/lib/api'
+import {
+  ApiError,
+  isAbortError,
+  type CreateSeatInput,
+  type SeatStatus,
+  type WorkerStatus,
+} from '@/lib/api'
 import { formatCount, isWorkerSeatPaused } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 interface SeatsSectionProps {
   seats: SeatStatus[]
   workers: WorkerStatus[]
   selectedSeat: string
   onSelectSeat: (seatId: string) => void
+  onCreateSeat: (input: CreateSeatInput) => Promise<void>
 }
 
 function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
@@ -35,7 +54,76 @@ function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
   return { label: '空闲', variant: 'outline' as const }
 }
 
-export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: SeatsSectionProps) {
+export function SeatsSection({
+  seats,
+  workers,
+  selectedSeat,
+  onSelectSeat,
+  onCreateSeat,
+}: SeatsSectionProps) {
+  const [createOpen, setCreateOpen] = useState(false)
+  const [seatId, setSeatId] = useState('')
+  const [capacityInput, setCapacityInput] = useState('1')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!createOpen) {
+      setSeatId('')
+      setCapacityInput('1')
+      setIsSubmitting(false)
+      setSubmitError(null)
+    }
+  }, [createOpen])
+
+  const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (isSubmitting) return
+
+    const id = seatId.trim()
+    if (!IDENTIFIER_PATTERN.test(id)) {
+      setSubmitError('席位 ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
+      return
+    }
+    if (seats.some((s) => s.id === id)) {
+      setSubmitError('席位已存在')
+      return
+    }
+    const trimmedCapacity = capacityInput.trim()
+    if (!/^\d+$/.test(trimmedCapacity)) {
+      setSubmitError('并发上限需为正整数')
+      return
+    }
+    const capacity = Number(trimmedCapacity)
+    if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65536) {
+      setSubmitError('并发上限需在 1 到 65536 之间')
+      return
+    }
+
+    setIsSubmitting(true)
+    setSubmitError(null)
+    try {
+      await onCreateSeat({ id, capacity })
+      setCreateOpen(false)
+    } catch (error) {
+      if (isAbortError(error)) {
+        setCreateOpen(false)
+        return
+      }
+      if (error instanceof ApiError) {
+        if (error.kind === 'auth') {
+          setCreateOpen(false)
+          return
+        }
+        setSubmitError(error.message)
+      } else {
+        setSubmitError('创建席位失败，请稍后重试。')
+      }
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   const totalActive = seats.reduce((sum, s) => sum + s.active, 0)
   const totalCapacity = seats.reduce((sum, s) => sum + s.capacity, 0)
   const workersBySeat = new Map<string, WorkerStatus[]>()
@@ -55,17 +143,28 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
             {formatCount(totalCapacity)}
           </span>
         </div>
-        {selectedSeat !== '*' && (
+        <div className="flex items-center gap-1.5">
+          {selectedSeat !== '*' && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onSelectSeat('*')}
+              className="h-7 px-2 text-xs text-muted-foreground"
+            >
+              <span className="font-mono">{selectedSeat}</span>
+              <X className="size-3.5" />
+            </Button>
+          )}
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            onClick={() => onSelectSeat('*')}
-            className="h-7 px-2 text-xs text-muted-foreground"
+            onClick={() => setCreateOpen(true)}
+            className="h-8 gap-1.5 px-2.5 text-xs"
           >
-            <span className="font-mono">{selectedSeat}</span>
-            <X className="size-3.5" />
+            <Plus className="size-3.5" />
+            新建席位
           </Button>
-        )}
+        </div>
       </div>
 
       <div className="overflow-hidden rounded-md border border-border bg-card">
@@ -167,6 +266,84 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
           </TableBody>
         </Table>
       </div>
+
+      <Dialog
+        open={createOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !isSubmitting) setCreateOpen(false)
+        }}
+      >
+        <DialogContent showCloseButton={!isSubmitting} className="max-h-[85svh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>新建席位</DialogTitle>
+            <DialogDescription className="sr-only">创建席位</DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label htmlFor="seat-id" className="text-sm font-medium">
+                席位 ID
+              </label>
+              <Input
+                id="seat-id"
+                value={seatId}
+                onChange={(event) => {
+                  setSeatId(event.target.value)
+                  if (submitError) setSubmitError(null)
+                }}
+                placeholder="例如 team-a"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                disabled={isSubmitting}
+                className="font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="seat-capacity" className="text-sm font-medium">
+                并发上限
+              </label>
+              <Input
+                id="seat-capacity"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={65536}
+                step={1}
+                value={capacityInput}
+                onChange={(event) => {
+                  setCapacityInput(event.target.value)
+                  if (submitError) setSubmitError(null)
+                }}
+                disabled={isSubmitting}
+                className="tabular-nums"
+              />
+            </div>
+
+            {submitError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {submitError}
+              </p>
+            ) : null}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+                disabled={isSubmitting}
+              >
+                取消
+              </Button>
+              <Button type="submit" disabled={isSubmitting || !seatId.trim()}>
+                {isSubmitting ? '创建中…' : '创建'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </section>
   )
 }

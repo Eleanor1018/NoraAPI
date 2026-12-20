@@ -1,5 +1,6 @@
-import { LogOut, RefreshCw, Timer } from 'lucide-react'
+import { Database, LogOut, RefreshCw, Timer } from 'lucide-react'
 import { Header } from '@/components/layout/header'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -10,11 +11,13 @@ import {
 } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { PollIntervalMs } from '@/hooks/useGatewayConsole'
-import { formatClockTime, formatSyncRelative } from '@/lib/format'
+import type { StorageMode } from '@/lib/api'
+import { formatClockTime, formatStorageMode, formatSyncRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface TopBarProps {
   title?: string
+  storage: StorageMode | null
   lastSyncedAt: Date | null
   nowMs: number
   isRefreshing: boolean
@@ -34,6 +37,7 @@ const POLL_OPTIONS: Array<{ value: string; label: string }> = [
 
 export function TopBar({
   title = '总览',
+  storage,
   lastSyncedAt,
   nowMs,
   isRefreshing,
@@ -51,9 +55,21 @@ export function TopBar({
 
   return (
     <Header fixed className="bg-background border-b">
-      <h1 className="truncate text-sm font-semibold sm:text-base">{title}</h1>
+      <div className="flex min-w-0 items-center gap-2">
+        <h1 className="truncate text-sm font-semibold sm:text-base">{title}</h1>
+        {storage ? (
+          <Badge
+            variant="outline"
+            title={`存储：${formatStorageMode(storage)}`}
+            className="h-5 shrink-0 gap-1 px-1.5 text-[11px] font-normal text-muted-foreground"
+          >
+            <Database className="hidden size-3 sm:inline" />
+            <span>{formatStorageMode(storage)}</span>
+          </Badge>
+        ) : null}
+      </div>
 
-      <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
             <div
@@ -91,7 +107,7 @@ export function TopBar({
           <SelectTrigger
             size="sm"
             aria-label="自动刷新间隔"
-            className="w-[88px] text-xs sm:w-[96px]"
+            className="w-[80px] text-xs sm:w-[96px]"
           >
             <span className="flex items-center gap-1.5 truncate">
               <Timer className="size-3.5 shrink-0 text-muted-foreground" />
@@ -113,7 +129,7 @@ export function TopBar({
           onClick={onRefresh}
           disabled={isRefreshing}
           aria-label="刷新"
-          className="px-2.5"
+          className="px-2 sm:px-2.5"
         >
           <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} />
           <span className="hidden sm:inline">刷新</span>
@@ -124,7 +140,7 @@ export function TopBar({
           size="sm"
           onClick={onSignOut}
           aria-label="退出登录"
-          className="px-2.5"
+          className="px-2 sm:px-2.5"
         >
           <LogOut className="size-3.5" />
           <span className="hidden sm:inline">退出登录</span>

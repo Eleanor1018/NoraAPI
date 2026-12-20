@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import { AddBackendDialog } from '@/components/AddBackendDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
+import { KeysSection } from '@/components/KeysSection'
 import { OverviewSection } from '@/components/OverviewSection'
 import { SeatsSection } from '@/components/SeatsSection'
 import { SignInView } from '@/components/SignInView'
@@ -15,31 +16,48 @@ import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useGatewayConsole } from '@/hooks/useGatewayConsole'
-import type { WorkerStatus } from '@/lib/api'
+import type {
+  ApiKeyStatus,
+  CreateBackendInput,
+  CreateKeyInput,
+  CreateSeatInput,
+  WorkerStatus,
+} from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const ROUTE_TITLES: Record<ConsoleRoute, string> = {
   overview: '总览',
   workers: '工作实例',
   seats: '席位',
+  keys: '密钥',
 }
 
 function parseRouteFromHash(hash: string): ConsoleRoute {
   const cleaned = hash.replace(/^#\/?/, '').split('?')[0]?.trim().toLowerCase()
   if (cleaned === 'workers') return 'workers'
   if (cleaned === 'seats') return 'seats'
+  if (cleaned === 'keys') return 'keys'
   return 'overview'
 }
 
 function routeToHash(route: ConsoleRoute): string {
   if (route === 'workers') return '#/workers'
   if (route === 'seats') return '#/seats'
+  if (route === 'keys') return '#/keys'
   return '#/'
 }
 
 export function App() {
   const gateway = useGatewayConsole()
-  const { signOut: gatewaySignOut, updateWorkerDrain, activateWorker } = gateway
+  const {
+    signOut: gatewaySignOut,
+    updateWorkerDrain,
+    activateWorker,
+    createBackend,
+    createSeat,
+    createKey,
+    revokeKey,
+  } = gateway
 
   const [route, setRoute] = useState<ConsoleRoute>(() => parseRouteFromHash(window.location.hash))
   const [resuming, setResuming] = useState(false)
@@ -141,6 +159,35 @@ export function App() {
     [activateWorker, showToast],
   )
 
+  const handleCreateBackend = useCallback(
+    async (input: CreateBackendInput) => {
+      const created = await createBackend(input)
+      showToast(`已创建后端 ${created.id}`, 'success')
+    },
+    [createBackend, showToast],
+  )
+
+  const handleCreateSeat = useCallback(
+    async (input: CreateSeatInput) => {
+      await createSeat(input)
+      showToast(`已创建席位 ${input.id}`, 'success')
+    },
+    [createSeat, showToast],
+  )
+
+  const handleCreateKey = useCallback(
+    (input: CreateKeyInput) => createKey(input),
+    [createKey],
+  )
+
+  const handleRevokeKey = useCallback(
+    async (key: ApiKeyStatus) => {
+      await revokeKey(key.id)
+      showToast(`已吊销密钥 ${key.name || key.id}`, 'success')
+    },
+    [revokeKey, showToast],
+  )
+
   const status = gateway.status
 
   const inspectedWorker = useMemo(() => {
@@ -171,6 +218,7 @@ export function App() {
   }
 
   const pausedSeats = status.seats.filter((s) => s.paused)
+  const activeKeyCount = status.keys.filter((k) => !k.revoked).length
 
   return (
     <TooltipProvider>
@@ -180,6 +228,7 @@ export function App() {
           onNavigate={navigate}
           workerCount={status.workers.length}
           seatCount={status.seats.length}
+          keyCount={activeKeyCount}
           pausedSeatCount={pausedSeats.length}
           uptimeSeconds={status.uptime_seconds}
         />
@@ -187,6 +236,7 @@ export function App() {
         <SidebarInset className="min-w-0">
           <TopBar
             title={ROUTE_TITLES[route]}
+            storage={status.storage}
             lastSyncedAt={gateway.lastSyncedAt}
             nowMs={gateway.nowMs}
             isRefreshing={gateway.isRefreshing}
@@ -255,7 +305,7 @@ export function App() {
             ))}
 
             {route === 'overview' && <OverviewSection status={status} />}
-            {route !== 'seats' && (
+            {(route === 'overview' || route === 'workers') && (
               <WorkersSection
                 workers={status.workers}
                 seats={status.seats}
@@ -275,6 +325,16 @@ export function App() {
                 workers={status.workers}
                 selectedSeat={selectedSeat}
                 onSelectSeat={handleSelectSeat}
+                onCreateSeat={handleCreateSeat}
+              />
+            ) : null}
+
+            {route === 'keys' ? (
+              <KeysSection
+                keys={status.keys}
+                seats={status.seats}
+                onCreateKey={handleCreateKey}
+                onRevokeKey={handleRevokeKey}
               />
             ) : null}
           </Main>
@@ -299,8 +359,10 @@ export function App() {
         <AddBackendDialog
           open={addBackendOpen}
           pending={status.pending}
+          seats={status.seats}
           onClose={() => setAddBackendOpen(false)}
           onActivate={handleActivateBackend}
+          onCreate={handleCreateBackend}
         />
 
         <StatusToast

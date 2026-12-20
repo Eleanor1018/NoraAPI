@@ -1,4 +1,4 @@
-import { Clock, Layers, LayoutDashboard, Server } from 'lucide-react'
+import { Clock, KeyRound, Layers, LayoutDashboard, Server } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import {
   Sidebar,
@@ -14,13 +14,14 @@ import {
 import { formatCount, formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export type ConsoleRoute = 'overview' | 'workers' | 'seats'
+export type ConsoleRoute = 'overview' | 'workers' | 'seats' | 'keys'
 
 interface AppSidebarProps {
   activeRoute: ConsoleRoute
   onNavigate: (route: ConsoleRoute) => void
   workerCount: number
   seatCount: number
+  keyCount: number
   pausedSeatCount: number
   uptimeSeconds: number
 }
@@ -30,6 +31,7 @@ export function AppSidebar({
   onNavigate,
   workerCount,
   seatCount,
+  keyCount,
   pausedSeatCount,
   uptimeSeconds,
 }: AppSidebarProps) {
@@ -66,6 +68,12 @@ export function AppSidebar({
       icon: Layers,
       count: seatCount,
       alert: pausedSeatCount > 0,
+    },
+    {
+      id: 'keys',
+      label: '密钥',
+      icon: KeyRound,
+      count: keyCount,
     },
   ]
 
