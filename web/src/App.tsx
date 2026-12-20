@@ -195,6 +195,21 @@ export function App() {
 
           <OverviewSection status={status} />
 
+          {status.seats.filter((s) => s.paused).map((seat) => (
+            <div key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-warning-container p-4 text-sm">
+              <span>席位 {seat.id} 的上游额度已耗尽。请在额度恢复后重新启用调度。</span>
+              <Button variant="outline" onClick={async () => {
+                if (!window.confirm(`已确认 ${seat.id} 的额度恢复，重新启用调度？`)) return
+                try {
+                  await gateway.resume(seat.id)
+                  showToast(`已恢复席位 ${seat.id} 的调度`)
+                } catch {
+                  showToast('恢复失败，请刷新后重试', 'error')
+                }
+              }}>恢复席位</Button>
+            </div>
+          ))}
+
           <SeatsSection
             seats={status.seats}
             workers={status.workers}

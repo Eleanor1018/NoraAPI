@@ -1,10 +1,10 @@
-import { CheckCircle2, X } from 'lucide-react'
+import { CheckCircle2, AlertCircle, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export interface ToastNotice {
   id: number
   message: string
-  tone: 'success' | 'info'
+  tone: 'success' | 'info' | 'error'
 }
 
 interface StatusToastProps {
@@ -14,6 +14,7 @@ interface StatusToastProps {
 
 export function StatusToast({ notice, onDismiss }: StatusToastProps) {
   if (!notice) return null
+  const Icon = notice.tone === 'error' ? AlertCircle : CheckCircle2
 
   return (
     <div
@@ -26,7 +27,7 @@ export function StatusToast({ notice, onDismiss }: StatusToastProps) {
           'md3-rise-in pointer-events-auto flex max-w-md items-center gap-2.5 rounded-full bg-on-surface py-2.5 pr-2.5 pl-4 text-xs font-medium text-surface-container-lowest shadow-[0_12px_32px_rgba(21,28,36,0.24)]',
         )}
       >
-        <CheckCircle2
+        <Icon
           aria-hidden="true"
           className={cn(
             'h-4 w-4 shrink-0',

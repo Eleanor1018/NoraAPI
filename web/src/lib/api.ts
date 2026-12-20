@@ -12,6 +12,7 @@ export interface WorkerStatus {
 }
 
 export interface SeatStatus {
+  paused: boolean
   id: string
   capacity: number
   active: number
@@ -98,6 +99,7 @@ function parseSeat(raw: unknown): SeatStatus | null {
 
   return {
     id,
+    paused: raw.paused === true,
     capacity: toNonNegativeInt(raw.capacity),
     active: toNonNegativeInt(raw.active),
   }
@@ -309,6 +311,19 @@ export async function setWorkerDrain(
     kind: response.status === 401 ? 'auth' : 'http',
     serverMessage,
   })
+}
+
+export async function resumeSeat(token: string, id: string, signal: AbortSignal) {
+  const response = await fetchWithTimeout(
+    `/admin/api/seats/${encodeURIComponent(id)}/resume`,
+    { method: 'POST', headers: { Authorization: `Bearer ${token}` } }, signal,
+  )
+  if (!response.ok) {
+    throw new ApiError(formatHttpErrorMessage(response.status, null), {
+      status: response.status,
+      kind: response.status === 401 ? 'auth' : 'http',
+    })
+  }
 }
 
 export function isAbortError(error: unknown): boolean {

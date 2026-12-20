@@ -80,7 +80,11 @@ export function SeatsSection({
             const isFull = seat.capacity > 0 && seat.active >= seat.capacity
 
             const statusBadge =
-              seat.capacity === 0
+              seat.paused
+                ? { label: '额度暂停', variant: 'warning' as const, bar: 'bg-warning' }
+                : !linked.some((w) => w.healthy && !w.draining)
+                ? { label: '无可用实例', variant: 'tonal' as const, bar: 'bg-outline' }
+                : seat.capacity === 0
                 ? { label: '无额度', variant: 'tonal' as const, bar: 'bg-outline' }
                 : isFull
                   ? { label: '并发已满', variant: 'warning' as const, bar: 'bg-warning' }

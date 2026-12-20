@@ -4,6 +4,7 @@ import {
   fetchGatewayStatus,
   isAbortError,
   setWorkerDrain,
+  resumeSeat,
   type GatewayStatus,
 } from '@/lib/api'
 
@@ -25,6 +26,7 @@ export interface GatewayConsoleState {
   signOut: () => void
   clearSignInError: () => void
   refresh: () => Promise<void>
+  resume: (id: string) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
 }
 
@@ -43,10 +45,12 @@ export function useGatewayConsole(): GatewayConsoleState {
 
   const tokenRef = useRef<string | null>(null)
   const authEpochRef = useRef<number>(0)
+  const mutation = useRef<AbortController | null>(null)
   const activeFetchRef = useRef<AbortController | null>(null)
 
   const evictSession = useCallback((notice: string | null) => {
     authEpochRef.current += 1
+    mutation.current?.abort()
     activeFetchRef.current?.abort()
     activeFetchRef.current = null
     tokenRef.current = null
@@ -156,21 +160,25 @@ export function useGatewayConsole(): GatewayConsoleState {
     }
   }, [evictSession])
 
-  const updateWorkerDrain = useCallback(
-    async (workerId: string, draining: boolean): Promise<void> => {
+  const change = useCallback(
+    async (send: (key: string, signal: AbortSignal) => Promise<void>): Promise<void> => {
       const activeToken = tokenRef.current
       if (!activeToken) {
         throw new ApiError('当前未登录，请重新输入运维令牌。', { kind: 'auth', status: 401 })
       }
       const epoch = authEpochRef.current
 
+      const controller = new AbortController()
+      mutation.current = controller
       try {
-        await setWorkerDrain(activeToken, workerId, draining)
+        await send(activeToken, controller.signal)
       } catch (error) {
         if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
-          evictSession('运维令牌已失效（401），未能完成排空状态变更，请重新验证。')
+          evictSession('运维令牌已失效（401），未能完成变更，请重新验证。')
         }
         throw error
+      } finally {
+        if (mutation.current === controller) mutation.current = null
       }
 
       if (authEpochRef.current === epoch) {
@@ -185,13 +193,13 @@ export function useGatewayConsole(): GatewayConsoleState {
     if (!token || pollIntervalMs === 0) return
 
     const timerId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !activeFetchRef.current) {
         void refresh()
       }
     }, pollIntervalMs)
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !activeFetchRef.current) {
         void refresh()
       }
     }
@@ -223,10 +231,18 @@ export function useGatewayConsole(): GatewayConsoleState {
   useEffect(() => {
     return () => {
       activeFetchRef.current?.abort()
+      mutation.current?.abort()
     }
   }, [])
 
+  const updateWorkerDrain = useCallback(
+    (id: string, draining: boolean) =>
+      change((key, signal) => setWorkerDrain(key, id, draining, signal)),
+    [change],
+  )
+
   return {
+    resume: (id) => change((key, signal) => resumeSeat(key, id, signal)),
     authenticated: token !== null,
     status,
     lastSyncedAt,
