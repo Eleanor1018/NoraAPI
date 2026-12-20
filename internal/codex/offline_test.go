@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,7 +43,11 @@ func TestOfflineCLI(t *testing.T) {
 		}
 		t.Setenv(k, d)
 	}
-	t.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+	safePath := "/usr/bin:/bin:/usr/sbin:/sbin"
+	if node, err := exec.LookPath("node"); err == nil {
+		safePath += ":" + filepath.Dir(node)
+	}
+	t.Setenv("PATH", safePath)
 	for _, k := range []string{"ADMIN", "PLATFORM", "WORKER"} {
 		t.Setenv(k, strings.Repeat(k, 8))
 	}
@@ -64,9 +69,7 @@ func TestOfflineCLI(t *testing.T) {
 				if strings.HasPrefix(f.Description, "exec_command ") {
 					return emit(turn.Event{Call: &turn.Call{ID: "call_test", Name: f.Name, Arguments: `{"cmd":"cat README.md"}`}})
 				}
-				if strings.HasPrefix(f.Description, "functions.exec ") {
-					return emit(turn.Event{Call: &turn.Call{ID: "call_test", Name: f.Name, Arguments: `{"input":"text('NORA_LOCAL_TOOL_9261')"}`}})
-				}
+
 			}
 			t.Error("client exec tool missing from upstream catalog")
 		case 2:
@@ -83,6 +86,17 @@ func TestOfflineCLI(t *testing.T) {
 			t.Error("local tool result or call ID lost")
 
 			return emit(turn.Event{Delta: "missing"})
+		case 3, 4, 5:
+			// Full history must be sent exactly once. No state may leak from another turn.
+			raw, _ := json.Marshal(q.Input)
+			text := string(raw)
+			if strings.Contains(text, marker) || strings.Count(text, "EGRET") > 1 || strings.Contains(text, "call_test") {
+				t.Error("duplicated or cross-session history")
+			}
+			if strings.Contains(text, "EGRET") {
+				return emit(turn.Event{Delta: "EGRET"})
+			}
+			return emit(turn.Event{Delta: "UNKNOWN"})
 		}
 		return turn.ErrInvalid
 	})
@@ -125,5 +139,30 @@ func TestOfflineCLI(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || n.Load() != 2 || !strings.Contains(string(out), "NORA_E2E_OK") {
 		t.Fatalf("client: %v, upstream calls %d, output %.2400s", err, n.Load(), out)
+	}
+
+	for _, tc := range []struct{ thread, input, want string }{
+		{"one", `"Remember EGRET"`, "EGRET"},
+		{"two", `"What name?"`, "UNKNOWN"},
+		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"OK"},{"role":"user","content":"What name?"}]`, "EGRET"},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, edge.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.4","input":`+tc.input+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("PLATFORM"))
+		req.Header.Set("thread-id", tc.thread)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || !strings.Contains(string(data), tc.want) {
+			t.Fatalf("thread %s: %d, %.300s", tc.thread, resp.StatusCode, data)
+		}
+	}
+	if n.Load() != 5 {
+		t.Fatal("unexpected upstream replay", n.Load())
 	}
 }
