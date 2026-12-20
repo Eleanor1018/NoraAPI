@@ -1,6 +1,6 @@
 # 部署与运维
 
-先选一种运行方式。在仓库根目录执行示例。所有清单均使用环境变量名称引用凭据，客户端只需平台 Key、网关的 `/v1` 地址和公开模型名。示例模型用于演示，请按客户端支持的模型和实际授权调整。
+先选一种运行方式。在仓库根目录执行示例。所有清单均使用环境变量名称引用凭据，客户端使用平台 Key、对应协议的网关地址和公开模型名。示例模型用于演示，请按客户端支持的模型和实际授权调整。
 
 | 使用场景 | 启动组件 | 清单 |
 | --- | --- | --- |
@@ -11,6 +11,105 @@
 | 集群 | Gateway 和单实例服务 | [kubernetes.yaml](kubernetes.yaml) |
 
 从 v0.3 升级时，旧 `workers` 条目仍按 Codex HTTP Runner 加载。将 `noraapi -mode gateway`、`noraapi -mode runner`、`noraapi -mode verify` 分别换成 `nora-gateway`、`nora-runner`、`nora-runner -verify`。Runner 的默认端口为 8090。镜像和 Kubernetes 清单一起更新。
+
+## 从管理台开始
+
+第一次部署推荐空清单、一个 Gateway 和 SQLite。生产环境将运维令牌和数据库主密钥分别保存在密码管理器或 Secret 服务。以下示例使用独立的本机私有目录保存两个随机值，重复启动时沿用原值。请避免在已丢失密钥的旧数据库上重新生成主密钥。
+
+```sh
+umask 077
+state="$HOME/.local/share/noraapi/gateway"
+mkdir -p "$state"
+test -f "$state/admin" || openssl rand -hex 32 > "$state/admin"
+test -f "$state/master" || openssl rand -hex 32 > "$state/master"
+export NORA_ADMIN_KEY="$(cat "$state/admin")"
+export NORA_MASTER_KEY="$(cat "$state/master")"
+```
+
+选择一种启动方式，默认只向本机开放 8080。异地访问建议将管理端口通过 SSH 转发。将模型入口挂到 HTTPS 反向代理时，限制管理路径的访问并关闭流式响应缓冲。务必保护运维令牌，持有者可以指定网关出站地址。
+
+```sh
+# 本机编译
+npm ci --prefix web && npm run build --prefix web
+go build -o bin/nora-gateway ./cmd/gateway
+bin/nora-gateway -config deploy/control.json -db "$state/nora.db"
+```
+
+```sh
+# 或者用 Docker Compose，数据库保存在 control_state 命名卷中
+docker compose -f deploy/control.compose.yaml up -d --build
+```
+
+1. 打开 [管理台](http://127.0.0.1:8080/admin/)，用 `$state/admin` 中的值登录。顶部存储类型应为 SQLite 或 PostgreSQL。显示“内存”时重启会丢失控制台变更。
+2. 在“席位”中创建 `seat-a`，从并发 1 开始。一个席位对应同一授权边界，可供本人的多个设备使用。
+3. 在“工作实例 → 添加后端”选择 Runner 或 API。Runner 需要保存独立令牌、设置相同的实例 ID、席位、提供方和模型。API 需要填写对应协议、完整版本地址和上游密钥。详情见[管理接口](../docs/control-plane.md)。
+4. 在“密钥”中为每台电脑签发独立的平台 Key，立即保存。公开客户端只接触平台 Key 和网关地址。模型名须与该席位下的公开模型一致。
+
+**PostgreSQL**　设置 `NORA_DATABASE_URL` 为专用数据库的连接串，去掉 `-db`。使用直连或会话池，连接远端时校验服务器证书。切换数据库不会自动迁移已有数据。SQLite 与 PostgreSQL 只允许一个活跃网关，更新时先停止旧实例。数据库保存加密的控制配置，主密钥使用独立的 64 位十六进制值。备份时停止网关并同步保存引导清单，主密钥分开备份。恢复旧快照可能恢复已吊销的 Key，重新开放访问前先复核。详见[配置与恢复](../docs/architecture.md#控制面变更)。
+
+## 用管理台接通 Codex
+
+在管理台添加反向 Runner，例如实例 `codex-0`、席位 `seat-a`、提供方 `codex`、模型 `gpt-6-sol`。实际模型取决于账号权限。通过私密环境变量将 Runner Token 注入 `NORA_WORKER_KEY`。以下命令在安装了官方 CLI 的 Runner 主机执行。由账号所有者使用专用目录登录，邮箱与该登录身份一致。
+
+```sh
+go build -o bin/nora-runner ./cmd/runner
+export CODEX_HOME="$HOME/.local/share/noraapi/codex-0"
+mkdir -p "$CODEX_HOME" && chmod 700 "$CODEX_HOME"
+export NORA_ACCOUNT_EMAIL='owner@example.org'
+export NORA_WORKER_ID=codex-0 NORA_SEAT=seat-a NORA_MODEL=gpt-6-sol
+: "${NORA_WORKER_KEY:?supply this runner token}"
+codex -c 'cli_auth_credentials_store="file"' login
+bin/nora-runner -verify
+bin/nora-runner -connect http://127.0.0.1:8080
+```
+
+无桌面服务器可用 `codex -c 'cli_auth_credentials_store="file"' login --device-auth`。异机回连改用网关 HTTPS 根地址。等待后台显示实例健康。可在启动常驻 Runner 前执行一次真实验收，脚本会签发临时平台 Key、重启临时 SQLite 网关、通过客户端本地工具读取随机标记并核对最终回答。它会消耗真实模型额度。
+
+```sh
+NORA_LIVE_TEST=1 go test -count=1 -v -run '^TestLiveCLI$' ./internal/codex
+```
+
+客户端在另一个终端或电脑运行，使用管理台签发的平台密钥。下例为客户端单独建立配置目录，保留原来的桌面登录。若使用 SSH 端口转发，可保留回环地址。交互模式首次使用 API Key 时可用官方 `codex login --with-api-key` 从标准输入登录一次。
+
+```sh
+export CODEX_HOME="$HOME/.local/share/noraapi/client"
+mkdir -p "$CODEX_HOME" && chmod 700 "$CODEX_HOME"
+: "${NORA_CLIENT_KEY:?supply the issued platform key}"
+printf '%s' "$NORA_CLIENT_KEY" | codex -c 'cli_auth_credentials_store="file"' login --with-api-key
+codex -m gpt-6-sol -c 'cli_auth_credentials_store="file"' -c 'openai_base_url="http://127.0.0.1:8080/v1"'
+```
+
+## Claude Code 和 Gemini CLI
+
+**原生客户端**　使用管理台 API 后端。上游密钥只配置在网关。客户端变量中的 `NORA_CLIENT_KEY` 由后台签发。供应商地址带版本，客户端网关地址使用根地址。下例用回环地址或 SSH 转发，只在需要的客户端进程中设置变量。
+
+| 客户端 | 协议 | 后端 Base URL | 网关调用 |
+| --- | --- | --- | --- |
+| Claude Code | `anthropic` | `https://api.anthropic.com/v1` | `/v1/messages` 与 `/v1/messages/count_tokens` |
+| Gemini CLI | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `/v1beta/models/{model}:generateContent` 和 `:streamGenerateContent?alt=sse` |
+
+```sh
+ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY="$NORA_CLIENT_KEY" \
+  claude --bare --model claude-sonnet-4-6 -p 'Hello'
+```
+
+Gemini CLI 0.74.1 在自定义地址下需要显式选用 API Key 认证。使用新建的客户端目录，在其 `.gemini/settings.json` 中设置 `{"security":{"auth":{"selectedType":"gemini-api-key"}}}`。在自己信任的项目内运行，首次进入时按官方 CLI 的提示确认目录信任。
+
+```sh
+GEMINI_CLI_HOME="$HOME/.local/share/noraapi/gemini-client" \
+  GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8080 GOOGLE_GENAI_API_VERSION=v1beta \
+  GEMINI_API_KEY="$NORA_CLIENT_KEY" gemini --model gemini-2.5-flash -p 'Hello'
+```
+
+**后端 CLI**　另一种部署方式是在工作实例中选择 Runner，提供方选 `claude` 或 `gemini`。分别安装 Claude Code 2.1.309 或 Gemini CLI 0.74.1。每个进程只注入该实例的 `NORA_WORKER_KEY`、`NORA_WORKER_ID`、`NORA_SEAT`、`NORA_MODEL` 以及对应的 `ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`。Docker 分别使用构建目标 `runner-claude` 和 `runner-gemini`。
+
+```sh
+bin/nora-runner -provider claude -verify
+bin/nora-runner -provider claude -connect https://gateway.example.org
+# Gemini 实例选择 -provider gemini
+```
+
+这两个 Runner 通过 `/v1/responses` 接收文本对话。每次重建临时目录，禁用远端工具。当前不支持发送工具、图片或推理强度，未接入个人订阅登录。需要原生工具调用时选用前面的 API 路径。原生消息和令牌计数共用后端并发与速率限制。CLI 的 `-verify` 检查二进制与密钥配置，真实供应商权限需通过实际推理确认。
 
 ## 仅使用 API
 
@@ -33,11 +132,11 @@ curl -fsS --retry 5 --retry-connrefused -H "Authorization: Bearer $NORA_CLIENT_K
 
 每个 `backends` 条目声明一个实例及一个公开模型。同一席位的同名模型只能绑定相同协议、类型、提供方和实际模型。不同计费路径使用独立名称。后端并发还受席位总并发限制。
 
-- `kind: api` 使用 `base_url` 和 `secret_env`。地址包含供应商版本前缀，例如 `https://api.openai.com/v1`，不含最终操作路径。只允许 HTTPS，测试时可使用回环 IP 的 HTTP。直连仅发送服务端配置的 Bearer 凭据。
+- `kind: api` 使用 `base_url` 和 `secret_env`。地址包含供应商版本前缀，例如 `https://api.openai.com/v1`，不含最终操作路径。只允许 HTTPS，测试时可使用回环 IP 的 HTTP。直连仅发送服务端配置的供应商凭据。
 - Codex 选 `protocol: responses`。使用 Chat Completions 的其他客户端选 `chat_completions`，访问 `POST /v1/chat/completions`。两种协议各走原生接口，网关不在二者之间翻译。
 - `model` 是客户端可见名称。API 可用 `upstream_model` 指定实际模型。原生回复包括上游模型名、用量、工具调用标识。请为每个席位分配独立授权的上游项目，避免共用文件或检索资源。直连 Responses 强制 `store=false`，拒绝后台任务、存储提示与服务端会话引用。同步请求最长 10 分钟。
 - `capacity` 是 API 最大在途数。`rpm` 是每分钟令牌补充量，省略或为 0 时不额外限速。429 触发单后端冷却，参考 Retry-After，默认一秒，上限一小时。连续三次不可用后暂停该后端 30 秒。不自动改用另一条计费路径，也不会重放已派发的请求。
-- `pending: true` 在管理台列入“添加后端”。仅能激活预先登记的条目，重新启动后按文件恢复。永久启用请修改清单。密钥即使处于待接入状态也需在启动前注入。所有凭据均需独立，平台、运维和 Runner 密钥至少 32 字符，上游密钥使用供应商给定格式。
+- `pending: true` 在管理台列入“添加后端”。开启数据库后，激活操作跨重启生效。内存模式重启后按文件恢复。密钥即使处于待接入状态也需在启动前注入。所有凭据均需独立，平台、运维和 Runner 密钥至少 32 字符，上游密钥使用供应商给定格式。
 
 ## Linux 与 macOS 本机启动
 
@@ -62,7 +161,7 @@ mkdir -p "$CODEX_HOME"
 chmod 700 "$CODEX_HOME"
 export NORA_ACCOUNT_EMAIL='owner@example.org'
 export NORA_WORKER_ID=codex-0 NORA_SEAT=seat-a NORA_MODEL=gpt-5.4
-codex login --device-auth
+codex -c 'cli_auth_credentials_store="file"' login --device-auth
 bin/nora-runner -verify
 env -u NORA_ADMIN_KEY -u NORA_CLIENT_KEY -u NORA_UPSTREAM_KEY bin/nora-runner -listen 127.0.0.1:8090 &
 runner_pid=$!
@@ -149,7 +248,7 @@ Runner 核对专用目录的访问控制和独占锁。它使用 [Windows Job Ob
 | nora-gateway-keys | NORA_ADMIN_KEY、NORA_CLIENT_KEY、NORA_WORKER_KEY |
 | nora-codex-0 | NORA_ACCOUNT_EMAIL、NORA_WORKER_KEY |
 
-3. 执行 `kubectl -n nora apply -f deploy/kubernetes.yaml`。示例假定命名空间名为 nora。首次启动时 init 容器等待登录。由席位所有者运行 `kubectl -n nora exec -it deploy/codex-0 -c login -- codex login --device-auth`，按照官方 CLI 提示完成登录。验证通过后 Runner 自动启动。已有有效登录时不需要重复操作。
+3. 执行 `kubectl -n nora apply -f deploy/kubernetes.yaml`。示例假定命名空间名为 nora。首次启动时 init 容器等待登录。由席位所有者运行 `kubectl -n nora exec -it deploy/codex-0 -c login -- codex -c 'cli_auth_credentials_store="file"' login --device-auth`，按照官方 CLI 提示完成登录。验证通过后 Runner 自动启动。已有有效登录时不需要重复操作。
 4. 使用 `kubectl -n nora port-forward svc/nora-gateway 8080:8080` 在本机检查管理台。确认账号、上游权限、实际用量归属、工具审批、取消与限额后再开放访问。
 
 Kubernetes 管理每个 Pod 的节点放置。网关无需 Kubernetes API 权限。每增加一个实例，分别创建独立的 Deployment、Service、PVC 和 Worker 密钥，更新清单并重新启动网关。属于同一席位的多个实例必须指向同一 seat，使用各自独立登录的 CLI 环境。新增席位时分配独立的平台 Key。请勿增加 gateway 或单个 worker Deployment 的 replicas，当前没有跨网关的全局租约。Recreate 更新期间存在服务中断，先排空、等待在途任务完成再发布。
