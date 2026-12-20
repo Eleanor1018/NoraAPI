@@ -119,28 +119,32 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		return err
 	}
 	return r.withServer(ctx, func(s *rpc) error {
-		var start struct{ Thread struct{ ID string } }
-		err := s.call("thread/start", object{
-			"model": req.Model, "ephemeral": true, "isolatedDynamicTools": true,
-			"baseInstructions": req.Instructions, "developerInstructions": "",
-			"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
-		}, &start)
-		if err != nil || start.Thread.ID == "" {
-			return turn.ErrUnavailable
-		}
-		id := start.Thread.ID
-		if err := s.call("thread/inject_items", object{"threadId": id, "items": history}, nil); err != nil {
-			return err
-		}
-		params := object{"threadId": id, "input": []string{}}
-		if req.Effort != "" {
-			params["effort"] = req.Effort
-		}
-		if err := s.call("turn/start", params, nil); err != nil {
-			return err
-		}
-		return s.stream(id, c, emit)
+		return s.runTurn(req, c, history, emit)
 	})
+}
+
+func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
+	var start struct{ Thread struct{ ID string } }
+	err := s.call("thread/start", object{
+		"model": req.Model, "ephemeral": true, "isolatedDynamicTools": true,
+		"baseInstructions": req.Instructions, "developerInstructions": "",
+		"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
+	}, &start)
+	if err != nil || start.Thread.ID == "" {
+		return turn.ErrUnavailable
+	}
+	id := start.Thread.ID
+	if err := s.call("thread/inject_items", object{"threadId": id, "items": history}, nil); err != nil {
+		return err
+	}
+	params := object{"threadId": id, "input": []string{}}
+	if req.Effort != "" {
+		params["effort"] = req.Effort
+	}
+	if err := s.call("turn/start", params, nil); err != nil {
+		return err
+	}
+	return s.stream(id, c, emit)
 }
 
 // This is the App Server stdio dialect: one JSON object per line, no
