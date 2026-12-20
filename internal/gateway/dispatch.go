@@ -38,9 +38,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		if err != nil {
 			var limit *http.MaxBytesError
 			if errors.As(err, &limit) {
-				reject(w, http.StatusRequestEntityTooLarge)
+				publicError(w, r, http.StatusRequestEntityTooLarge)
 			} else {
-				reject(w, http.StatusBadRequest)
+				publicError(w, r, http.StatusBadRequest)
 			}
 			return
 		}
@@ -49,23 +49,23 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		var fields map[string]json.RawMessage
 		var model string
 		if json.Unmarshal(body, &fields) != nil || fields == nil {
-			responses.WriteError(w, turn.ErrInvalid)
+			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
 		if protocol == backend.Gemini {
 			name, op, _ := strings.Cut(r.PathValue("operation"), ":")
-			if !identifier.MatchString(name) || (op != "generateContent" && op != "streamGenerateContent") || fields["model"] != nil {
-				reject(w, 400)
+			if !identifier.MatchString(name) || (op != "generateContent" && op != "streamGenerateContent") || fields["model"] != nil || (op == "streamGenerateContent" && r.URL.Query().Get("alt") != "sse") {
+				publicError(w, r, 400)
 				return
 			}
 			model = name
 		} else if json.Unmarshal(fields["model"], &model) != nil || strings.TrimSpace(model) == "" {
-			responses.WriteError(w, turn.ErrInvalid)
+			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
 		for k := range fields {
 			if k != "model" && strings.EqualFold(k, "model") {
-				responses.WriteError(w, turn.ErrInvalid)
+				protocolError(w, r, turn.ErrInvalid)
 				return
 			}
 		}
@@ -73,11 +73,11 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		route, ok := g.backends.Resolve(seat, model)
 		g.mu.RUnlock()
 		if !ok || route.Protocol != protocol {
-			responses.WriteError(w, turn.ErrModel)
+			protocolError(w, r, turn.ErrModel)
 			return
 		}
 		if route.Kind == scheduler.API && !foreground(fields, protocol) {
-			responses.WriteError(w, turn.ErrInvalid)
+			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
 		// Canonicalize the top-level object. In particular duplicated 'model'
@@ -87,7 +87,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		}
 		body, err = json.Marshal(fields)
 		if err != nil {
-			responses.WriteError(w, turn.ErrInvalid)
+			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
 		out := &responseWriter{ResponseWriter: w}
@@ -97,7 +97,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
 			if !authorized {
-				reject(out, 401)
+				publicError(out, r, 401)
 				return turn.ErrInvalid
 			}
 			return endpoint.Execute(out, r, body)
@@ -114,7 +114,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			panic(http.ErrAbortHandler)
 		}
 		if !out.started {
-			responses.WriteError(w, err)
+			protocolError(w, r, err)
 		}
 	}
 }

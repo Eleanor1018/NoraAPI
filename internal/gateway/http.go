@@ -120,7 +120,7 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 		h := g.clients[g.keys[digest]]
 		g.mu.RUnlock()
 		if h == nil {
-			reject(w, 401)
+			publicError(w, r, 401)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)

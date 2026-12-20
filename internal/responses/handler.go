@@ -646,3 +646,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func WriteError(w http.ResponseWriter, err error) {
 	writeError(w, classifyError(err))
 }
+
+// StatusCode maps execution errors to their public HTTP status.
+func StatusCode(err error) int { return classifyError(err).status }
