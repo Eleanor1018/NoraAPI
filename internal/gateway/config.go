@@ -36,16 +36,20 @@ type Config struct {
 }
 
 type BackendConfig struct {
-	ID         string `json:"id"`
-	Seat       string `json:"seat"`
-	Model      string `json:"model"`
-	Kind       string `json:"kind"`
-	Provider   string `json:"provider"`
-	Protocol   string `json:"protocol"`
-	Connection string `json:"connection"`
-	URL        string `json:"url"`
-	SecretEnv  string `json:"secret_env"`
-	Pending    bool   `json:"pending"`
+	BaseURL       string `json:"base_url"`
+	UpstreamModel string `json:"upstream_model"`
+	Capacity      int    `json:"capacity"`
+	RPM           int    `json:"rpm"`
+	ID            string `json:"id"`
+	Seat          string `json:"seat"`
+	Model         string `json:"model"`
+	Kind          string `json:"kind"`
+	Provider      string `json:"provider"`
+	Protocol      string `json:"protocol"`
+	Connection    string `json:"connection"`
+	URL           string `json:"url"`
+	SecretEnv     string `json:"secret_env"`
+	Pending       bool   `json:"pending"`
 }
 
 type Gateway struct {
@@ -69,15 +73,15 @@ func Load(r io.Reader) (*Gateway, error) {
 		return nil, errors.New("configure seats, backends, queue_limit (0..4096) and wait_seconds (1..120)")
 	}
 	used := map[auth.Digest]bool{}
-	secret := func(env string) (string, error) {
+	secret := func(env string, minLength int) (string, error) {
 		s := os.Getenv(env)
-		if len(s) < 32 || strings.ContainsAny(s, " \r\n\t") || used[auth.Key(s)] {
+		if len(s) < minLength || strings.ContainsAny(s, " \r\n\t") || used[auth.Key(s)] {
 			return "", fmt.Errorf("missing, short or reused secret in %q", env)
 		}
 		used[auth.Key(s)] = true
 		return s, nil
 	}
-	admin, err := secret(cfg.AdminEnv)
+	admin, err := secret(cfg.AdminEnv, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +93,7 @@ func Load(r io.Reader) (*Gateway, error) {
 		if !identifier.MatchString(s.ID) || owners[s.ID] || s.Capacity < 1 {
 			return nil, errors.New("invalid seat identity or capacity")
 		}
-		token, err := secret(s.KeyEnv)
+		token, err := secret(s.KeyEnv, 32)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +109,11 @@ func Load(r io.Reader) (*Gateway, error) {
 		if !identifier.MatchString(b.ID) || !identifier.MatchString(b.Model) || !identifier.MatchString(b.Provider) || !owners[b.Seat] {
 			return nil, errors.New("invalid backend ID, provider, model or seat binding")
 		}
-		token, err := secret(b.SecretEnv)
+		minimum := 32
+		if b.Kind == scheduler.API {
+			minimum = 1
+		} // vendor determines upstream credential format
+		token, err := secret(b.SecretEnv, minimum)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +132,29 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 	route := backend.Route{Kind: b.Kind, Protocol: b.Protocol, Provider: b.Provider, UpstreamModel: b.Model}
 	var ep backend.Endpoint
 	switch b.Kind {
+	case scheduler.API:
+		if b.URL != "" || (b.Connection != "" && b.Connection != "direct") || b.Capacity < 1 || b.Capacity > 65536 || b.RPM < 0 || b.RPM > 10000000 {
+			return spec, errors.New("invalid direct API connection, capacity or rpm")
+		}
+		if b.Protocol != backend.Responses && b.Protocol != backend.Chat {
+			return spec, errors.New("unsupported API protocol")
+		}
+		if b.UpstreamModel != "" {
+			if len(b.UpstreamModel) > 256 || strings.ContainsAny(b.UpstreamModel, " \r\n\t") {
+				return spec, errors.New("invalid upstream model")
+			}
+			route.UpstreamModel = b.UpstreamModel
+		}
+		spec.Connection, spec.Capacity, spec.RPM = "direct", b.Capacity, b.RPM
+		direct, err := backend.Direct(b.BaseURL, token, b.Protocol)
+		if err != nil {
+			return spec, err
+		}
+		ep = direct
 	case scheduler.Runner:
+		if b.BaseURL != "" || b.UpstreamModel != "" || b.RPM != 0 || b.Capacity < 0 || b.Capacity > 1 {
+			return spec, errors.New("unexpected API fields on a runner")
+		}
 		if b.Protocol != backend.Responses {
 			return spec, errors.New("unsupported runner protocol")
 		}

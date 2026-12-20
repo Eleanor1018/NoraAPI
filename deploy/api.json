@@ -1,0 +1,22 @@
+{
+  "admin_env": "NORA_ADMIN_KEY",
+  "queue_limit": 32,
+  "wait_seconds": 15,
+  "seats": [
+    { "id": "personal", "capacity": 4, "key_env": "NORA_CLIENT_KEY" }
+  ],
+  "backends": [
+    {
+      "id": "openai-api",
+      "seat": "personal",
+      "kind": "api",
+      "provider": "openai",
+      "protocol": "responses",
+      "model": "gpt-5.4",
+      "base_url": "https://api.openai.com/v1",
+      "secret_env": "NORA_UPSTREAM_KEY",
+      "capacity": 4,
+      "rpm": 60
+    }
+  ]
+}

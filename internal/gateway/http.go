@@ -67,6 +67,7 @@ func (g *Gateway) client(seat string) http.Handler {
 	})
 	mux.HandleFunc("GET /v1/responses", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUpgradeRequired) })
 	mux.HandleFunc("POST /v1/responses", g.dispatch(seat, backend.Responses))
+	mux.HandleFunc("POST /v1/chat/completions", g.dispatch(seat, backend.Chat))
 	return mux
 }
 
