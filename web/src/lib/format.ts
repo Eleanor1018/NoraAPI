@@ -1,3 +1,11 @@
+import type {
+  SeatStatus,
+  WorkerConnection,
+  WorkerKind,
+  WorkerProtocol,
+  WorkerStatus,
+} from '@/lib/api'
+
 const numberFormatter = new Intl.NumberFormat('zh-CN')
 
 const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -96,4 +104,69 @@ export function formatRate(rate: number | null): string {
   if (rate === 100) return '100%'
   if (rate === 0) return '0%'
   return `${rate.toFixed(1)}%`
+}
+
+export function formatWorkerKind(kind: WorkerKind): string {
+  return kind === 'api' ? 'API' : 'Runner'
+}
+
+export function formatWorkerProtocol(protocol: WorkerProtocol): string {
+  if (protocol === 'responses') return 'Responses'
+  if (protocol === 'chat_completions') return 'Chat Completions'
+  return protocol || '—'
+}
+
+export function formatWorkerConnection(connection: WorkerConnection): string {
+  if (connection === 'http') return 'HTTP'
+  if (connection === 'reverse') return '反向连接'
+  if (connection === 'direct') return '直连'
+  return connection || '—'
+}
+
+export function formatWorkerRpm(rpm: number): string {
+  return rpm > 0 ? `${formatCount(rpm)} RPM` : '不限'
+}
+
+export function formatWorkerLastSeenRelative(
+  worker: Pick<WorkerStatus, 'kind' | 'last_seen'>,
+  nowMs: number = Date.now(),
+): string {
+  if (!worker.last_seen) {
+    return worker.kind === 'api' ? '尚无请求' : '尚无心跳'
+  }
+  return formatRelativeTime(worker.last_seen, nowMs)
+}
+
+export function formatWorkerLastSeenExact(
+  worker: Pick<WorkerStatus, 'kind' | 'last_seen'>,
+): string {
+  if (!worker.last_seen) {
+    return worker.kind === 'api' ? '尚无请求' : '尚无心跳'
+  }
+  return formatExactTimestamp(worker.last_seen)
+}
+
+export function isWorkerSeatPaused(
+  worker: Pick<WorkerStatus, 'kind'>,
+  seat?: Pick<SeatStatus, 'paused'>,
+): boolean {
+  return worker.kind === 'runner' && Boolean(seat?.paused)
+}
+
+export function getWorkerFreeSlots(
+  worker: Pick<WorkerStatus, 'kind' | 'healthy' | 'draining' | 'busy' | 'active' | 'capacity'>,
+  seat?: Pick<SeatStatus, 'paused'>,
+): number {
+  if (!worker.healthy || worker.draining || worker.busy) return 0
+  if (isWorkerSeatPaused(worker, seat)) return 0
+  return Math.max(0, worker.capacity - worker.active)
+}
+
+export function isWorkerSchedulable(
+  worker: Pick<WorkerStatus, 'kind' | 'healthy' | 'draining' | 'busy' | 'active' | 'capacity'>,
+  seat?: Pick<SeatStatus, 'paused' | 'active' | 'capacity'>,
+): boolean {
+  if (getWorkerFreeSlots(worker, seat) <= 0) return false
+  if (seat && seat.active >= seat.capacity) return false
+  return true
 }

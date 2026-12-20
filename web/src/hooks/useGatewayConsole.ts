@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  activateWorker as activateWorkerRequest,
   ApiError,
   fetchGatewayStatus,
   isAbortError,
@@ -28,6 +29,7 @@ export interface GatewayConsoleState {
   refresh: () => Promise<void>
   resume: (id: string) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
+  activateWorker: (workerId: string) => Promise<void>
 }
 
 export function useGatewayConsole(): GatewayConsoleState {
@@ -240,6 +242,11 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const activateWorker = useCallback(
+    (id: string) => change((key, signal) => activateWorkerRequest(key, id, signal)),
+    [change],
+  )
+
   return {
     resume: (id) => change((key, signal) => resumeSeat(key, id, signal)),
     authenticated: token !== null,
@@ -258,5 +265,6 @@ export function useGatewayConsole(): GatewayConsoleState {
     clearSignInError,
     refresh,
     updateWorkerDrain,
+    activateWorker,
   }
 }

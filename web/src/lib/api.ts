@@ -1,11 +1,21 @@
+export type WorkerKind = 'runner' | 'api'
+export type WorkerProtocol = 'responses' | 'chat_completions' | (string & {})
+export type WorkerConnection = 'http' | 'reverse' | 'direct' | (string & {})
+
 export interface WorkerStatus {
   id: string
+  kind: WorkerKind
+  protocol: WorkerProtocol
+  connection: WorkerConnection
   provider: string
   model: string
   seat: string
   healthy: boolean
   draining: boolean
   busy: boolean
+  active: number
+  capacity: number
+  rpm: number
   completed: number
   failed: number
   last_seen: string | null
@@ -20,6 +30,7 @@ export interface SeatStatus {
 
 export interface GatewayStatus {
   workers: WorkerStatus[]
+  pending: WorkerStatus[]
   queued: number
   queue_limit: number
   completed: number
@@ -67,10 +78,47 @@ function toStringOrEmpty(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+function parseKind(value: unknown): WorkerKind {
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'api') {
+    return 'api'
+  }
+  return 'runner'
+}
+
+function parseProtocol(value: unknown): WorkerProtocol {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.length > 0) return trimmed
+  }
+  return 'responses'
+}
+
+function parseConnection(value: unknown, kind: WorkerKind): WorkerConnection {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed.length > 0) return trimmed
+  }
+  return kind === 'api' ? 'direct' : 'http'
+}
+
 function parseWorker(raw: unknown): WorkerStatus | null {
   if (!isRecord(raw)) return null
   const id = toStringOrEmpty(raw.id).trim()
   if (!id) return null
+
+  const kind = parseKind(raw.kind)
+  const protocol = parseProtocol(raw.protocol)
+  const connection = parseConnection(raw.connection, kind)
+
+  const hasCapacity = typeof raw.capacity === 'number' && Number.isFinite(raw.capacity)
+  const hasActive = typeof raw.active === 'number' && Number.isFinite(raw.active)
+  const busyRaw = Boolean(raw.busy)
+  const rawActive = hasActive ? Math.max(0, Math.trunc(raw.active as number)) : null
+  const capacity = hasCapacity
+    ? Math.max(0, Math.trunc(raw.capacity as number))
+    : Math.max(1, rawActive ?? (busyRaw ? 1 : 0))
+  const active = rawActive ?? (busyRaw ? capacity : 0)
+  const busy = typeof raw.busy === 'boolean' ? raw.busy : capacity > 0 && active >= capacity
 
   const lastSeenRaw = raw.last_seen
   const lastSeen =
@@ -78,12 +126,18 @@ function parseWorker(raw: unknown): WorkerStatus | null {
 
   return {
     id,
+    kind,
+    protocol,
+    connection,
     provider: toStringOrEmpty(raw.provider),
     model: toStringOrEmpty(raw.model),
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
     draining: Boolean(raw.draining),
-    busy: Boolean(raw.busy),
+    busy,
+    active,
+    capacity,
+    rpm: toNonNegativeInt(raw.rpm),
     completed: toNonNegativeInt(raw.completed),
     failed: toNonNegativeInt(raw.failed),
     last_seen: lastSeen,
@@ -120,14 +174,17 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   }
 
   const workersRaw = Array.isArray(raw.workers) ? raw.workers : []
+  const pendingRaw = Array.isArray(raw.pending) ? raw.pending : []
   const seatsRaw = Array.isArray(raw.seats) ? raw.seats : []
 
   const workers = workersRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
+  const pending = pendingRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
 
   const seats = seatsRaw.map(parseSeat).filter((item): item is SeatStatus => item !== null)
 
   return {
     workers,
+    pending,
     queued: toNonNegativeInt(raw.queued),
     queue_limit: toNonNegativeInt(raw.queue_limit),
     completed: toNonNegativeInt(raw.completed),
@@ -288,6 +345,38 @@ export async function setWorkerDrain(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ draining }),
+    },
+    signal,
+  )
+
+  if (response.status === 204 || response.ok) {
+    return
+  }
+
+  const serverMessage = await extractServerErrorMessage(response)
+  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+    status: response.status,
+    kind: response.status === 401 ? 'auth' : 'http',
+    serverMessage,
+  })
+}
+
+export async function activateWorker(
+  token: string,
+  workerId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const endpoint = `/admin/api/workers/${encodeURIComponent(workerId)}/activate`
+
+  const response = await fetchWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
     },
     signal,
   )
