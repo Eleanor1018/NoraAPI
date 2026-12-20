@@ -1,5 +1,6 @@
 import type {
   SeatStatus,
+  StorageMode,
   WorkerConnection,
   WorkerKind,
   WorkerProtocol,
@@ -113,7 +114,15 @@ export function formatWorkerKind(kind: WorkerKind): string {
 export function formatWorkerProtocol(protocol: WorkerProtocol): string {
   if (protocol === 'responses') return 'Responses'
   if (protocol === 'chat_completions') return 'Chat Completions'
+  if (protocol === 'anthropic') return 'Claude Messages'
+  if (protocol === 'gemini') return 'Gemini'
   return protocol || '—'
+}
+
+export function formatStorageMode(storage: StorageMode): string {
+  if (storage === 'sqlite') return 'SQLite'
+  if (storage === 'postgres') return 'PostgreSQL'
+  return '内存'
 }
 
 export function formatWorkerConnection(connection: WorkerConnection): string {

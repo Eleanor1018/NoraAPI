@@ -1,6 +1,14 @@
 export type WorkerKind = 'runner' | 'api'
-export type WorkerProtocol = 'responses' | 'chat_completions' | (string & {})
+export type WorkerProtocol =
+  | 'responses'
+  | 'chat_completions'
+  | 'anthropic'
+  | 'gemini'
+  | (string & {})
 export type WorkerConnection = 'http' | 'reverse' | 'direct' | (string & {})
+export type StorageMode = 'sqlite' | 'postgres' | 'memory'
+export type RunnerProvider = 'codex' | 'claude' | 'gemini'
+export type ApiProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini'
 
 export interface WorkerStatus {
   id: string
@@ -28,7 +36,20 @@ export interface SeatStatus {
   active: number
 }
 
+export interface ApiKeyStatus {
+  id: string
+  name: string
+  seat: string
+  created_at: string
+  revoked: boolean
+}
+
+export interface IssuedApiKey extends ApiKeyStatus {
+  key: string
+}
+
 export interface GatewayStatus {
+  storage: StorageMode | null
   workers: WorkerStatus[]
   pending: WorkerStatus[]
   queued: number
@@ -37,7 +58,47 @@ export interface GatewayStatus {
   failed: number
   uptime_seconds: number
   seats: SeatStatus[]
+  keys: ApiKeyStatus[]
 }
+
+export interface CreateSeatInput {
+  id: string
+  capacity: number
+}
+
+export interface CreateKeyInput {
+  name: string
+  seat: string
+}
+
+export interface CreateRunnerBackendInput {
+  id: string
+  seat: string
+  model: string
+  kind: 'runner'
+  provider: RunnerProvider
+  protocol: 'responses'
+  connection: 'http' | 'reverse'
+  url?: string
+  secret: string
+}
+
+export interface CreateApiBackendInput {
+  id: string
+  seat: string
+  model: string
+  kind: 'api'
+  provider: string
+  protocol: ApiProtocol
+  connection: 'direct'
+  base_url: string
+  secret: string
+  upstream_model?: string
+  capacity: number
+  rpm?: number
+}
+
+export type CreateBackendInput = CreateRunnerBackendInput | CreateApiBackendInput
 
 export type ApiErrorKind = 'auth' | 'network' | 'timeout' | 'http' | 'parse'
 
@@ -144,6 +205,15 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   }
 }
 
+function parseStorageMode(value: unknown): StorageMode | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'sqlite' || normalized === 'postgres' || normalized === 'memory') {
+    return normalized
+  }
+  return null
+}
+
 function parseSeat(raw: unknown): SeatStatus | null {
   if (!isRecord(raw)) return null
   const id = toStringOrEmpty(raw.id).trim()
@@ -154,6 +224,20 @@ function parseSeat(raw: unknown): SeatStatus | null {
     paused: raw.paused === true,
     capacity: toNonNegativeInt(raw.capacity),
     active: toNonNegativeInt(raw.active),
+  }
+}
+
+function parseApiKey(raw: unknown): ApiKeyStatus | null {
+  if (!isRecord(raw)) return null
+  const id = toStringOrEmpty(raw.id).trim()
+  if (!id) return null
+
+  return {
+    id,
+    name: toStringOrEmpty(raw.name).trim(),
+    seat: toStringOrEmpty(raw.seat).trim(),
+    created_at: toStringOrEmpty(raw.created_at).trim(),
+    revoked: raw.revoked === true,
   }
 }
 
@@ -176,13 +260,15 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   const workersRaw = Array.isArray(raw.workers) ? raw.workers : []
   const pendingRaw = Array.isArray(raw.pending) ? raw.pending : []
   const seatsRaw = Array.isArray(raw.seats) ? raw.seats : []
+  const keysRaw = Array.isArray(raw.keys) ? raw.keys : []
 
   const workers = workersRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
   const pending = pendingRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
-
   const seats = seatsRaw.map(parseSeat).filter((item): item is SeatStatus => item !== null)
+  const keys = keysRaw.map(parseApiKey).filter((item): item is ApiKeyStatus => item !== null)
 
   return {
+    storage: parseStorageMode(raw.storage),
     workers,
     pending,
     queued: toNonNegativeInt(raw.queued),
@@ -191,6 +277,7 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
     failed: toNonNegativeInt(raw.failed),
     uptime_seconds: toNonNegativeInt(raw.uptime_seconds),
     seats,
+    keys,
   }
 }
 
@@ -216,17 +303,20 @@ async function extractServerErrorMessage(response: Response): Promise<string | n
 
 function formatHttpErrorMessage(status: number, serverMessage: string | null): string {
   const detail = serverMessage ? `（${serverMessage}）` : ''
+  if (status === 400) {
+    return `请求参数无效${detail}`
+  }
   if (status === 401) {
     return `运维令牌认证失败或已失效${detail}`
   }
   if (status === 403) {
-    return `当前令牌无权访问控制面接口${detail}`
+    return `当前令牌无权访问管理接口${detail}`
   }
   if (status === 404) {
     return `未找到资源${detail}`
   }
   if (status === 409) {
-    return `当前实例状态冲突，请刷新后重试${detail}`
+    return `资源已存在或状态冲突，请刷新后重试${detail}`
   }
   if (status === 429) {
     return `请求过于频繁，请稍后重试${detail}`
@@ -265,6 +355,7 @@ async function fetchWithTimeout(
   try {
     return await fetch(url, {
       ...init,
+      credentials: 'omit',
       signal: controller.signal,
     })
   } catch (error) {
@@ -276,7 +367,7 @@ async function fetchWithTimeout(
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error
     }
-    throw new ApiError('无法连接到网关控制面，请确认服务已启动且网络可达。', {
+    throw new ApiError('无法连接到网关服务，请确认服务已启动且网络可达。', {
       kind: 'network',
     })
   } finally {
@@ -396,15 +487,216 @@ export async function activateWorker(
 export async function resumeSeat(token: string, id: string, signal: AbortSignal) {
   const response = await fetchWithTimeout(
     `/admin/api/seats/${encodeURIComponent(id)}/resume`,
-    { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    },
     signal,
   )
   if (!response.ok) {
-    throw new ApiError(formatHttpErrorMessage(response.status, null), {
+    const serverMessage = await extractServerErrorMessage(response)
+    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
       status: response.status,
       kind: response.status === 401 ? 'auth' : 'http',
+      serverMessage,
     })
   }
+}
+
+export async function createSeat(
+  token: string,
+  input: CreateSeatInput,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetchWithTimeout(
+    '/admin/api/seats',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        id: input.id,
+        capacity: input.capacity,
+      }),
+    },
+    signal,
+  )
+
+  if (response.status === 201 || response.status === 204 || response.ok) {
+    return
+  }
+
+  const serverMessage = await extractServerErrorMessage(response)
+  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+    status: response.status,
+    kind: response.status === 401 ? 'auth' : 'http',
+    serverMessage,
+  })
+}
+
+export async function createApiKey(
+  token: string,
+  input: CreateKeyInput,
+  signal?: AbortSignal,
+): Promise<IssuedApiKey> {
+  const response = await fetchWithTimeout(
+    '/admin/api/keys',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        name: input.name,
+        seat: input.seat,
+      }),
+    },
+    signal,
+  )
+
+  if (!response.ok) {
+    const serverMessage = await extractServerErrorMessage(response)
+    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+      status: response.status,
+      kind: response.status === 401 ? 'auth' : 'http',
+      serverMessage,
+    })
+  }
+
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new ApiError('密钥响应无效', {
+      status: response.status,
+      kind: 'parse',
+    })
+  }
+
+  const meta = parseApiKey(data)
+  const rawKey = isRecord(data) ? toStringOrEmpty(data.key).trim() : ''
+  if (!meta || !rawKey) {
+    throw new ApiError('密钥响应不完整', {
+      status: response.status,
+      kind: 'parse',
+    })
+  }
+
+  return {
+    ...meta,
+    key: rawKey,
+  }
+}
+
+export async function revokeApiKey(
+  token: string,
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetchWithTimeout(
+    `/admin/api/keys/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    signal,
+  )
+
+  if (response.status === 204 || response.ok) {
+    return
+  }
+
+  const serverMessage = await extractServerErrorMessage(response)
+  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+    status: response.status,
+    kind: response.status === 401 ? 'auth' : 'http',
+    serverMessage,
+  })
+}
+
+export async function createBackend(
+  token: string,
+  input: CreateBackendInput,
+  signal?: AbortSignal,
+): Promise<{ id: string }> {
+  const payload: Record<string, unknown> =
+    input.kind === 'runner'
+      ? {
+          id: input.id,
+          seat: input.seat,
+          model: input.model,
+          kind: 'runner',
+          provider: input.provider,
+          protocol: 'responses',
+          connection: input.connection,
+          ...(input.connection === 'http' && input.url ? { url: input.url } : {}),
+          secret: input.secret,
+        }
+      : {
+          id: input.id,
+          seat: input.seat,
+          model: input.model,
+          kind: 'api',
+          provider: input.provider,
+          protocol: input.protocol,
+          connection: 'direct',
+          base_url: input.base_url,
+          secret: input.secret,
+          capacity: input.capacity,
+          ...(input.upstream_model ? { upstream_model: input.upstream_model } : {}),
+          ...(input.rpm !== undefined ? { rpm: input.rpm } : {}),
+        }
+
+  const response = await fetchWithTimeout(
+    '/admin/api/backends',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    },
+    signal,
+  )
+
+  if (!response.ok) {
+    const serverMessage = await extractServerErrorMessage(response)
+    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+      status: response.status,
+      kind: response.status === 401 ? 'auth' : 'http',
+      serverMessage,
+    })
+  }
+
+  try {
+    const data: unknown = await response.json()
+    if (isRecord(data)) {
+      const createdId = toStringOrEmpty(data.id).trim()
+      if (createdId) return { id: createdId }
+    }
+  } catch {
+    // Allow empty body on 201/204 if backend omits JSON.
+  }
+
+  return { id: input.id }
 }
 
 export function isAbortError(error: unknown): boolean {

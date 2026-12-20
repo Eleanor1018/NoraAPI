@@ -2,11 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   activateWorker as activateWorkerRequest,
   ApiError,
+  createApiKey as createApiKeyRequest,
+  createBackend as createBackendRequest,
+  createSeat as createSeatRequest,
   fetchGatewayStatus,
   isAbortError,
-  setWorkerDrain,
   resumeSeat,
+  revokeApiKey as revokeApiKeyRequest,
+  setWorkerDrain,
+  type CreateBackendInput,
+  type CreateKeyInput,
+  type CreateSeatInput,
   type GatewayStatus,
+  type IssuedApiKey,
 } from '@/lib/api'
 
 export type PollIntervalMs = 5000 | 10000 | 30000 | 0
@@ -30,6 +38,10 @@ export interface GatewayConsoleState {
   resume: (id: string) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
+  createSeat: (input: CreateSeatInput) => Promise<void>
+  createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
+  revokeKey: (id: string) => Promise<void>
+  createBackend: (input: CreateBackendInput) => Promise<{ id: string }>
 }
 
 export function useGatewayConsole(): GatewayConsoleState {
@@ -163,7 +175,7 @@ export function useGatewayConsole(): GatewayConsoleState {
   }, [evictSession])
 
   const change = useCallback(
-    async (send: (key: string, signal: AbortSignal) => Promise<void>): Promise<void> => {
+    async <T,>(send: (key: string, signal: AbortSignal) => Promise<T>): Promise<T> => {
       const activeToken = tokenRef.current
       if (!activeToken) {
         throw new ApiError('当前未登录，请重新输入运维令牌。', { kind: 'auth', status: 401 })
@@ -174,9 +186,10 @@ export function useGatewayConsole(): GatewayConsoleState {
       if (mutation.current) throw new ApiError('操作进行中', { kind: 'http' })
       mutation.current = controller
       try {
-        await send(activeToken, controller.signal)
+        const result = await send(activeToken, controller.signal)
         if (authEpochRef.current === epoch) await refresh()
         if (authEpochRef.current !== epoch) throw new DOMException('Signed out', 'AbortError')
+        return result
       } catch (error) {
         if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
           evictSession('登录已过期')
@@ -247,8 +260,34 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const createSeat = useCallback(
+    (input: CreateSeatInput) => change((key, signal) => createSeatRequest(key, input, signal)),
+    [change],
+  )
+
+  const createKey = useCallback(
+    (input: CreateKeyInput) => change((key, signal) => createApiKeyRequest(key, input, signal)),
+    [change],
+  )
+
+  const revokeKey = useCallback(
+    (id: string) => change((key, signal) => revokeApiKeyRequest(key, id, signal)),
+    [change],
+  )
+
+  const createBackend = useCallback(
+    (input: CreateBackendInput) =>
+      change((key, signal) => createBackendRequest(key, input, signal)),
+    [change],
+  )
+
+  const resume = useCallback(
+    (id: string) => change((key, signal) => resumeSeat(key, id, signal)),
+    [change],
+  )
+
   return {
-    resume: (id) => change((key, signal) => resumeSeat(key, id, signal)),
+    resume,
     authenticated: token !== null,
     status,
     lastSyncedAt,
@@ -266,5 +305,9 @@ export function useGatewayConsole(): GatewayConsoleState {
     refresh,
     updateWorkerDrain,
     activateWorker,
+    createSeat,
+    createKey,
+    revokeKey,
+    createBackend,
   }
 }
