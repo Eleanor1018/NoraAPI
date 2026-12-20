@@ -27,23 +27,26 @@ const (
 )
 
 type Worker struct {
-	Pending    bool       `json:"-"`
-	RPM        int        `json:"rpm"`
-	Kind       string     `json:"kind"`
-	Protocol   string     `json:"protocol"`
-	Connection string     `json:"connection"`
-	Capacity   int        `json:"capacity"`
-	Active     int        `json:"active"`
-	ID         string     `json:"id"`
-	Provider   string     `json:"provider"`
-	Model      string     `json:"model"`
-	Seat       string     `json:"seat"`
-	Healthy    bool       `json:"healthy"`
-	Draining   bool       `json:"draining"`
-	Busy       bool       `json:"busy"`
-	Completed  uint64     `json:"completed"`
-	Failed     uint64     `json:"failed"`
-	LastSeen   *time.Time `json:"last_seen"`
+	consecutive      int
+	unavailableUntil time.Time
+	limitedUntil     time.Time
+	Pending          bool       `json:"-"`
+	RPM              int        `json:"rpm"`
+	Kind             string     `json:"kind"`
+	Protocol         string     `json:"protocol"`
+	Connection       string     `json:"connection"`
+	Capacity         int        `json:"capacity"`
+	Active           int        `json:"active"`
+	ID               string     `json:"id"`
+	Provider         string     `json:"provider"`
+	Model            string     `json:"model"`
+	Seat             string     `json:"seat"`
+	Healthy          bool       `json:"healthy"`
+	Draining         bool       `json:"draining"`
+	Busy             bool       `json:"busy"`
+	Completed        uint64     `json:"completed"`
+	Failed           uint64     `json:"failed"`
+	LastSeen         *time.Time `json:"last_seen"`
 }
 
 type route struct{ seat, model string }
@@ -118,9 +121,8 @@ func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(wo
 		} else {
 			w.Failed++
 		}
-		if t.worker.Kind == API && finished && err == nil {
-			now := time.Now().UTC()
-			t.worker.LastSeen = &now
+		if w.Kind == API && finished && ctx.Err() == nil {
+			w.recordAPI(err, time.Now().UTC())
 		}
 		if t.worker.Kind == Runner && errors.Is(err, turn.ErrQuota) {
 			p.seats[seat].Paused = true
@@ -213,10 +215,14 @@ func (p *Pool) try(t *ticket) bool {
 	available, throttled, saturated := false, false, false
 	now := time.Now()
 	for _, w := range workers {
-		if !w.Healthy || w.Draining {
+		if !w.Healthy || w.Draining || now.Before(w.unavailableUntil) {
 			continue
 		}
 		available = true
+		if now.Before(w.limitedUntil) {
+			throttled = true
+			continue
+		}
 		if w.Busy {
 			saturated = true
 			continue
@@ -258,6 +264,27 @@ func (p *Pool) try(t *ticket) bool {
 		p.affinity.Add(t.thread, best)
 	}
 	return true
+}
+
+// Direct providers have no common free health endpoint. Cool down only
+// the failing binding. A prior in-flight success cannot cancel a 429.
+func (w *Worker) recordAPI(err error, now time.Time) {
+	var limit *turn.RateLimit
+	switch {
+	case err == nil:
+		w.LastSeen = &now
+		w.consecutive = 0
+	case errors.As(err, &limit):
+		if until := now.Add(limit.After); until.After(w.limitedUntil) {
+			w.limitedUntil = until
+		}
+	case errors.Is(err, turn.ErrUnavailable):
+		w.consecutive++
+		if w.consecutive >= 3 {
+			w.unavailableUntil = now.Add(30 * time.Second)
+			w.consecutive = 0
+		}
+	}
 }
 
 // Compare occupancy without rounding. Favor less-used replicas on ties.

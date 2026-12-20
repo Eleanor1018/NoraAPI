@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Request carries a complete Responses conversation, normalized to input items.
@@ -50,3 +51,9 @@ var (
 
 // ErrQuota pauses all replicas for a seat until explicit operator recovery.
 var ErrQuota = errors.New("seat quota exhausted")
+
+// RateLimit carries a vendor cooldown without exposing private HTTP headers.
+type RateLimit struct{ After time.Duration }
+
+func (e *RateLimit) Error() string { return ErrBusy.Error() }
+func (e *RateLimit) Unwrap() error { return ErrBusy }

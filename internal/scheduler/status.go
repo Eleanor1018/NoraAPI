@@ -20,12 +20,17 @@ type Status struct {
 func (p *Pool) Status() Status {
 	p.mu.Lock()
 	s := Status{Workers: []Worker{}, Pending: []Worker{}, Queued: len(p.queue), QueueLimit: p.limit, Uptime: int64(time.Since(p.start).Seconds())}
+	now := time.Now()
 	for _, w := range p.workers {
 		if w.Pending {
 			s.Pending = append(s.Pending, *w)
 			continue
 		}
-		s.Workers = append(s.Workers, *w)
+		snapshot := *w
+		if now.Before(w.unavailableUntil) || now.Before(w.limitedUntil) {
+			snapshot.Healthy = false
+		}
+		s.Workers = append(s.Workers, snapshot)
 		s.Completed += w.Completed
 		s.Failed += w.Failed
 	}

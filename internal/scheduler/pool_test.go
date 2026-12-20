@@ -260,3 +260,31 @@ func TestRateLimitAndSaturation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAPICooldowns(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 2}}, []Worker{
+		{ID: "a", Seat: "s", Model: "a", Kind: API}, {ID: "b", Seat: "s", Model: "b", Kind: API},
+	}, 0, time.Second)
+	run := func(model string, err error) error {
+		return p.Run(t.Context(), "s", model, "", func(string) error { return err })
+	}
+	for range 2 {
+		_ = run("a", turn.ErrUnavailable)
+	}
+	_ = run("a", turn.ErrInvalid)
+	if !p.Status().Workers[0].Healthy {
+		t.Fatal("invalid input penalized upstream")
+	}
+	_ = run("a", turn.ErrUnavailable)
+	if run("a", nil) != turn.ErrUnavailable || p.Status().Workers[0].Healthy || run("b", nil) != nil {
+		t.Fatal("cooldown not scoped to endpoint")
+	}
+	p.workers["a"].unavailableUntil = time.Now().Add(-time.Second)
+	if run("a", nil) != nil {
+		t.Fatal("endpoint failed to recover")
+	}
+	_ = run("a", &turn.RateLimit{After: time.Minute})
+	if run("a", nil) != turn.ErrBusy || run("b", nil) != nil || p.Status().Workers[0].Healthy {
+		t.Fatal("throttled endpoint selected")
+	}
+}

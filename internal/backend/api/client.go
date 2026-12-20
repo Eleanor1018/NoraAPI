@@ -123,7 +123,7 @@ func (c *Client) Forward(ctx context.Context, w http.ResponseWriter, protocol st
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return mapStatusError(resp.StatusCode)
+		return mapStatusError(resp)
 	}
 
 	mediaType, ok := parseResponseType(resp.Header)
@@ -269,12 +269,19 @@ func protocolPath(protocol string) (string, bool) {
 	}
 }
 
-func mapStatusError(code int) error {
-	switch code {
+func mapStatusError(resp *http.Response) error {
+	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		return turn.ErrInvalid
 	case http.StatusTooManyRequests:
-		return turn.ErrBusy
+		delay := time.Second
+		v := resp.Header.Get("Retry-After")
+		if seconds, err := strconv.Atoi(v); err == nil && seconds > 0 {
+			delay = time.Duration(min(seconds, 3600)) * time.Second
+		} else if date, err := http.ParseTime(v); err == nil {
+			delay = max(time.Second, min(time.Until(date), time.Hour))
+		}
+		return &turn.RateLimit{After: delay}
 	default:
 		return turn.ErrUnavailable
 	}
