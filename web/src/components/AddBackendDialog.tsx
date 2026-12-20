@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, Copy, Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -49,6 +49,12 @@ interface AddBackendDialogProps {
 type DialogTab = 'pending' | 'create'
 type RunnerConnection = 'http' | 'reverse'
 
+interface IssuedRunnerToken {
+  id: string
+  seat: string
+  token: string
+}
+
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 const RUNNER_PROVIDERS: Array<{ value: RunnerProvider; label: string }> = [
@@ -71,11 +77,7 @@ const BASE_URL_SUGGESTIONS: Record<ApiProtocol, string> = {
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
 }
 
-const SUGGESTED_BASE_URLS = [
-  'https://api.openai.com/v1',
-  'https://api.anthropic.com/v1',
-  'https://generativelanguage.googleapis.com/v1beta',
-] as const
+const KNOWN_BASE_URL_SUGGESTIONS = new Set<string>(Object.values(BASE_URL_SUGGESTIONS))
 
 function generateRunnerToken(): string {
   const bytes = new Uint8Array(32)
@@ -127,6 +129,24 @@ function validateApiBaseUrl(raw: string): string | null {
   }
 }
 
+function isKnownBaseUrlSuggestion(raw: string): boolean {
+  const normalized = validateApiBaseUrl(raw)
+  return normalized !== null && KNOWN_BASE_URL_SUGGESTIONS.has(normalized)
+}
+
+function extractApiOrigin(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || /[\s\\]/.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (!parsed.hostname || parsed.username || parsed.password) return null
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
 export function AddBackendDialog({
   open,
   pending,
@@ -154,14 +174,17 @@ export function AddBackendDialog({
   const [capacityInput, setCapacityInput] = useState('1')
   const [rpmInput, setRpmInput] = useState('')
   const [secret, setSecret] = useState('')
+  const [secretGenerated, setSecretGenerated] = useState(false)
   const [showSecret, setShowSecret] = useState(false)
   const [copiedSecret, setCopiedSecret] = useState(false)
+  const [issuedRunner, setIssuedRunner] = useState<IssuedRunnerToken | null>(null)
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const wasOpenRef = useRef(false)
   const copyTimerRef = useRef<number | null>(null)
+  const secretOriginRef = useRef<string | null>(null)
 
   const clearCopyTimer = () => {
     if (copyTimerRef.current !== null) {
@@ -188,6 +211,7 @@ export function AddBackendDialog({
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false
       clearCopyTimer()
+      secretOriginRef.current = null
       setSelectedId(null)
       setKind('runner')
       setBackendId('')
@@ -203,8 +227,10 @@ export function AddBackendDialog({
       setCapacityInput('1')
       setRpmInput('')
       setSecret('')
+      setSecretGenerated(false)
       setShowSecret(false)
       setCopiedSecret(false)
+      setIssuedRunner(null)
       setIsSubmitting(false)
       setSubmitError(null)
     }
@@ -217,27 +243,69 @@ export function AddBackendDialog({
 
   const selectedWorker = pending.find((w) => w.id === selectedId) ?? null
   const showTabs = pending.length > 0 || activeTab === 'pending'
+  const suggestedBaseUrl = BASE_URL_SUGGESTIONS[apiProtocol]
+
+  const clearSecretState = () => {
+    clearCopyTimer()
+    setSecret('')
+    setSecretGenerated(false)
+    setShowSecret(false)
+    setCopiedSecret(false)
+    secretOriginRef.current = null
+  }
+
+  const handleClose = () => {
+    clearSecretState()
+    setIssuedRunner(null)
+    onClose()
+  }
 
   const handleKindChange = (nextKind: WorkerKind) => {
     if (nextKind === kind || isSubmitting) return
-    clearCopyTimer()
+    clearSecretState()
     setKind(nextKind)
-    setSecret('')
-    setShowSecret(false)
-    setCopiedSecret(false)
     setSubmitError(null)
+  }
+
+  const handleApiProtocolChange = (nextProtocol: ApiProtocol) => {
+    if (nextProtocol === apiProtocol || isSubmitting) return
+    clearSecretState()
+    setApiProtocol(nextProtocol)
+    if (isKnownBaseUrlSuggestion(baseUrl)) {
+      setBaseUrl(BASE_URL_SUGGESTIONS[nextProtocol])
+    }
+    if (submitError) setSubmitError(null)
+  }
+
+  const handleBaseUrlChange = (nextBaseUrl: string) => {
+    setBaseUrl(nextBaseUrl)
+    if (submitError) setSubmitError(null)
+    if (kind !== 'api' || !secret) return
+
+    const nextOrigin = extractApiOrigin(nextBaseUrl)
+    if (secretOriginRef.current !== null) {
+      if (nextOrigin !== secretOriginRef.current) {
+        clearSecretState()
+      }
+      return
+    }
+    if (validateApiBaseUrl(nextBaseUrl) !== null) {
+      secretOriginRef.current = nextOrigin
+    }
   }
 
   const handleGenerateToken = () => {
     clearCopyTimer()
     setSecret(generateRunnerToken())
+    setSecretGenerated(true)
     setCopiedSecret(false)
+    secretOriginRef.current = null
     setSubmitError(null)
   }
 
-  const handleCopyToken = () => {
-    if (!secret || !navigator.clipboard) return
-    void navigator.clipboard.writeText(secret).then(
+  const copySecretValue = (value: string) => {
+    if (!value || !navigator.clipboard) return
+    void navigator.clipboard.writeText(value).then(
       () => {
         clearCopyTimer()
         setCopiedSecret(true)
@@ -395,20 +463,24 @@ export function AddBackendDialog({
 
     setIsSubmitting(true)
     setSubmitError(null)
+    const issuedValue = kind === 'runner' && secretGenerated ? secret : null
     try {
       await onCreate(payload)
-      setSecret('')
-      onClose()
+      clearSecretState()
+      if (!wasOpenRef.current) return
+      if (issuedValue) {
+        setIssuedRunner({ id, seat, token: issuedValue })
+        return
+      }
+      handleClose()
     } catch (error) {
       if (isAbortError(error)) {
-        setSecret('')
-        onClose()
+        handleClose()
         return
       }
       if (error instanceof ApiError) {
         if (error.kind === 'auth') {
-          setSecret('')
-          onClose()
+          handleClose()
           return
         }
         setSubmitError(error.message)
@@ -424,14 +496,73 @@ export function AddBackendDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !isSubmitting) onClose()
+        if (!nextOpen && !isSubmitting) handleClose()
       }}
     >
-      <DialogContent showCloseButton={!isSubmitting} className="max-h-[85svh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>添加后端</DialogTitle>
-          <DialogDescription className="sr-only">选择待接入或新建后端</DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        showCloseButton={issuedRunner !== null || !isSubmitting}
+        className="max-h-[85svh] overflow-y-auto"
+      >
+        {issuedRunner ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>后端已创建</DialogTitle>
+              <DialogDescription className="sr-only">新创建的 Runner Token</DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                <AlertTriangle className="size-4 shrink-0" />
+                <span>仅显示一次，关闭后无法再次查看</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  后端 ID{' '}
+                  <strong className="font-mono font-medium text-foreground">
+                    {issuedRunner.id}
+                  </strong>
+                </span>
+                <span>
+                  席位{' '}
+                  <strong className="font-mono font-medium text-foreground">
+                    {issuedRunner.seat}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-muted-foreground">Runner Token</div>
+                <div className="flex items-center gap-2 rounded-md border border-border bg-muted/50 p-2.5">
+                  <code className="min-w-0 flex-1 break-all select-all font-mono text-xs text-foreground">
+                    {issuedRunner.token}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => copySecretValue(issuedRunner.token)}
+                    className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
+                  >
+                    {copiedSecret ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copiedSecret ? '已复制' : '复制'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button type="button" onClick={handleClose}>
+                完成
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>添加后端</DialogTitle>
+              <DialogDescription className="sr-only">选择待接入或新建后端</DialogDescription>
+            </DialogHeader>
 
         {showTabs ? (
           <div
@@ -584,12 +715,12 @@ export function AddBackendDialog({
 
             <DialogFooter>
               {pending.length === 0 ? (
-                <Button variant="outline" onClick={onClose}>
+                <Button variant="outline" onClick={handleClose}>
                   关闭
                 </Button>
               ) : (
                 <>
-                  <Button variant="outline" onClick={onClose} disabled={isSubmitting}>
+                  <Button variant="outline" onClick={handleClose} disabled={isSubmitting}>
                     取消
                   </Button>
                   <Button
@@ -821,10 +952,7 @@ export function AddBackendDialog({
                     </label>
                     <Select
                       value={apiProtocol}
-                      onValueChange={(value) => {
-                        setApiProtocol(value as ApiProtocol)
-                        if (submitError) setSubmitError(null)
-                      }}
+                      onValueChange={(value) => handleApiProtocolChange(value as ApiProtocol)}
                       disabled={isSubmitting}
                     >
                       <SelectTrigger id="backend-protocol" aria-label="协议" className="w-full">
@@ -856,11 +984,13 @@ export function AddBackendDialog({
                     id="backend-base-url"
                     type="url"
                     value={baseUrl}
-                    onChange={(event) => {
-                      setBaseUrl(event.target.value)
-                      if (submitError) setSubmitError(null)
+                    onChange={(event) => handleBaseUrlChange(event.target.value)}
+                    onBlur={() => {
+                      if (kind === 'api' && secret && secretOriginRef.current === null) {
+                        secretOriginRef.current = extractApiOrigin(baseUrl)
+                      }
                     }}
-                    placeholder={BASE_URL_SUGGESTIONS[apiProtocol]}
+                    placeholder={suggestedBaseUrl}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
@@ -869,20 +999,14 @@ export function AddBackendDialog({
                     className="font-mono"
                   />
                   <div className="flex flex-wrap gap-1.5">
-                    {SUGGESTED_BASE_URLS.map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => {
-                          setBaseUrl(suggestion)
-                          if (submitError) setSubmitError(null)
-                        }}
-                        className="max-w-full truncate rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => handleBaseUrlChange(suggestedBaseUrl)}
+                      className="max-w-full truncate rounded border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    >
+                      {suggestedBaseUrl}
+                    </button>
                   </div>
                 </div>
 
@@ -978,7 +1102,7 @@ export function AddBackendDialog({
                       variant="outline"
                       size="sm"
                       disabled={isSubmitting || !secret}
-                      onClick={handleCopyToken}
+                      onClick={() => copySecretValue(secret)}
                       className="h-7 gap-1 px-2 text-xs"
                     >
                       {copiedSecret ? <Check className="size-3" /> : <Copy className="size-3" />}
@@ -993,9 +1117,13 @@ export function AddBackendDialog({
                   type={showSecret ? 'text' : 'password'}
                   value={secret}
                   onChange={(event) => {
+                    const nextSecret = event.target.value
                     clearCopyTimer()
-                    setSecret(event.target.value)
+                    setSecret(nextSecret)
+                    setSecretGenerated(false)
                     setCopiedSecret(false)
+                    secretOriginRef.current =
+                      kind === 'api' && nextSecret ? extractApiOrigin(baseUrl) : null
                     if (submitError) setSubmitError(null)
                   }}
                   placeholder={kind === 'runner' ? '至少 32 位字符' : '输入上游密钥'}
@@ -1027,7 +1155,7 @@ export function AddBackendDialog({
             ) : null}
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+              <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
                 取消
               </Button>
               <Button type="submit" disabled={isSubmitting || seats.length === 0}>
@@ -1035,6 +1163,8 @@ export function AddBackendDialog({
               </Button>
             </DialogFooter>
           </form>
+        )}
+          </>
         )}
       </DialogContent>
     </Dialog>

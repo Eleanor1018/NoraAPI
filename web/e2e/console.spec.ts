@@ -247,6 +247,16 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   const runnerSecret = await secretInput.inputValue()
   expect(runnerSecret.length).toBeGreaterThanOrEqual(32)
   await dialog.getByRole('button', { name: '创建后端', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: '后端已创建' })).toBeVisible()
+  const runnerCode = dialog.locator('code')
+  await expect(runnerCode).toBeVisible()
+  await expect(runnerCode).toHaveText(runnerSecret)
+  await expect(dialog.getByRole('button', { name: '复制', exact: true })).toBeVisible()
+  const storedAfterRunner = await page.evaluate(() =>
+    JSON.stringify({ ...window.localStorage, ...window.sessionStorage }),
+  )
+  expect(storedAfterRunner).not.toContain(runnerSecret)
+  await dialog.getByRole('button', { name: '完成', exact: true }).click()
   await expect(dialog).toBeHidden()
 
   const runnerRow = page.locator('tbody tr', { hasText: runnerId })
@@ -257,6 +267,25 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(runnerRow).toContainText('e2e-codex')
   await expect(runnerRow).toContainText(seatId)
   await expect(page.locator('body')).not.toContainText(runnerSecret)
+
+  const pastedRunnerId = `codex-pasted-${suffix}`
+  const pastedRunnerSecret = 'pasted-runner-token-0123456789abcdef'
+  await button('添加后端').click()
+  await expect(dialog.getByRole('heading', { name: '添加后端' })).toBeVisible()
+  if ((await createTab.count()) > 0) {
+    await createTab.click()
+  }
+  await dialog.getByRole('radio', { name: 'Runner', exact: true }).click()
+  await dialog.getByLabel('后端 ID').fill(pastedRunnerId)
+  await dialog.getByLabel('席位').click()
+  await page.getByRole('option', { name: seatId, exact: true }).click()
+  await dialog.getByLabel('公开模型').fill('e2e-codex')
+  await dialog.getByRole('button', { name: '生成令牌', exact: true }).click()
+  await dialog.getByLabel('Runner Token').fill(pastedRunnerSecret)
+  await dialog.getByRole('button', { name: '创建后端', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('tbody tr', { hasText: pastedRunnerId })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(pastedRunnerSecret)
 
   await page.getByRole('button', { name: /^密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
@@ -289,21 +318,72 @@ test('add native API backends on mobile', async ({ page }) => {
   await page.getByPlaceholder('运维令牌').fill(token!)
   await page.getByRole('button', {name: '连接控制台'}).click()
   const dialog = page.getByRole('dialog')
-  for (const [provider, protocol] of [['claude', 'Claude Messages'], ['gemini', 'Gemini']]) {
+  const suggestions = {
+    responses: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com/v1',
+    gemini: 'https://generativelanguage.googleapis.com/v1beta',
+  }
+  for (const [provider, protocol, expectedSuggestion] of [
+    ['claude', 'Claude Messages', suggestions.anthropic],
+    ['gemini', 'Gemini', suggestions.gemini],
+  ]) {
     await page.getByRole('button', {name: '添加后端',exact:true}).click()
+    await expect(dialog.getByRole('heading', { name: '添加后端' })).toBeVisible()
     const create = dialog.getByRole('tab', { name: '新建', exact: true })
     if (await create.count()) await create.click()
     await dialog.getByRole('radio', {name:'API',exact:true}).click()
+    const baseUrlInput = dialog.locator('#backend-base-url')
+    const secretInput = dialog.getByLabel('上游密钥',{exact:true})
+
+    await expect(dialog.getByRole('button', { name: suggestions.responses, exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: suggestions.anthropic, exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: suggestions.gemini, exact: true })).toHaveCount(0)
+
+    if (provider === 'claude') {
+      await dialog.getByRole('button', { name: suggestions.responses, exact: true }).click()
+      await expect(baseUrlInput).toHaveValue(suggestions.responses)
+      await secretInput.fill('stale-openai-secret')
+    } else {
+      await baseUrlInput.fill('https://custom.invalid/v1')
+      await secretInput.fill('stale-custom-secret')
+    }
+
     await dialog.getByLabel('后端 ID').fill(provider+'-test')
     await dialog.getByLabel('公开模型').fill(provider+'-public')
     await dialog.getByLabel('提供方').fill(provider)
     await dialog.getByLabel('协议',{exact:true}).click()
     await page.getByRole('option',{name:protocol,exact:true}).click()
-    await dialog.locator('#backend-base-url').fill('https://example.invalid/v1')
+
+    await expect(dialog.getByRole('button', { name: expectedSuggestion, exact: true })).toBeVisible()
+    for (const url of Object.values(suggestions)) {
+      if (url !== expectedSuggestion) {
+        await expect(dialog.getByRole('button', { name: url, exact: true })).toHaveCount(0)
+      }
+    }
+    await expect(secretInput).toHaveValue('')
+    await expect(baseUrlInput).toHaveValue(
+      provider === 'claude' ? expectedSuggestion : 'https://custom.invalid/v1',
+    )
+
+    if (provider === 'claude') {
+      await baseUrlInput.fill('https://first-host.invalid/v1')
+      await secretInput.fill('host-bound-secret')
+      await baseUrlInput.fill('https://first-host.invalid/v2')
+      await expect(secretInput).toHaveValue('host-bound-secret')
+      await baseUrlInput.fill('https://example.invalid/v1')
+      await expect(secretInput).toHaveValue('')
+    } else {
+      await secretInput.fill('host-bound-secret')
+      await dialog.getByRole('button', { name: expectedSuggestion, exact: true }).click()
+      await expect(baseUrlInput).toHaveValue(expectedSuggestion)
+      await expect(secretInput).toHaveValue('')
+      await baseUrlInput.fill('https://example.invalid/v1')
+    }
+
     await dialog.locator('#backend-upstream-model').fill(provider+'-upstream')
     await dialog.locator('#backend-capacity').fill('3')
     await dialog.locator('#backend-rpm').fill('60')
-    await dialog.getByLabel('上游密钥',{exact:true}).fill('test-secret-'+provider)
+    await secretInput.fill('test-secret-'+provider)
     await dialog.getByRole('button',{name:'创建后端'}).click()
     await expect(dialog).toBeHidden()
     await expect(page.getByText(provider+'-test',{exact:true}).filter({visible:true})).toBeVisible()
