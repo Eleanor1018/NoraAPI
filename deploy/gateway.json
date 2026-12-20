@@ -1,0 +1,17 @@
+{
+  "admin_env": "NORA_ADMIN_KEY",
+  "queue_limit": 32,
+  "wait_seconds": 15,
+  "seats": [
+    { "id": "seat-a", "capacity": 1, "key_env": "NORA_CLIENT_KEY" }
+  ],
+  "workers": [
+    {
+      "id": "codex-0",
+      "seat": "seat-a",
+      "model": "gpt-5.4",
+      "url": "http://127.0.0.1:8090",
+      "secret_env": "NORA_WORKER_KEY"
+    }
+  ]
+}
