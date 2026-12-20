@@ -23,7 +23,8 @@ ARG CODEX_VERSION=0.179.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global "@openai/codex@${CODEX_VERSION}" \
-    && codex --version
+    && codex --version \
+    && install -d -o 1000 -g 1000 -m 0700 /state/codex
 COPY --from=build-runner /nora-runner /usr/local/bin/nora-runner
 USER 1000:1000
 ENV CODEX_HOME=/state/codex

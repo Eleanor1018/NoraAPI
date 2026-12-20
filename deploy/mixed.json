@@ -1,0 +1,38 @@
+{
+  "admin_env": "NORA_ADMIN_KEY",
+  "queue_limit": 32,
+  "wait_seconds": 15,
+  "seats": [
+    {
+      "id": "seat-a",
+      "capacity": 4,
+      "key_env": "NORA_CLIENT_KEY"
+    }
+  ],
+  "backends": [
+    {
+      "id": "codex-0",
+      "seat": "seat-a",
+      "model": "gpt-5.4",
+      "secret_env": "NORA_WORKER_KEY",
+      "kind": "runner",
+      "provider": "codex",
+      "protocol": "responses",
+      "connection": "reverse"
+    },
+    {
+      "id": "api-0",
+      "seat": "seat-a",
+      "kind": "api",
+      "provider": "openai",
+      "model": "paid-gpt",
+      "protocol": "responses",
+      "upstream_model": "gpt-5.4",
+      "base_url": "https://api.openai.com/v1",
+      "secret_env": "NORA_UPSTREAM_KEY",
+      "capacity": 3,
+      "rpm": 60,
+      "pending": true
+    }
+  ]
+}

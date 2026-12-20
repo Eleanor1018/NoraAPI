@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -30,5 +31,28 @@ func TestValidate(t *testing.T) {
 		if _, err := Load(strings.NewReader(input)); err == nil {
 			t.Fatal("accepted", input)
 		}
+	}
+}
+
+func TestDeploymentInventories(t *testing.T) {
+	for _, k := range []string{"NORA_CLIENT_KEY", "NORA_ADMIN_KEY", "NORA_UPSTREAM_KEY", "NORA_WORKER_KEY"} {
+		t.Setenv(k, strings.Repeat(k, 4))
+	}
+	for _, name := range []string{"api", "gateway", "docker", "mixed"} {
+		t.Run(name, func(t *testing.T) {
+			f, err := os.Open("../../deploy/" + name + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			g, err := Load(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := g.pool.Status()
+			if len(status.Workers) != 1 || (name == "mixed") != (len(status.Pending) == 1) {
+				t.Fatal("unexpected inventory")
+			}
+		})
 	}
 }

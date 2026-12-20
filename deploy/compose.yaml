@@ -1,0 +1,36 @@
+name: noraapi
+services:
+  gateway:
+    build:
+      context: ..
+      target: gateway
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NORA_ADMIN_KEY: ${NORA_ADMIN_KEY:?set NORA_ADMIN_KEY}
+      NORA_CLIENT_KEY: ${NORA_CLIENT_KEY:?set NORA_CLIENT_KEY}
+      NORA_WORKER_KEY: ${NORA_WORKER_KEY:?set NORA_WORKER_KEY}
+    volumes:
+      - ./docker.json:/etc/nora/gateway.json:ro
+    read_only: true
+    cap_drop: [ALL]
+    stop_grace_period: 630s
+  runner:
+    build:
+      context: ..
+      target: runner
+    environment:
+      NORA_ACCOUNT_EMAIL: ${NORA_ACCOUNT_EMAIL:?set NORA_ACCOUNT_EMAIL}
+      NORA_WORKER_ID: codex-0
+      NORA_SEAT: seat-a
+      NORA_MODEL: gpt-5.4
+      NORA_WORKER_KEY: ${NORA_WORKER_KEY:?set NORA_WORKER_KEY}
+    volumes:
+      - codex_state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    stop_grace_period: 630s
+volumes:
+  codex_state:
