@@ -27,6 +27,8 @@ type Event struct {
 }
 
 type Call struct {
+	Namespace string `json:"namespace,omitempty"`
+	Custom    bool   `json:"custom,omitempty"`
 	ID        string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
