@@ -885,6 +885,62 @@ func TestNilExecuteAndMalformedWorkerCall(t *testing.T) {
 			t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
 		}
 	})
+
+	t.Run("malformed_call_mid_stream", func(t *testing.T) {
+		h := responses.New(func(ctx context.Context, session string, req turn.Request, emit turn.Emit) error {
+			if err := emit(turn.Event{Delta: "starting"}); err != nil {
+				return err
+			}
+			_ = emit(turn.Event{Call: &turn.Call{ID: "call_1", Name: ""}})
+			return nil
+		})
+		rec := postJSON(t, h, `{"model":"gpt-5.4","input":"hi","stream":true}`, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		frames := parseSSE(t, rec.Body.String())
+		assertSequenceAndTypes(t, frames, []string{
+			"response.created",
+			"response.in_progress",
+			"response.output_item.added",
+			"response.content_part.added",
+			"response.output_text.delta",
+			"response.failed",
+		})
+	})
+}
+
+func TestDisconnectCancellationBeforeFirstEvent(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		name := "json"
+		if stream {
+			name = "sse"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			var observedCancel bool
+			h := responses.New(func(execCtx context.Context, session string, req turn.Request, emit turn.Emit) error {
+				cancel()
+				<-execCtx.Done()
+				observedCancel = true
+				return execCtx.Err()
+			})
+
+			body := fmt.Sprintf(`{"model":"gpt-5.4","input":"hi","stream":%t}`, stream)
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body)).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if !observedCancel {
+				t.Fatalf("expected execute context to be canceled")
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("expected empty body after pre-response disconnect, got: %s", rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestDisconnectCancellationMidStream(t *testing.T) {
