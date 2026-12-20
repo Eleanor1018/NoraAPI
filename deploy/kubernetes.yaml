@@ -1,0 +1,156 @@
+# Apply to a dedicated namespace with the two Secrets described in deploy/README.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nora-inventory
+data:
+  gateway.json: |
+    {
+      "admin_env":"NORA_ADMIN_KEY", "queue_limit":32, "wait_seconds":15,
+      "seats":[{"id":"seat-a","capacity":1,"key_env":"NORA_CLIENT_KEY"}],
+      "workers":[{
+        "id":"codex-0","seat":"seat-a","model":"gpt-5.4",
+        "url":"http://codex-0:8090","secret_env":"NORA_WORKER_KEY"
+      }]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nora-gateway
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: nora-gateway}
+  template:
+    metadata:
+      labels: {app: nora-gateway}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 630
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: nora-gateway:local
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - secretRef: {name: nora-gateway-keys}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nora, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: nora-inventory}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nora-gateway
+spec:
+  selector: {app: nora-gateway}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: codex-0-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: codex-0
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: codex-0}
+  template:
+    metadata:
+      labels: {app: codex-0, role: nora-worker}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 630
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: login
+          image: nora-runner:local
+          imagePullPolicy: IfNotPresent
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: &mounts
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              mkdir -p "$CODEX_HOME"
+              chmod 0700 "$CODEX_HOME"
+              until codex login status >/dev/null 2>&1; do sleep 5; done
+      containers:
+        - name: runner
+          image: nora-runner:local
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8090}]
+          env:
+            - {name: NORA_WORKER_ID, value: codex-0}
+            - {name: NORA_SEAT, value: seat-a}
+            - {name: NORA_MODEL, value: gpt-5.4}
+          envFrom:
+            - secretRef: {name: nora-codex-0}
+          securityContext: *restricted
+          volumeMounts: *mounts
+          readinessProbe:
+            tcpSocket: {port: http}
+          resources:
+            requests: {cpu: 250m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: codex-0-state}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: codex-0
+spec:
+  selector: {app: codex-0}
+  ports: [{name: http, port: 8090, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-ingress
+spec:
+  podSelector:
+    matchLabels: {role: nora-worker}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: nora-gateway}
+      ports: [{protocol: TCP, port: 8090}]
