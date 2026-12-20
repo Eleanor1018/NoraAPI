@@ -78,6 +78,22 @@ func (g *Gateway) client(seat string) http.Handler {
 	mux.HandleFunc("GET /v1/responses", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUpgradeRequired) })
 	mux.HandleFunc("POST /v1/responses", g.dispatch(seat, backend.Responses))
 	mux.HandleFunc("POST /v1/chat/completions", g.dispatch(seat, backend.Chat))
+	mux.HandleFunc("POST /v1/messages", g.dispatch(seat, backend.Anthropic))
+	mux.HandleFunc("POST /v1/messages/count_tokens", g.dispatch(seat, backend.Anthropic))
+	for _, prefix := range []string{"/v1", "/v1beta"} {
+		mux.HandleFunc("POST "+prefix+"/models/{operation}", g.dispatch(seat, backend.Gemini))
+	}
+	mux.HandleFunc("GET /v1beta/models", func(w http.ResponseWriter, r *http.Request) {
+		models := []map[string]any{}
+		g.mu.RLock()
+		for _, name := range g.pool.Models(seat) {
+			if route, ok := g.backends.Resolve(seat, name); ok && route.Protocol == backend.Gemini {
+				models = append(models, map[string]any{"name": "models/" + name, "displayName": name, "supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"}})
+			}
+		}
+		g.mu.RUnlock()
+		respond(w, 200, map[string]any{"models": models})
+	})
 	return mux
 }
 
@@ -98,8 +114,8 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /internal/runners/{id}/connect", g.connect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		digest := auth.From(r)
+	public := func(w http.ResponseWriter, r *http.Request) {
+		digest := auth.Platform(r)
 		g.mu.RLock()
 		h := g.clients[g.keys[digest]]
 		g.mu.RUnlock()
@@ -110,7 +126,9 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 		defer cancel()
 		h.ServeHTTP(w, r.WithContext(ctx))
-	})
+	}
+	mux.HandleFunc("/v1/", public)
+	mux.HandleFunc("/v1beta/", public)
 	admin := g.adminAPI()
 	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
 		if auth.From(r) != g.admin {

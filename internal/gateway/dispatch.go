@@ -48,7 +48,18 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		// Reject alternate casing to avoid a parser disagreement on the route.
 		var fields map[string]json.RawMessage
 		var model string
-		if json.Unmarshal(body, &fields) != nil || json.Unmarshal(fields["model"], &model) != nil || strings.TrimSpace(model) == "" {
+		if json.Unmarshal(body, &fields) != nil || fields == nil {
+			responses.WriteError(w, turn.ErrInvalid)
+			return
+		}
+		if protocol == backend.Gemini {
+			name, op, _ := strings.Cut(r.PathValue("operation"), ":")
+			if !identifier.MatchString(name) || (op != "generateContent" && op != "streamGenerateContent") || fields["model"] != nil {
+				reject(w, 400)
+				return
+			}
+			model = name
+		} else if json.Unmarshal(fields["model"], &model) != nil || strings.TrimSpace(model) == "" {
 			responses.WriteError(w, turn.ErrInvalid)
 			return
 		}
@@ -71,7 +82,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		}
 		// Canonicalize the top-level object. In particular duplicated 'model'
 		// keys can never authorize one model while forwarding another.
-		fields["model"], _ = json.Marshal(route.UpstreamModel)
+		if protocol != backend.Gemini {
+			fields["model"], _ = json.Marshal(route.UpstreamModel)
+		}
 		body, err = json.Marshal(fields)
 		if err != nil {
 			responses.WriteError(w, turn.ErrInvalid)
@@ -80,7 +93,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		out := &responseWriter{ResponseWriter: w}
 		err = g.pool.Run(r.Context(), seat, model, responses.SessionHint(r.Header), func(id string) error {
 			g.mu.RLock()
-			authorized := g.keys[auth.From(r)] == seat
+			authorized := g.keys[auth.Platform(r)] == seat
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
 			if !authorized {

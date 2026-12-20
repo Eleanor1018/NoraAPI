@@ -18,3 +18,22 @@ func From(r *http.Request) Digest {
 	}
 	return Key(token)
 }
+
+// Platform accepts the native header only on its own public protocol.
+// Admin and runner endpoints remain exclusively Bearer-authenticated.
+func Platform(r *http.Request) Digest {
+	name := ""
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/v1/messages"):
+		name = "X-Api-Key"
+	case strings.HasPrefix(r.URL.Path, "/v1beta/"), strings.HasPrefix(r.URL.Path, "/v1/models/"):
+		name = "X-Goog-Api-Key"
+	}
+	if name == "" || len(r.Header.Values(name)) == 0 {
+		return From(r)
+	}
+	if len(r.Header.Values("Authorization")) > 0 || len(r.Header.Values(name)) != 1 || r.Header.Get(name) == "" {
+		return Digest{}
+	}
+	return Key(r.Header.Get(name))
+}

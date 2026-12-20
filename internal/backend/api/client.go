@@ -94,7 +94,7 @@ func New(baseURL, secret string) (*Client, error) {
 // the start of a valid SSE stream is received.
 func (c *Client) Forward(ctx context.Context, w http.ResponseWriter, protocol string, body []byte) error {
 	endpointPath, ok := protocolPath(protocol)
-	return c.forward(ctx, w, endpointPath, authBearer, ok, body)
+	return c.forward(ctx, w, endpointPath, authBearer, ok, body, nil)
 }
 
 // ForwardNative posts body to a native provider endpoint for protocol
@@ -103,10 +103,10 @@ func (c *Client) Forward(ctx context.Context, w http.ResponseWriter, protocol st
 // response or the start of a valid SSE stream is received.
 func (c *Client) ForwardNative(ctx context.Context, w http.ResponseWriter, protocol string, model string, stream bool, body []byte) error {
 	endpointPath, auth, ok := nativeEndpoint(protocol, model, stream)
-	return c.forward(ctx, w, endpointPath, auth, ok, body)
+	return c.forward(ctx, w, endpointPath, auth, ok, body, nil)
 }
 
-func (c *Client) forward(ctx context.Context, w http.ResponseWriter, endpointPath string, auth authKind, validRoute bool, body []byte) error {
+func (c *Client) forward(ctx context.Context, w http.ResponseWriter, endpointPath string, auth authKind, validRoute bool, body []byte, beta []string) error {
 	if c == nil || c.baseURL == "" || c.secret == "" || w == nil {
 		return turn.ErrUnavailable
 	}
@@ -132,6 +132,9 @@ func (c *Client) forward(ctx context.Context, w http.ResponseWriter, endpointPat
 	case authAnthropic:
 		req.Header.Set("x-api-key", c.secret)
 		req.Header.Set("anthropic-version", anthropicVersion)
+		for _, flag := range beta {
+			req.Header.Add("Anthropic-Beta", flag)
+		}
 	case authGemini:
 		req.Header.Set("x-goog-api-key", c.secret)
 	default:
@@ -516,4 +519,13 @@ func validSecret(s string) bool {
 		}
 	}
 	return true
+}
+
+// Messages keeps the provider's optional beta opt-ins, never its caller credentials.
+func (c *Client) Messages(ctx context.Context, w http.ResponseWriter, body []byte, count bool, beta []string) error {
+	path := "/messages"
+	if count {
+		path += "/count_tokens"
+	}
+	return c.forward(ctx, w, path, authAnthropic, true, body, beta)
 }

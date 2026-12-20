@@ -151,7 +151,7 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 		if b.URL != "" || (b.Connection != "" && b.Connection != "direct") || b.Capacity < 1 || b.Capacity > 65536 || b.RPM < 0 || b.RPM > 10000000 {
 			return spec, errors.New("invalid direct API connection, capacity or rpm")
 		}
-		if b.Protocol != backend.Responses && b.Protocol != backend.Chat {
+		if b.Protocol != backend.Responses && b.Protocol != backend.Chat && b.Protocol != backend.Anthropic && b.Protocol != backend.Gemini {
 			return spec, errors.New("unsupported API protocol")
 		}
 		if b.UpstreamModel != "" {
@@ -161,7 +161,10 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 			route.UpstreamModel = b.UpstreamModel
 		}
 		spec.Connection, spec.Capacity, spec.RPM = "direct", b.Capacity, b.RPM
-		direct, err := backend.Direct(b.BaseURL, token, b.Protocol)
+		if b.Protocol == backend.Gemini && (!identifier.MatchString(route.UpstreamModel) || strings.Contains(route.UpstreamModel, "..")) {
+			return spec, errors.New("invalid Gemini model")
+		}
+		direct, err := backend.Direct(b.BaseURL, token, route)
 		if err != nil {
 			return spec, err
 		}

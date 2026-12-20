@@ -10,6 +10,8 @@ import (
 )
 
 const (
+	Anthropic = "anthropic"
+	Gemini    = "gemini"
 	Responses = "responses"
 	Chat      = "chat_completions"
 )
