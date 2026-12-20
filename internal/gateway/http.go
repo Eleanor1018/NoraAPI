@@ -3,25 +3,23 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"io/fs"
 	"net/http"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
-	"github.com/Eleanor1018/NoraAPI/internal/responses"
-	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
 )
 
 func (g *Gateway) Monitor(ctx context.Context) {
-	for id, c := range g.clients {
+	for id, probe := range g.backends.Probes() {
 		go func() {
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
 			for {
 				if g.pool.Enabled(id) {
-					g.pool.Observe(id, c.Healthy(ctx))
+					g.pool.Observe(id, probe(ctx))
 				}
 				select {
 				case <-ctx.Done():
@@ -52,19 +50,7 @@ func (g *Gateway) client(seat string) http.Handler {
 		respond(w, 200, map[string]any{"object": "list", "data": data})
 	})
 	mux.HandleFunc("GET /v1/responses", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUpgradeRequired) })
-	mux.Handle("POST /v1/responses", responses.New(func(ctx context.Context, session string, req turn.Request, emit turn.Emit) error {
-		err := g.pool.Run(ctx, seat, req.Model, session, func(id string) error {
-			err := g.clients[id].Run(ctx, req, emit)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return err
-		})
-		if errors.Is(err, turn.ErrQuota) {
-			return turn.ErrBusy
-		}
-		return err
-	}))
+	mux.HandleFunc("POST /v1/responses", g.dispatch(seat, backend.Responses))
 	return mux
 }
 

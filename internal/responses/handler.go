@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxBodyBytes    = 8 << 20 // 8 MiB
+	MaxBodyBytes    = 8 << 20 // 8 MiB
 	maxSessionBytes = 128
 	maxModelBytes   = 256
 )
@@ -28,7 +28,7 @@ var errMalformedCall = errors.New("malformed tool call from worker")
 func New(execute turn.Execute) http.Handler {
 	return &handler{
 		execute:      execute,
-		maxBodyBytes: maxBodyBytes,
+		maxBodyBytes: MaxBodyBytes,
 		now:          time.Now,
 	}
 }
@@ -62,7 +62,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := sessionHint(r.Header)
+	session := SessionHint(r.Header)
 	if req.stream {
 		h.serveSSE(w, r, session, req.turn)
 		return
@@ -489,7 +489,7 @@ func isPresentJSON(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
-func sessionHint(h http.Header) string {
+func SessionHint(h http.Header) string {
 	for _, key := range []string{"Thread-Id", "Thread_id", "Session-Id", "Session_id"} {
 		if s := sanitizeSession(h.Get(key)); s != "" {
 			return s
@@ -640,4 +640,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(payload, '\n'))
+}
+
+// WriteError translates pre-stream routing failures to a sanitized API error.
+func WriteError(w http.ResponseWriter, err error) {
+	writeError(w, classifyError(err))
 }
