@@ -1,5 +1,5 @@
-// Package api forwards validated OpenAI-compatible HTTP requests to an
-// upstream model API over HTTPS (or literal loopback HTTP for tests).
+// Package api forwards validated HTTP requests to an upstream model API over
+// HTTPS (or literal loopback HTTP for tests).
 package api
 
 import (
@@ -25,6 +25,17 @@ const (
 	defaultMaxJSONBytes = 16 << 20 // 16 MiB
 	sseBufferBytes      = 32 << 10 // 32 KiB
 	maxSSEProbeBytes    = 1024
+	anthropicVersion    = "2023-06-01"
+	maxModelNameBytes   = 128
+)
+
+type authKind uint8
+
+const (
+	authInvalid authKind = iota
+	authBearer
+	authAnthropic
+	authGemini
 )
 
 // Shared transport with explicit timeouts, no environment proxy, and no
@@ -59,8 +70,8 @@ type Client struct {
 }
 
 // New constructs an upstream API forwarding client for baseURL (which includes
-// the upstream prefix such as /v1, with an optional trailing slash) and an
-// upstream Bearer secret.
+// the upstream prefix such as /v1 or /v1beta, with an optional trailing slash)
+// and an upstream API secret.
 func New(baseURL, secret string) (*Client, error) {
 	normalized, err := parseBaseURL(baseURL)
 	if err != nil {
@@ -82,14 +93,24 @@ func New(baseURL, secret string) (*Client, error) {
 // w. Nothing is written to w before either a complete valid JSON response or
 // the start of a valid SSE stream is received.
 func (c *Client) Forward(ctx context.Context, w http.ResponseWriter, protocol string, body []byte) error {
+	endpointPath, ok := protocolPath(protocol)
+	return c.forward(ctx, w, endpointPath, authBearer, ok, body)
+}
+
+// ForwardNative posts body to a native provider endpoint for protocol
+// ("anthropic" or "gemini") and writes a validated JSON or streaming SSE
+// response to w. Nothing is written to w before either a complete valid JSON
+// response or the start of a valid SSE stream is received.
+func (c *Client) ForwardNative(ctx context.Context, w http.ResponseWriter, protocol string, model string, stream bool, body []byte) error {
+	endpointPath, auth, ok := nativeEndpoint(protocol, model, stream)
+	return c.forward(ctx, w, endpointPath, auth, ok, body)
+}
+
+func (c *Client) forward(ctx context.Context, w http.ResponseWriter, endpointPath string, auth authKind, validRoute bool, body []byte) error {
 	if c == nil || c.baseURL == "" || c.secret == "" || w == nil {
 		return turn.ErrUnavailable
 	}
-	if ctx == nil {
-		return turn.ErrInvalid
-	}
-	endpointPath, ok := protocolPath(protocol)
-	if !ok {
+	if ctx == nil || !validRoute {
 		return turn.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -105,7 +126,17 @@ func (c *Client) Forward(ctx context.Context, w http.ResponseWriter, protocol st
 	}
 	req.ContentLength = int64(len(body))
 	req.GetBody = nil
-	req.Header.Set("Authorization", "Bearer "+c.secret)
+	switch auth {
+	case authBearer:
+		req.Header.Set("Authorization", "Bearer "+c.secret)
+	case authAnthropic:
+		req.Header.Set("x-api-key", c.secret)
+		req.Header.Set("anthropic-version", anthropicVersion)
+	case authGemini:
+		req.Header.Set("x-goog-api-key", c.secret)
+	default:
+		return turn.ErrInvalid
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 
@@ -267,6 +298,47 @@ func protocolPath(protocol string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func nativeEndpoint(protocol, model string, stream bool) (string, authKind, bool) {
+	switch protocol {
+	case "anthropic":
+		return "/messages", authAnthropic, true
+	case "gemini":
+		if !validModelName(model) {
+			return "", authInvalid, false
+		}
+		if stream {
+			return "/models/" + model + ":streamGenerateContent?alt=sse", authGemini, true
+		}
+		return "/models/" + model + ":generateContent", authGemini, true
+	default:
+		return "", authInvalid, false
+	}
+}
+
+func validModelName(model string) bool {
+	if len(model) == 0 || len(model) > maxModelNameBytes || !isASCIIAlphaNum(model[0]) {
+		return false
+	}
+	for i := 1; i < len(model); i++ {
+		b := model[i]
+		if isASCIIAlphaNum(b) || b == '_' || b == '-' {
+			continue
+		}
+		if b == '.' {
+			if model[i-1] == '.' {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 func mapStatusError(resp *http.Response) error {
