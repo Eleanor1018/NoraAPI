@@ -120,8 +120,9 @@ test('activate pending API backend', async ({ page }) => {
   await expect(apiRow).toContainText('可调度')
 
   await button('添加后端').click()
-  await expect(dialog.getByText('暂无待接入后端')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '创建后端', exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '确认添加', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('radio', { name: /demo-api/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 
@@ -147,6 +148,125 @@ test('activate pending API backend', async ({ page }) => {
       })
     }
   }
+  await page.getByLabel('退出登录').click()
+  await expect(input).toHaveValue('')
+  expect(errors).toEqual([])
+})
+
+test('create seat, key, runner and revoke key', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await page.goto('/admin/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const input = page.getByPlaceholder('运维令牌')
+  await input.fill(token!)
+  await button('连接控制台').click()
+  await expect(page.getByLabel('搜索工作实例')).toBeVisible()
+
+  const suffix = Date.now().toString(36)
+  const seatId = `e2e-seat-${suffix}`
+  const keyName = `Mac-${suffix}`
+  const runnerId = `e2e-runner-${suffix}`
+  const dialog = page.getByRole('dialog')
+
+  await page.getByRole('button', { name: /^席位/ }).click()
+  await expect(page).toHaveURL(/seats/)
+  await button('新建席位').click()
+  await expect(dialog.getByRole('heading', { name: '新建席位' })).toBeVisible()
+  await dialog.getByLabel('席位 ID').fill(seatId)
+  await dialog.getByLabel('并发上限').fill('3')
+  await dialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  const seatRow = page.locator('tbody tr', { hasText: seatId })
+  await expect(seatRow).toBeVisible()
+  await expect(seatRow).toContainText(/0\s*\/\s*3/)
+
+  await page.getByRole('button', { name: /^密钥/ }).click()
+  await expect(page).toHaveURL(/keys/)
+  await button('新建密钥').click()
+  await expect(dialog.getByRole('heading', { name: '新建密钥' })).toBeVisible()
+  await dialog.getByLabel('名称').fill(keyName)
+  await dialog.getByLabel('席位').click()
+  await page.getByRole('option', { name: seatId, exact: true }).click()
+  await dialog.getByRole('button', { name: '创建', exact: true }).click()
+
+  await expect(dialog.getByRole('heading', { name: '密钥已创建' })).toBeVisible()
+  const keyCode = dialog.locator('code')
+  await expect(keyCode).toBeVisible()
+  const issuedSecret = (await keyCode.textContent())?.trim() ?? ''
+  expect(issuedSecret).toMatch(/^nora_/)
+  await expect(dialog.getByRole('button', { name: '复制', exact: true })).toBeVisible()
+  const stored = await page.evaluate(() =>
+    JSON.stringify({ ...window.localStorage, ...window.sessionStorage }),
+  )
+  expect(stored).not.toContain(issuedSecret)
+  expect(stored).not.toContain(token!)
+  await dialog.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  const keyRow = page.locator('tbody tr', { hasText: keyName })
+  await expect(keyRow).toBeVisible()
+  await expect(keyRow).toContainText(seatId)
+  await expect(keyRow).toContainText('有效')
+  await expect(page.locator('body')).not.toContainText(issuedSecret)
+
+  await page.getByRole('button', { name: /^工作实例/ }).click()
+  await expect(page).toHaveURL(/workers/)
+  await button('添加后端').click()
+  await expect(dialog.getByRole('heading', { name: '添加后端' })).toBeVisible()
+  const createTab = dialog.getByRole('tab', { name: '新建', exact: true })
+  if ((await createTab.count()) > 0) {
+    await createTab.click()
+  }
+  await dialog.getByRole('radio', { name: 'Runner', exact: true }).click()
+  await dialog.getByLabel('后端 ID').fill(runnerId)
+  await dialog.getByLabel('席位').click()
+  await page.getByRole('option', { name: seatId, exact: true }).click()
+  await dialog.getByLabel('公开模型').fill('e2e-codex')
+  await dialog.getByLabel('提供方').click()
+  await page.getByRole('option', { name: 'codex', exact: true }).click()
+  await dialog.getByLabel('连接方式').click()
+  await page.getByRole('option', { name: '反向连接', exact: true }).click()
+  await expect(dialog.getByLabel('Runner 地址')).toHaveCount(0)
+
+  const secretInput = dialog.getByLabel('Runner Token')
+  await expect(secretInput).toHaveAttribute('type', 'password')
+  await dialog.getByRole('button', { name: '生成令牌', exact: true }).click()
+  const runnerSecret = await secretInput.inputValue()
+  expect(runnerSecret.length).toBeGreaterThanOrEqual(32)
+  await dialog.getByRole('button', { name: '创建后端', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  const runnerRow = page.locator('tbody tr', { hasText: runnerId })
+  await expect(runnerRow).toBeVisible()
+  await expect(runnerRow).toContainText('Runner')
+  await expect(runnerRow).toContainText('反向连接')
+  await expect(runnerRow).toContainText('codex')
+  await expect(runnerRow).toContainText('e2e-codex')
+  await expect(runnerRow).toContainText(seatId)
+  await expect(page.locator('body')).not.toContainText(runnerSecret)
+
+  await page.getByRole('button', { name: /^密钥/ }).click()
+  await expect(page).toHaveURL(/keys/)
+  await expect(keyRow).toBeVisible()
+  await keyRow.getByRole('button', { name: '吊销', exact: true }).click()
+  const confirmDialog = page.getByRole('alertdialog')
+  await expect(confirmDialog.getByRole('heading', { name: '吊销密钥' })).toBeVisible()
+  await confirmDialog.getByRole('button', { name: '确认吊销', exact: true }).click()
+  await expect(confirmDialog).toBeHidden()
+  await expect(keyRow).toContainText('已吊销')
+  await expect(keyRow.getByRole('button', { name: '吊销', exact: true })).toHaveCount(0)
+
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
+  await expect(page.locator('body')).not.toContainText(
+    /Bearer|授权范围|控制面|提示词|排空标记|API Key|\/admin\/api|点击席位|调度器进程/,
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText(keyName, { exact: true }).filter({ visible: true })).toHaveCount(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
   await page.getByLabel('退出登录').click()
   await expect(input).toHaveValue('')
   expect(errors).toEqual([])
