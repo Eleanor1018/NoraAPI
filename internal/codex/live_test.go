@@ -1,0 +1,114 @@
+package codex
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/gateway"
+	"github.com/Eleanor1018/NoraAPI/internal/store"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
+)
+
+// TestLiveCLI spends real account quota. Only opt in with a dedicated Runner
+// home, expected email and a model available to that account.
+func TestLiveCLI(t *testing.T) {
+	if os.Getenv("NORA_LIVE_TEST") != "1" {
+		t.Skip("requires explicitly authorized live account")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cli := Runner{Binary: "codex", Account: os.Getenv("NORA_ACCOUNT_EMAIL")}
+	if err := cli.Verify(ctx); err != nil {
+		t.Fatal("dedicated login or CLI validation failed:", err)
+	}
+	exerciseClient(t, ctx, cli, os.Getenv("NORA_MODEL"))
+}
+
+const probePrompt = "Use the local shell tool to run exactly cat README.md in the current directory. Reply only with the exact line it contains. Do not perform any other operation."
+
+func exerciseClient(t *testing.T, ctx context.Context, cli worker.Runner, model string) {
+	t.Helper()
+	if model == "" {
+		t.Fatal("set NORA_MODEL to an available Codex model")
+	}
+	admin, secret := rand.Text()+rand.Text(), rand.Text()+rand.Text()
+	t.Setenv("TEST_ADMIN", admin)
+	upstream := httptest.NewServer(worker.Handler(worker.Identity{ID: "cli", Seat: "test", Model: model}, secret, cli))
+	defer upstream.Close()
+	path := filepath.Join(t.TempDir(), "test.db")
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		t.Fatal(err)
+	}
+	boot := func() (*gateway.Gateway, *store.Store) {
+		db, raw, err := store.Open(ctx, path, "", hex.EncodeToString(key[:]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		g, err := gateway.LoadState(strings.NewReader(`{"admin_env":"TEST_ADMIN","queue_limit":4,"wait_seconds":5}`), db, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g, db
+	}
+	g, db := boot()
+	manage := func(resource string, body object) []byte {
+		b, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(ctx, "POST", "/admin/api/"+resource, bytes.NewReader(b))
+		r.Header.Set("Authorization", "Bearer "+admin)
+		g.Handler(nil).ServeHTTP(w, r)
+		if w.Code != 201 {
+			t.Fatalf("%s: HTTP %d", resource, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	manage("seats", object{"id": "test", "capacity": 1})
+	manage("backends", object{"id": "cli", "seat": "test", "model": model, "provider": "codex", "protocol": "responses", "connection": "http", "kind": "runner", "secret": secret, "url": upstream.URL})
+	var issued struct{ Key string }
+	if json.Unmarshal(manage("keys", object{"seat": "test", "name": "client"}), &issued) != nil || issued.Key == "" {
+		t.Fatal("key issuance failed")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = boot()
+	g.Monitor(ctx)
+	edge := httptest.NewServer(g.Handler(nil))
+	defer edge.Close()
+	marker := "NORA_" + rand.Text()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(marker+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--json", "-m", model,
+		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, probePrompt)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + issued.Key}
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var found bool
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var e struct {
+			Type string
+			Item struct{ Type, Text string }
+		}
+		if json.Unmarshal(line, &e) == nil && e.Type == "item.completed" && e.Item.Type == "agent_message" {
+			found = strings.TrimSpace(e.Item.Text) == marker
+		}
+	}
+	if err != nil || !found {
+		t.Fatalf("Codex did not complete the local tool round trip (process error %v, %d output bytes)", err, len(out))
+	}
+	t.Log("restored SQLite gateway, issued credential, client-local file tool and final reply verified")
+}
