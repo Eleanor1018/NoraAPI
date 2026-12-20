@@ -78,6 +78,7 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 		output      = make([]any, 0, 2)
 		openMsgID   string
 		openMsgText strings.Builder
+		emitErr     error
 	)
 
 	flushOpenMessage := func() {
@@ -93,11 +94,15 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if emitErr != nil {
+			return emitErr
+		}
 		if ev.Delta == "" && ev.Call == nil {
 			return nil
 		}
 		if ev.Call != nil && (ev.Call.ID == "" || ev.Call.Name == "") {
-			return errMalformedCall
+			emitErr = errMalformedCall
+			return emitErr
 		}
 		if ev.Delta != "" {
 			if openMsgID == "" {
@@ -113,6 +118,9 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 	}
 
 	err := h.execute(ctx, session, turnReq, emit)
+	if err == nil {
+		err = emitErr
+	}
 	if err != nil {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
