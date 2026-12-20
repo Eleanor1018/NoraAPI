@@ -20,7 +20,9 @@ type reverseRunner struct {
 }
 
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
+	g.mu.RLock()
 	runner, ok := g.reverse[auth.From(r)]
+	g.mu.RUnlock()
 	if !ok || runner.id != r.PathValue("id") || !g.pool.Enabled(runner.id) {
 		reject(w, http.StatusUnauthorized)
 		return
@@ -29,22 +31,31 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) Monitor(ctx context.Context) {
-	for id, probe := range g.backends.Probes() {
-		go func() {
-			ticker := time.NewTicker(5 * time.Second)
-			defer ticker.Stop()
-			for {
-				if g.pool.Enabled(id) {
-					g.pool.Observe(id, probe(ctx))
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.monitor != nil {
+		return
 	}
+	g.monitor = ctx
+	for id, probe := range g.backends.Probes() {
+		g.watch(ctx, id, probe)
+	}
+}
+func (g *Gateway) watch(ctx context.Context, id string, probe func(context.Context) bool) {
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			if g.pool.Enabled(id) {
+				g.pool.Observe(id, probe(ctx))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 }
 
 func respond(w http.ResponseWriter, status int, data any) {
@@ -73,9 +84,7 @@ func (g *Gateway) client(seat string) http.Handler {
 
 func (g *Gateway) adminAPI() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /admin/api/status", func(w http.ResponseWriter, r *http.Request) {
-		respond(w, 200, g.pool.Status())
-	})
+	mux.HandleFunc("GET /admin/api/status", g.status)
 	mux.HandleFunc("POST /admin/api/workers/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
 		if !g.pool.Activate(r.PathValue("id")) {
 			reject(w, http.StatusNotFound)
@@ -113,12 +122,11 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /internal/runners/{id}/connect", g.connect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-	clients := map[auth.Digest]http.Handler{}
-	for key, seat := range g.keys {
-		clients[key] = g.client(seat)
-	}
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
-		h := clients[auth.From(r)]
+		digest := auth.From(r)
+		g.mu.RLock()
+		h := g.clients[g.keys[digest]]
+		g.mu.RUnlock()
 		if h == nil {
 			reject(w, 401)
 			return

@@ -1,0 +1,5 @@
+{
+  "admin_env": "NORA_ADMIN_KEY",
+  "queue_limit": 32,
+  "wait_seconds": 15
+}

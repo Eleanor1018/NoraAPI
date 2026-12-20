@@ -11,11 +11,13 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+	"github.com/Eleanor1018/NoraAPI/internal/store"
 	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
@@ -55,6 +57,10 @@ type BackendConfig struct {
 }
 
 type Gateway struct {
+	control
+	mu       sync.RWMutex
+	clients  map[string]http.Handler
+	monitor  context.Context
 	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
 	keys     map[auth.Digest]string
@@ -64,15 +70,17 @@ type Gateway struct {
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-func Load(r io.Reader) (*Gateway, error) {
+func Load(r io.Reader) (*Gateway, error) { return LoadState(r, nil, nil) }
+
+func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	var cfg Config
 	dec := json.NewDecoder(r)
 	dec.DisallowUnknownFields()
 	if dec.Decode(&cfg) != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, errors.New("invalid gateway JSON configuration")
 	}
-	if len(cfg.Seats) == 0 || len(cfg.Workers)+len(cfg.Backends) == 0 || cfg.QueueLimit < 0 || cfg.QueueLimit > 4096 || cfg.WaitSeconds < 1 || cfg.WaitSeconds > 120 {
-		return nil, errors.New("configure seats, backends, queue_limit (0..4096) and wait_seconds (1..120)")
+	if cfg.QueueLimit < 0 || cfg.QueueLimit > 4096 || cfg.WaitSeconds < 1 || cfg.WaitSeconds > 120 {
+		return nil, errors.New("configure queue_limit (0..4096) and wait_seconds (1..120)")
 	}
 	used := map[auth.Digest]bool{}
 	secret := func(env string, minLength int) (string, error) {
@@ -87,7 +95,7 @@ func Load(r io.Reader) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{reverse: map[auth.Digest]reverseRunner{}, admin: auth.Key(admin), keys: map[auth.Digest]string{}, backends: backend.NewRegistry()}
+	g := &Gateway{control: control{db: db, used: used}, clients: map[string]http.Handler{}, reverse: map[auth.Digest]reverseRunner{}, admin: auth.Key(admin), keys: map[auth.Digest]string{}, backends: backend.NewRegistry()}
 	var seats []scheduler.Seat
 	var workers []scheduler.Worker
 	owners := map[string]bool{}
@@ -95,11 +103,13 @@ func Load(r io.Reader) (*Gateway, error) {
 		if !identifier.MatchString(s.ID) || owners[s.ID] || s.Capacity < 1 {
 			return nil, errors.New("invalid seat identity or capacity")
 		}
-		token, err := secret(s.KeyEnv, 32)
-		if err != nil {
-			return nil, err
+		if s.KeyEnv != "" {
+			token, err := secret(s.KeyEnv, 32)
+			if err != nil {
+				return nil, err
+			}
+			g.keys[auth.Key(token)] = s.ID
 		}
-		g.keys[auth.Key(token)] = s.ID
 		seats = append(seats, scheduler.Seat{ID: s.ID, Capacity: s.Capacity})
 		owners[s.ID] = true
 	}
@@ -126,6 +136,9 @@ func Load(r io.Reader) (*Gateway, error) {
 		workers = append(workers, spec)
 	}
 	g.pool = scheduler.New(seats, workers, cfg.QueueLimit, time.Duration(cfg.WaitSeconds)*time.Second)
+	if err := g.restore(data, owners); err != nil {
+		return nil, err
+	}
 	return g, nil
 }
 

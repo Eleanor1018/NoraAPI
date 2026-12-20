@@ -56,7 +56,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				return
 			}
 		}
+		g.mu.RLock()
 		route, ok := g.backends.Resolve(seat, model)
+		g.mu.RUnlock()
 		if !ok || route.Protocol != protocol {
 			responses.WriteError(w, turn.ErrModel)
 			return
@@ -75,7 +77,10 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		}
 		out := &responseWriter{ResponseWriter: w}
 		err = g.pool.Run(r.Context(), seat, model, responses.SessionHint(r.Header), func(id string) error {
-			return g.backends.Endpoint(id).Execute(out, r, body)
+			g.mu.RLock()
+			endpoint := g.backends.Endpoint(id)
+			g.mu.RUnlock()
+			return endpoint.Execute(out, r, body)
 		})
 		if err == nil || errors.Is(err, context.Canceled) {
 			return

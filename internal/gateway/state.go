@@ -1,0 +1,145 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+	"github.com/Eleanor1018/NoraAPI/internal/store"
+)
+
+// Keep durable operator changes separate from the read-only deployment file.
+// Only Store sees the serialized overlay. Never use it as an HTTP response.
+type seatSpec struct {
+	ID       string `json:"id"`
+	Capacity int    `json:"capacity"`
+}
+
+type binding struct {
+	BackendConfig
+	Secret string `json:"secret"`
+}
+
+type keyInfo struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Seat    string    `json:"seat"`
+	Created time.Time `json:"created_at"`
+	Revoked bool      `json:"revoked"`
+}
+
+type issuedKey struct {
+	keyInfo
+	Digest auth.Digest
+}
+
+type overlay struct {
+	Seats     []seatSpec
+	Backends  []binding
+	Keys      []issuedKey
+	Activated map[string]bool
+	Draining  map[string]bool
+	Paused    map[string]bool
+}
+
+type control struct {
+	writer sync.Mutex // serialize management changes without blocking inference
+	db     *store.Store
+	state  overlay
+	used   map[auth.Digest]bool
+}
+
+func (s overlay) clone() overlay {
+	return overlay{Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
+		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), Paused: maps.Clone(s.Paused)}
+}
+
+func (g *Gateway) restore(data []byte, owners map[string]bool) error {
+	s := overlay{Activated: map[string]bool{}, Draining: map[string]bool{}, Paused: map[string]bool{}}
+	if len(data) > 0 && json.Unmarshal(data, &s) != nil {
+		return errors.New("invalid control state")
+	}
+	for _, seat := range s.Seats {
+		if owners[seat.ID] {
+			return errors.New("stored seat conflicts with deployment inventory")
+		}
+		owners[seat.ID] = true
+		g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity}}, nil)
+	}
+	for id := range owners {
+		g.clients[id] = g.client(id)
+	}
+	for _, k := range s.Keys {
+		if !owners[k.Seat] || g.used[k.Digest] {
+			return errors.New("stored key conflicts with deployment inventory")
+		}
+		g.used[k.Digest] = true
+		if !k.Revoked {
+			g.keys[k.Digest] = k.Seat
+		}
+	}
+	for _, b := range s.Backends {
+		digest := auth.Key(b.Secret)
+		if !owners[b.Seat] || g.used[digest] {
+			return errors.New("stored backend conflicts with deployment inventory")
+		}
+		spec, err := g.register(b.BackendConfig, b.Secret)
+		if err != nil {
+			return err
+		}
+		g.pool.Extend(nil, []scheduler.Worker{spec})
+		g.used[digest] = true
+	}
+	for id := range s.Activated {
+		g.pool.Activate(id)
+	}
+	for id := range s.Draining {
+		g.pool.Drain(id, true)
+	}
+	for id := range s.Paused {
+		g.pool.PauseSeat(id)
+	}
+	g.state = s
+	return nil
+}
+
+// The caller holds writer. Changes become visible only after the durable write.
+func (g *Gateway) commit(ctx context.Context, next overlay, publish func()) error {
+	if g.db != nil {
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if err = g.db.Save(ctx, raw); err != nil {
+			return err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.state = next
+	publish()
+	return nil
+}
+
+func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
+	g.mu.RLock()
+	keys := make([]keyInfo, 0, len(g.state.Keys))
+	for _, k := range g.state.Keys {
+		keys = append(keys, k.keyInfo)
+	}
+	s := g.pool.Status()
+	g.mu.RUnlock()
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, 200, struct {
+		scheduler.Status
+		Keys    []keyInfo `json:"keys"`
+		Storage string    `json:"storage"`
+	}{s, keys, g.db.Kind()})
+}

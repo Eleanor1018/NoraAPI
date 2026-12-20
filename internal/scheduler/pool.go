@@ -355,13 +355,16 @@ func (p *Pool) Drain(id string, drain bool) bool {
 	return true
 }
 
-func (p *Pool) ResumeSeat(id string) bool {
+func (p *Pool) PauseSeat(id string) bool  { return p.pause(id, true) }
+func (p *Pool) ResumeSeat(id string) bool { return p.pause(id, false) }
+func (p *Pool) pause(id string, paused bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.seats[id] == nil {
 		return false
 	}
-	p.seats[id].Paused = false
+	p.seats[id].Paused = paused
+	p.dispatch()
 	return true
 }
 

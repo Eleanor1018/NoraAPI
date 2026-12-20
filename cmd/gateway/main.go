@@ -12,12 +12,14 @@ import (
 
 	"github.com/Eleanor1018/NoraAPI/internal/gateway"
 	"github.com/Eleanor1018/NoraAPI/internal/serve"
+	"github.com/Eleanor1018/NoraAPI/internal/store"
 )
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	config := flag.String("config", "deploy/gateway.json", "gateway inventory")
 	web := flag.String("web", "web/dist", "compiled console directory, empty to disable")
+	path := flag.String("db", "", "SQLite path for persistent operator configuration")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -25,7 +27,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	g, err := gateway.Load(file)
+	var db *store.Store
+	var data []byte
+	if dsn := os.Getenv("NORA_DATABASE_URL"); *path != "" || dsn != "" {
+		db, data, err = store.Open(ctx, *path, dsn, os.Getenv("NORA_MASTER_KEY"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer db.Close()
+	}
+	g, err := gateway.LoadState(file, db, data)
 	file.Close()
 	if err != nil {
 		log.Fatal(err)
