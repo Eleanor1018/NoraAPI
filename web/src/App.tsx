@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import {
   DrainConfirmDialog,
   type DrainActionTarget,
@@ -11,17 +11,44 @@ import { StatusToast, type ToastNotice } from '@/components/StatusToast'
 import { TopBar } from '@/components/TopBar'
 import { WorkerDetailSheet } from '@/components/WorkerDetailSheet'
 import { WorkersSection } from '@/components/WorkersSection'
+import {
+  AppSidebar,
+  type ConsoleRoute,
+} from '@/components/layout/app-sidebar'
+import { Main } from '@/components/layout/main'
 import { Button } from '@/components/ui/button'
+import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useGatewayConsole } from '@/hooks/useGatewayConsole'
 import type { WorkerStatus } from '@/lib/api'
-import { formatClockTime, formatSyncRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+const ROUTE_TITLES: Record<ConsoleRoute, string> = {
+  overview: '总览',
+  workers: '工作实例',
+  seats: '席位',
+}
+
+function parseRouteFromHash(hash: string): ConsoleRoute {
+  const cleaned = hash.replace(/^#\/?/, '').split('?')[0]?.trim().toLowerCase()
+  if (cleaned === 'workers') return 'workers'
+  if (cleaned === 'seats') return 'seats'
+  return 'overview'
+}
+
+function routeToHash(route: ConsoleRoute): string {
+  if (route === 'workers') return '#/workers'
+  if (route === 'seats') return '#/seats'
+  return '#/'
+}
 
 export function App() {
   const gateway = useGatewayConsole()
   const { signOut: gatewaySignOut, updateWorkerDrain } = gateway
 
+  const [route, setRoute] = useState<ConsoleRoute>(() =>
+    parseRouteFromHash(window.location.hash),
+  )
   const [selectedSeat, setSelectedSeat] = useState<string>('all')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
@@ -29,6 +56,24 @@ export function App() {
 
   const toastTimerRef = useRef<number | null>(null)
   const toastSeqRef = useRef<number>(0)
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setRoute(parseRouteFromHash(window.location.hash))
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => {
+      window.removeEventListener('hashchange', onHashChange)
+    }
+  }, [])
+
+  const navigate = useCallback((next: ConsoleRoute) => {
+    setRoute(next)
+    const nextHash = routeToHash(next)
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash
+    }
+  }, [])
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -62,8 +107,19 @@ export function App() {
     setInspectedWorkerId(null)
     setDrainTarget(null)
     setToastNotice(null)
+    navigate('overview')
     gatewaySignOut()
-  }, [clearToastTimer, gatewaySignOut])
+  }, [clearToastTimer, gatewaySignOut, navigate])
+
+  const handleSelectSeat = useCallback(
+    (seatId: string) => {
+      setSelectedSeat(seatId)
+      if (seatId !== 'all') {
+        navigate('workers')
+      }
+    },
+    [navigate],
+  )
 
   const handleRequestDrainAction = useCallback(
     (worker: WorkerStatus, targetDraining: boolean) => {
@@ -81,8 +137,8 @@ export function App() {
       await updateWorkerDrain(workerId, targetDraining)
       showToast(
         targetDraining
-          ? `已开启实例 ${workerId} 排空模式`
-          : `已恢复实例 ${workerId} 调度分配`,
+          ? `已开启 ${workerId} 排空`
+          : `已恢复 ${workerId} 调度`,
         'success',
       )
     },
@@ -118,124 +174,127 @@ export function App() {
     )
   }
 
+  const pausedSeats = status.seats.filter((s) => s.paused)
+
   return (
     <TooltipProvider>
-      <div className="flex min-h-dvh flex-col bg-surface text-on-surface">
-        <TopBar
-          lastSyncedAt={gateway.lastSyncedAt}
-          nowMs={gateway.nowMs}
-          isRefreshing={gateway.isRefreshing}
-          hasError={gateway.refreshError !== null}
-          pollIntervalMs={gateway.pollIntervalMs}
-          onPollIntervalChange={gateway.setPollIntervalMs}
-          onRefresh={() => void gateway.refresh()}
-          onSignOut={handleSignOut}
+      <SidebarProvider>
+        <AppSidebar
+          activeRoute={route}
+          onNavigate={navigate}
+          workerCount={status.workers.length}
+          seatCount={status.seats.length}
+          pausedSeatCount={pausedSeats.length}
+          uptimeSeconds={status.uptime_seconds}
         />
 
-        <main className="md3-rise-in mx-auto w-full max-w-[1360px] flex-1 space-y-6 px-4 py-5 sm:space-y-8 sm:px-6 sm:py-8 lg:px-8">
-          {/* Compact Mobile Sync Status Strip */}
-          <div className="flex items-center justify-between text-xs text-on-surface-variant md:hidden">
-            <div className="flex items-center gap-2 tabular-nums">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'h-2 w-2 rounded-full',
-                  gateway.refreshError
-                    ? 'bg-error'
-                    : gateway.isRefreshing
-                      ? 'animate-pulse bg-info'
-                      : 'bg-success',
-                )}
-              />
-              <span>
-                {gateway.isRefreshing
-                  ? '正在同步状态…'
-                  : gateway.refreshError
-                    ? '最近同步失败'
-                    : formatSyncRelative(gateway.lastSyncedAt, gateway.nowMs)}
-              </span>
-            </div>
-            <span className="font-mono text-[11px] tabular-nums">
-              {formatClockTime(gateway.lastSyncedAt)}
-            </span>
-          </div>
-
-          {/* Non-destructive Refresh Error Banner (preserves last known snapshot) */}
-          {gateway.refreshError ? (
-            <div
-              role="alert"
-              className="flex flex-col gap-3 rounded-[20px] border border-error/25 bg-error-container/90 px-4 py-3.5 text-on-error-container sm:flex-row sm:items-center sm:justify-between sm:px-5"
-            >
-              <div className="flex items-start gap-2.5 text-xs leading-relaxed">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-0.5">
-                  <p className="font-medium">{gateway.refreshError}</p>
-                  <p className="opacity-85 tabular-nums">
-                    当前继续展示 {formatClockTime(gateway.lastSyncedAt)} 获取的状态快照。
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void gateway.refresh()}
-                disabled={gateway.isRefreshing}
-                className="h-8.5 shrink-0 self-start border-error/30 bg-surface-container-lowest text-on-error-container hover:bg-surface-container-lowest/90 sm:self-auto"
-              >
-                <RefreshCw
-                  className={cn(
-                    'h-3.5 w-3.5',
-                    gateway.isRefreshing && 'animate-spin',
-                  )}
-                />
-                重试
-              </Button>
-            </div>
-          ) : null}
-
-          <OverviewSection status={status} />
-
-          {status.seats.filter((s) => s.paused).map((seat) => (
-            <div key={seat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-warning-container p-4 text-sm">
-              <span>席位 {seat.id} 的上游额度已耗尽。请在额度恢复后重新启用调度。</span>
-              <Button variant="outline" onClick={async () => {
-                if (!window.confirm(`已确认 ${seat.id} 的额度恢复，重新启用调度？`)) return
-                try {
-                  await gateway.resume(seat.id)
-                  showToast(`已恢复席位 ${seat.id} 的调度`)
-                } catch {
-                  showToast('恢复失败，请刷新后重试', 'error')
-                }
-              }}>恢复席位</Button>
-            </div>
-          ))}
-
-          <SeatsSection
-            seats={status.seats}
-            workers={status.workers}
-            selectedSeat={selectedSeat}
-            onSelectSeat={setSelectedSeat}
-          />
-
-          <WorkersSection
-            workers={status.workers}
-            seats={status.seats}
+        <SidebarInset className="min-w-0">
+          <TopBar
+            title={ROUTE_TITLES[route]}
+            lastSyncedAt={gateway.lastSyncedAt}
             nowMs={gateway.nowMs}
-            selectedSeat={selectedSeat}
-            onSeatChange={setSelectedSeat}
-            onInspectWorker={setInspectedWorkerId}
-            onRequestDrainAction={handleRequestDrainAction}
+            isRefreshing={gateway.isRefreshing}
+            hasError={gateway.refreshError !== null}
+            pollIntervalMs={gateway.pollIntervalMs}
+            onPollIntervalChange={gateway.setPollIntervalMs}
+            onRefresh={() => void gateway.refresh()}
+            onSignOut={handleSignOut}
           />
-        </main>
 
-        <footer className="border-t border-outline-variant/55 bg-surface-container-low/45">
-          <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-2 px-4 py-4 text-[11px] text-on-surface-variant sm:px-6 lg:px-8">
-            <span>NoraAPI 网关控制面 · 仅限运维会话内存鉴权</span>
-            <span className="font-mono">
-              /admin/api/status · 不展示提示词、平台密钥与实例凭据
-            </span>
-          </div>
-        </footer>
+          <Main className="space-y-6">
+            {gateway.refreshError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span>{gateway.refreshError}</span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void gateway.refresh()}
+                  disabled={gateway.isRefreshing}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'size-3.5',
+                      gateway.isRefreshing && 'animate-spin',
+                    )}
+                  />
+                  重试
+                </Button>
+              </div>
+            ) : null}
+
+            {pausedSeats.map((seat) => (
+              <div
+                key={seat.id}
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <span>席位 {seat.id} 已暂停</span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    if (!window.confirm(`确认恢复席位 ${seat.id} 的调度？`)) {
+                      return
+                    }
+                    try {
+                      await gateway.resume(seat.id)
+                      showToast(`已恢复席位 ${seat.id}`)
+                    } catch {
+                      showToast('恢复失败，请重试', 'error')
+                    }
+                  }}
+                >
+                  恢复席位
+                </Button>
+              </div>
+            ))}
+
+            {route === 'overview' ? (
+              <>
+                <OverviewSection status={status} />
+                <WorkersSection
+                  workers={status.workers}
+                  seats={status.seats}
+                  nowMs={gateway.nowMs}
+                  selectedSeat={selectedSeat}
+                  onSeatChange={setSelectedSeat}
+                  onInspectWorker={setInspectedWorkerId}
+                  onRequestDrainAction={handleRequestDrainAction}
+                />
+              </>
+            ) : null}
+
+            {route === 'workers' ? (
+              <WorkersSection
+                workers={status.workers}
+                seats={status.seats}
+                nowMs={gateway.nowMs}
+                selectedSeat={selectedSeat}
+                onSeatChange={setSelectedSeat}
+                onInspectWorker={setInspectedWorkerId}
+                onRequestDrainAction={handleRequestDrainAction}
+              />
+            ) : null}
+
+            {route === 'seats' ? (
+              <SeatsSection
+                seats={status.seats}
+                workers={status.workers}
+                selectedSeat={selectedSeat}
+                onSelectSeat={handleSelectSeat}
+              />
+            ) : null}
+          </Main>
+        </SidebarInset>
 
         <WorkerDetailSheet
           workerId={inspectedWorkerId}
@@ -260,7 +319,7 @@ export function App() {
             setToastNotice(null)
           }}
         />
-      </div>
+      </SidebarProvider>
     </TooltipProvider>
   )
 }
