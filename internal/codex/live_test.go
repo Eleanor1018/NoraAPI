@@ -92,7 +92,7 @@ func exerciseClient(t *testing.T, ctx context.Context, cli worker.Runner, model 
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(marker+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--json", "-m", model,
+	cmd := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--json", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", model,
 		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, probePrompt)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + issued.Key}
 	cmd.Dir = dir

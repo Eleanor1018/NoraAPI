@@ -71,6 +71,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/fixture" --no-audit --no-fund @openai/codex@0.179.0
           export PATH="$RUNNER_TEMP/fixture/node_modules/.bin:$PATH"
           NORA_OFFLINE_TEST=1 go test -race -count=1 -run TestOffline -v ./internal/codex
+      - name: Verify native Claude Code and Gemini CLI with sandboxed loopback upstreams
+        run: |
+          npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund @anthropic-ai/claude-code@2.1.309 @google/gemini-cli@0.74.1
+          export PATH="$RUNNER_TEMP/native/node_modules/.bin:$PATH"
+          NORA_NATIVE_TEST=1 go test -race -count=1 -run TestOfflineNativeCLI -v ./internal/gateway
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 15
