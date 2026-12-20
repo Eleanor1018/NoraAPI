@@ -9,6 +9,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nora
+          POSTGRES_PASSWORD: ci-placeholder
+          POSTGRES_DB: nora
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nora"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -20,6 +31,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: go vet ./... && go test -race ./...
+        env:
+          NORA_TEST_POSTGRES: postgres://nora:ci-placeholder@127.0.0.1:5432/nora?sslmode=disable
       - run: npm ci && npm run build
         working-directory: web
       - name: Exercise console against loopback workers
