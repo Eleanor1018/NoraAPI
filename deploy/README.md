@@ -9,7 +9,8 @@
 ```sh
 npm ci --prefix web
 npm run build --prefix web
-go build -o bin/noraapi ./cmd/noraapi
+go build -o bin/nora-gateway ./cmd/gateway
+go build -o bin/nora-runner ./cmd/runner
 
 export NORA_WORKER_KEY="$(openssl rand -hex 32)"
 export NORA_ADMIN_KEY="$(openssl rand -hex 32)"
@@ -25,15 +26,15 @@ chmod 700 "$CODEX_HOME"
 export NORA_ACCOUNT_EMAIL='owner@example.org'
 export NORA_WORKER_ID=codex-0 NORA_SEAT=seat-a NORA_MODEL=gpt-5.4
 codex login --device-auth
-bin/noraapi -mode verify
-env -u NORA_ADMIN_KEY -u NORA_CLIENT_KEY bin/noraapi -mode runner -listen 127.0.0.1:8090 &
+bin/nora-runner -verify
+env -u NORA_ADMIN_KEY -u NORA_CLIENT_KEY bin/nora-runner -listen 127.0.0.1:8090 &
 runner_pid=$!
 ```
 
 登录和令牌续期由官方 CLI 处理。只在本人或已授权席位上运行。请勿在该状态目录启用额外的模型提供方、插件、MCP 服务或用户脚本。生产环境应使用专属操作系统用户和隔离卷。
 
 ```sh
-env -u CODEX_HOME -u NORA_ACCOUNT_EMAIL bin/noraapi -mode gateway -config deploy/gateway.json &
+env -u CODEX_HOME -u NORA_ACCOUNT_EMAIL bin/nora-gateway -config deploy/gateway.json &
 gateway_pid=$!
 curl -fsS -H "Authorization: Bearer $NORA_ADMIN_KEY" http://127.0.0.1:8080/admin/api/status
 ```

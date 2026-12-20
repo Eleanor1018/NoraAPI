@@ -112,7 +112,7 @@ spec:
             - |
               mkdir -p "$CODEX_HOME"
               chmod 0700 "$CODEX_HOME"
-              until codex login status >/dev/null 2>&1 && noraapi -mode verify; do sleep 10; done
+              until codex login status >/dev/null 2>&1 && nora-runner -verify; do sleep 10; done
       containers:
         - name: runner
           image: nora-runner:local
