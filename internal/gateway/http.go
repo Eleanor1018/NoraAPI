@@ -10,7 +10,23 @@ import (
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
 )
+
+type reverseRunner struct {
+	id    string
+	link  *tunnel.Link
+	probe func(context.Context) bool
+}
+
+func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
+	runner, ok := g.reverse[auth.From(r)]
+	if !ok || runner.id != r.PathValue("id") || !g.pool.Enabled(runner.id) {
+		reject(w, http.StatusUnauthorized)
+		return
+	}
+	runner.link.Accept(w, r, runner.probe, func(ok bool) { g.pool.Observe(runner.id, ok) })
+}
 
 func (g *Gateway) Monitor(ctx context.Context) {
 	for id, probe := range g.backends.Probes() {
@@ -94,6 +110,7 @@ func (g *Gateway) adminAPI() http.Handler {
 
 func (g *Gateway) Handler(web fs.FS) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /internal/runners/{id}/connect", g.connect)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
 	clients := map[auth.Digest]http.Handler{}
 	for key, seat := range g.keys {

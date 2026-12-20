@@ -14,6 +14,7 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
@@ -26,14 +27,29 @@ type Config struct {
 		Capacity int    `json:"capacity"`
 		KeyEnv   string `json:"key_env"`
 	} `json:"seats"`
-	Workers []struct {
+	Backends []BackendConfig `json:"backends"`
+	Workers  []struct {
 		worker.Identity
 		URL       string `json:"url"`
 		SecretEnv string `json:"secret_env"`
 	} `json:"workers"`
 }
 
+type BackendConfig struct {
+	ID         string `json:"id"`
+	Seat       string `json:"seat"`
+	Model      string `json:"model"`
+	Kind       string `json:"kind"`
+	Provider   string `json:"provider"`
+	Protocol   string `json:"protocol"`
+	Connection string `json:"connection"`
+	URL        string `json:"url"`
+	SecretEnv  string `json:"secret_env"`
+	Pending    bool   `json:"pending"`
+}
+
 type Gateway struct {
+	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
 	keys     map[auth.Digest]string
 	backends *backend.Registry
@@ -49,8 +65,8 @@ func Load(r io.Reader) (*Gateway, error) {
 	if dec.Decode(&cfg) != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, errors.New("invalid gateway JSON configuration")
 	}
-	if len(cfg.Seats) == 0 || len(cfg.Workers) == 0 || cfg.QueueLimit < 0 || cfg.QueueLimit > 4096 || cfg.WaitSeconds < 1 || cfg.WaitSeconds > 120 {
-		return nil, errors.New("configure seats, workers, queue_limit (0..4096) and wait_seconds (1..120)")
+	if len(cfg.Seats) == 0 || len(cfg.Workers)+len(cfg.Backends) == 0 || cfg.QueueLimit < 0 || cfg.QueueLimit > 4096 || cfg.WaitSeconds < 1 || cfg.WaitSeconds > 120 {
+		return nil, errors.New("configure seats, backends, queue_limit (0..4096) and wait_seconds (1..120)")
 	}
 	used := map[auth.Digest]bool{}
 	secret := func(env string) (string, error) {
@@ -65,7 +81,7 @@ func Load(r io.Reader) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{admin: auth.Key(admin), keys: map[auth.Digest]string{}, backends: backend.NewRegistry()}
+	g := &Gateway{reverse: map[auth.Digest]reverseRunner{}, admin: auth.Key(admin), keys: map[auth.Digest]string{}, backends: backend.NewRegistry()}
 	var seats []scheduler.Seat
 	var workers []scheduler.Worker
 	owners := map[string]bool{}
@@ -81,25 +97,59 @@ func Load(r io.Reader) (*Gateway, error) {
 		seats = append(seats, scheduler.Seat{ID: s.ID, Capacity: s.Capacity})
 		owners[s.ID] = true
 	}
+	// v0.3 workers were exclusively Codex HTTP runners.
 	for _, w := range cfg.Workers {
-		u, err := url.Parse(w.URL)
-		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-			return nil, errors.New("worker URL must be an HTTP(S) origin")
+		cfg.Backends = append(cfg.Backends, BackendConfig{ID: w.ID, Seat: w.Seat, Model: w.Model, Kind: scheduler.Runner, Provider: "codex", Protocol: backend.Responses, Connection: "http", URL: w.URL, SecretEnv: w.SecretEnv})
+	}
+	for _, b := range cfg.Backends {
+		if !identifier.MatchString(b.ID) || !identifier.MatchString(b.Model) || !identifier.MatchString(b.Provider) || !owners[b.Seat] {
+			return nil, errors.New("invalid backend ID, provider, model or seat binding")
 		}
-		if !identifier.MatchString(w.ID) || !identifier.MatchString(w.Model) || !owners[w.Seat] {
-			return nil, errors.New("invalid worker ID, model or seat binding")
-		}
-		token, err := secret(w.SecretEnv)
+		token, err := secret(b.SecretEnv)
 		if err != nil {
 			return nil, err
 		}
-		ep := backend.Runner(worker.Client{Identity: w.Identity, Secret: token, URL: w.URL})
-		route := backend.Route{Kind: scheduler.Runner, Protocol: backend.Responses, Provider: "codex", UpstreamModel: w.Model}
-		if err := g.backends.Register(w.ID, w.Seat, w.Model, route, ep); err != nil {
-			return nil, err
+		spec, err := g.register(b, token)
+		if err != nil {
+			return nil, fmt.Errorf("backend %s: %w", b.ID, err)
 		}
-		workers = append(workers, scheduler.Worker{ID: w.ID, Kind: route.Kind, Connection: "http", Protocol: route.Protocol, Provider: route.Provider, Model: w.Model, Seat: w.Seat})
+		workers = append(workers, spec)
 	}
 	g.pool = scheduler.New(seats, workers, cfg.QueueLimit, time.Duration(cfg.WaitSeconds)*time.Second)
 	return g, nil
+}
+
+func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, error) {
+	spec := scheduler.Worker{ID: b.ID, Seat: b.Seat, Model: b.Model, Kind: b.Kind, Provider: b.Provider, Protocol: b.Protocol, Connection: b.Connection, Pending: b.Pending}
+	route := backend.Route{Kind: b.Kind, Protocol: b.Protocol, Provider: b.Provider, UpstreamModel: b.Model}
+	var ep backend.Endpoint
+	switch b.Kind {
+	case scheduler.Runner:
+		if b.Protocol != backend.Responses {
+			return spec, errors.New("unsupported runner protocol")
+		}
+		c := worker.Client{Identity: worker.Identity{ID: b.ID, Seat: b.Seat, Model: b.Model}, Secret: token, URL: b.URL}
+		switch b.Connection {
+		case "http":
+			u, err := url.Parse(b.URL)
+			if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(b.URL, "?#") || strings.Trim(u.Path, "/") != "" {
+				return spec, errors.New("runner URL must be an HTTP(S) origin")
+			}
+			ep = backend.Runner(c)
+		case "reverse":
+			if b.URL != "" {
+				return spec, errors.New("reverse runner cannot have an inbound URL")
+			}
+			link := new(tunnel.Link)
+			c.URL, c.Transport = "https://runner.invalid", link
+			ep = backend.Runner(c)
+			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: ep.Probe}
+			ep.Probe = nil // The reverse connection owns its health lifecycle.
+		default:
+			return spec, errors.New("expected http or reverse runner connection")
+		}
+	default:
+		return spec, errors.New("unknown backend kind")
+	}
+	return spec, g.backends.Register(b.ID, b.Seat, b.Model, route, ep)
 }
