@@ -19,19 +19,33 @@ RUN npm ci --no-fund --no-audit
 COPY web ./
 RUN npm run build
 
-FROM node:24-bookworm-slim AS runner
-ARG CODEX_VERSION=0.179.0
+FROM node:24-bookworm-slim AS cli-base
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tini \
-    && rm -rf /var/lib/apt/lists/* \
-    && npm install --global "@openai/codex@${CODEX_VERSION}" \
-    && codex --version \
-    && install -d -o 1000 -g 1000 -m 0700 /state/codex
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build-runner /nora-runner /usr/local/bin/nora-runner
-USER 1000:1000
-ENV HOME=/home/node CODEX_HOME=/state/codex
 EXPOSE 8090
 ENTRYPOINT ["/usr/bin/tini","--","/usr/local/bin/nora-runner"]
 CMD ["-listen",":8090"]
+
+FROM cli-base AS runner-claude
+RUN npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.309
+USER 1000:1000
+ENV HOME=/home/node
+CMD ["-provider","claude","-listen",":8090"]
+
+FROM cli-base AS runner-gemini
+RUN npm install --global --no-audit --no-fund @google/gemini-cli@0.74.1
+USER 1000:1000
+ENV HOME=/home/node
+CMD ["-provider","gemini","-listen",":8090"]
+
+FROM cli-base AS runner
+ARG CODEX_VERSION=0.179.0
+RUN npm install --global "@openai/codex@${CODEX_VERSION}" \
+    && codex --version \
+    && install -d -o 1000 -g 1000 -m 0700 /state/codex
+USER 1000:1000
+ENV HOME=/home/node CODEX_HOME=/state/codex
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build-gateway /nora-gateway /nora-gateway

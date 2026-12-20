@@ -76,6 +76,19 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund @anthropic-ai/claude-code@2.1.309 @google/gemini-cli@0.74.1
           export PATH="$RUNNER_TEMP/native/node_modules/.bin:$PATH"
           NORA_NATIVE_TEST=1 go test -race -count=1 -run TestOfflineNative -v ./internal/gateway
+  vendor-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        provider: [claude, gemini]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build --target runner-${{ matrix.provider }} -t nora-vendor:ci .
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 \
+            -e ANTHROPIC_API_KEY=fixture -e GEMINI_API_KEY=fixture \
+            nora-vendor:ci -provider ${{ matrix.provider }} -verify
   images:
     runs-on: ubuntu-latest
     timeout-minutes: 15
