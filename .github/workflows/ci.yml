@@ -108,3 +108,20 @@ jobs:
           trap 'docker rm -f api-only' EXIT
           curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:18080/healthz
           curl -fsS -H "Authorization: Bearer $NORA_CLIENT_KEY" http://127.0.0.1:18080/v1/models | grep -q gpt-5.4
+
+      - name: Create a seat in the read-only gateway image and recover it from the named volume
+        run: |
+          export NORA_ADMIN_KEY="$(openssl rand -hex 32)"
+          export NORA_MASTER_KEY="$(openssl rand -hex 32)"
+          export COMPOSE_FILE=deploy/control.compose.yaml
+          docker compose config -q
+          docker compose up -d --build
+          trap 'docker compose down -v' EXIT
+          check_ready() {
+            curl -fsS --retry 10 --retry-connrefused --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/healthz
+          }
+          check_ready
+          curl -fsS -H "Authorization: Bearer $NORA_ADMIN_KEY" -d '{"id":"persist-test","capacity":2}' http://127.0.0.1:8080/admin/api/seats
+          docker compose up -d --force-recreate
+          check_ready
+          curl -fsS -H "Authorization: Bearer $NORA_ADMIN_KEY" http://127.0.0.1:8080/admin/api/status | jq -e '.storage=="sqlite" and .seats[0].id=="persist-test"'

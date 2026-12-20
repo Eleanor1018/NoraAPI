@@ -9,6 +9,7 @@ FROM build AS build-runner
 RUN CGO_ENABLED=0 go build -trimpath -o /nora-runner ./cmd/runner
 
 FROM build AS build-gateway
+RUN install -d -o 65532 -g 65532 -m 0700 /state
 RUN CGO_ENABLED=0 go build -trimpath -o /nora-gateway ./cmd/gateway
 
 FROM node:24-bookworm-slim AS console
@@ -34,6 +35,7 @@ CMD ["-listen",":8090"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=build-gateway /nora-gateway /nora-gateway
+COPY --from=build-gateway --chown=65532:65532 /state /state
 COPY --from=console /console/dist /web
 EXPOSE 8080
 ENTRYPOINT ["/nora-gateway"]

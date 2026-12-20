@@ -1,0 +1,20 @@
+name: nora-control
+services:
+  gateway:
+    build:
+      context: ..
+      target: gateway
+    command: ["-listen", ":8080", "-web", "/web", "-config", "/etc/nora/gateway.json", "-db", "/state/nora.db"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      NORA_ADMIN_KEY: ${NORA_ADMIN_KEY:?set NORA_ADMIN_KEY}
+      NORA_MASTER_KEY: ${NORA_MASTER_KEY:?set NORA_MASTER_KEY}
+    volumes:
+      - ./control.json:/etc/nora/gateway.json:ro
+      - control_state:/state
+    read_only: true
+    cap_drop: [ALL]
+    stop_grace_period: 630s
+volumes:
+  control_state:
