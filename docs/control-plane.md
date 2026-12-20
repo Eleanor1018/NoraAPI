@@ -17,3 +17,5 @@ GET /admin/api/status
 last_seen is nullable. Statistics and drain flags are scoped to this scheduler process. Draining stops new assignments without interrupting the current request. A worker handles one request at a time. Seat concurrency is shared across its workers.
 
 PUT /admin/api/workers/{id}/drain with Content-Type application/json and body {"draining":true} or {"draining":false} returns 204 on success.
+
+Each seat also has a boolean `paused`. An upstream quota-exhaustion event pauses the whole seat. POST /admin/api/seats/{id}/resume uses the operator token and returns 204. Only resume after confirming the entitlement has recovered. Stats count admitted turns. Waiting requests that never ran are not counted as completed or failed.
