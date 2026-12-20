@@ -106,3 +106,46 @@ func TestHeartbeatStopsBeforeTerminalFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSuccessorWaitsForCanceledCLI(t *testing.T) {
+	id := Identity{"pod", "s", "m"}
+	release := make(chan struct{})
+	cleaning := make(chan struct{})
+	s := httptest.NewServer(Handler(id, "key", runFunc(func(ctx context.Context, _ turn.Request, emit turn.Emit) error {
+		select {
+		case <-cleaning:
+			select {
+			case <-release:
+				return nil
+			default:
+				t.Error("overlapping CLI calls")
+				return turn.ErrBusy
+			}
+		default:
+		}
+		if err := emit(turn.Event{Delta: "hi"}); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		close(cleaning)
+		<-release
+		return ctx.Err()
+	})))
+	defer s.Close()
+	c := Client{Identity: id, URL: s.URL, Secret: "key"}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	first, stop := context.WithCancel(ctx)
+	defer stop()
+	_ = c.Run(first, turn.Request{Model: "m"}, func(turn.Event) error { stop(); return context.Canceled })
+	select {
+	case <-cleaning:
+	case <-ctx.Done():
+		close(release)
+		t.Fatal("cancellation not propagated")
+	}
+	time.AfterFunc(75*time.Millisecond, func() { close(release) })
+	if err := c.Run(ctx, turn.Request{Model: "m"}, nil); err != nil {
+		t.Fatal(err)
+	}
+}

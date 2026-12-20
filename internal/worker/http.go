@@ -50,18 +50,41 @@ func terminal(err error) string {
 
 func Handler(identity Identity, secret string, runner Runner) http.Handler {
 	key := auth.Key(secret)
-	var active atomic.Bool
+	active := make(chan struct{}, 1)
+	var waiting atomic.Bool
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /internal/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(identity)
 	})
 	mux.HandleFunc("POST /internal/run", func(w http.ResponseWriter, r *http.Request) {
-		if !active.CompareAndSwap(false, true) {
-			w.WriteHeader(429)
+		// A stream reset can free the gateway lease just before the old CLI
+		// finishes teardown. Allow one successor to wait without replaying it.
+		select {
+		case active <- struct{}{}:
+		default:
+			if !waiting.CompareAndSwap(false, true) {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
+			select {
+			case active <- struct{}{}:
+				waiting.Store(false)
+			case <-timer.C:
+				waiting.Store(false)
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			case <-r.Context().Done():
+				waiting.Store(false)
+				return
+			}
+		}
+		defer func() { <-active }()
+		if r.Context().Err() != nil {
 			return
 		}
-		defer active.Store(false)
 		var req turn.Request
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req) != nil || req.Model != identity.Model {
 			w.WriteHeader(400)
