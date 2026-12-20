@@ -24,7 +24,7 @@ export function StatusToast({ notice, onDismiss }: StatusToastProps) {
     >
       <div
         className={cn(
-          'md3-rise-in pointer-events-auto flex max-w-md items-center gap-2.5 rounded-full bg-on-surface py-2.5 pr-2.5 pl-4 text-xs font-medium text-surface-container-lowest shadow-[0_12px_32px_rgba(21,28,36,0.24)]',
+          'pointer-events-auto flex max-w-md items-center gap-2.5 rounded-lg bg-foreground py-2.5 pr-2.5 pl-4 text-xs font-medium text-background shadow-[0_12px_32px_rgba(21,28,36,0.24)]',
         )}
       >
         <Icon
@@ -39,7 +39,7 @@ export function StatusToast({ notice, onDismiss }: StatusToastProps) {
           type="button"
           onClick={onDismiss}
           aria-label="关闭提示"
-          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-surface-container-lowest/75 transition-colors hover:bg-white/15 hover:text-surface-container-lowest"
+          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-background/75 transition-colors hover:bg-white/15 hover:text-background"
         >
           <X className="h-3.5 w-3.5" />
         </button>
