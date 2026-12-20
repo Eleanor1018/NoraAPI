@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -25,13 +24,17 @@ type Runner struct {
 
 // Verify fails closed for older CLIs that could silently ignore isolation flags.
 func (r Runner) Verify(ctx context.Context) error {
+	lock, err := lockHome()
+	if err != nil {
+		return err
+	}
+	lock.Close()
 	dir, err := os.MkdirTemp("", "nora-schema-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd := exec.CommandContext(ctx, r.Binary, "app-server", "generate-json-schema", "--experimental", "--out", dir)
-	cmd.Env = cliEnv()
+	cmd := r.command(ctx, dir, "app-server", "generate-json-schema", "--experimental", "--out", dir)
 	if err = cmd.Run(); err != nil {
 		return err
 	}
@@ -51,7 +54,7 @@ func (r Runner) Verify(ctx context.Context) error {
 
 func cliEnv() []string {
 	var env []string
-	for _, key := range []string{"PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+	for _, key := range []string{"PATH", "CODEX_HOME", "TMPDIR", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if v := os.Getenv(key); v != "" {
 			env = append(env, key+"="+v)
 		}
@@ -60,15 +63,18 @@ func cliEnv() []string {
 }
 
 func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
+	lock, err := lockHome()
+	if err != nil {
+		return turn.ErrUnavailable
+	}
+	defer lock.Close()
 	dir, err := os.MkdirTemp("", "nora-turn-")
 	if err != nil {
 		return turn.ErrUnavailable
 	}
 	defer os.RemoveAll(dir)
-	args := []string{"app-server", "--stdio", "-c", "check_for_update_on_startup=false"}
-	cmd := exec.CommandContext(ctx, r.Binary, append(args, r.offlineArgs...)...)
-	cmd.Dir = dir
-	cmd.Env = cliEnv()
+	args := []string{"app-server", "--stdio", "-c", "check_for_update_on_startup=false", "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`}
+	cmd := r.command(ctx, dir, append(args, r.offlineArgs...)...)
 	if len(r.offlineArgs) > 0 {
 		cmd.Env = append(cmd.Env, "OPENAI_API_KEY=offline-placeholder")
 	}
@@ -85,7 +91,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 	}
 	defer func() {
 		in.Close()
-		_ = cmd.Process.Kill()
+		_ = cmd.Cancel()
 		_ = cmd.Wait()
 	}()
 	s := newRPC(in, out)

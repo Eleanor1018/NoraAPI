@@ -81,7 +81,7 @@ func TestOfflineCLI(t *testing.T) {
 				}
 			}
 			t.Error("local tool result or call ID lost")
-			t.Logf("last %.900s", q.Input[len(q.Input)-1])
+
 			return emit(turn.Event{Delta: "missing"})
 		}
 		return turn.ErrInvalid
@@ -117,13 +117,13 @@ func TestOfflineCLI(t *testing.T) {
 	defer edge.Close()
 	cmd := exec.CommandContext(ctx, path, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "-m", "gpt-5.4",
 		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, "Check the offline local tool fixture.")
-	cmd.Env = append(cliEnv(), "CODEX_HOME="+t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY="+os.Getenv("PLATFORM"))
+	cmd.Env = append(cliEnv(), "HOME="+t.TempDir(), "CODEX_HOME="+t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY="+os.Getenv("PLATFORM"))
 	cmd.Dir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(cmd.Dir, "README.md"), []byte(marker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil || n.Load() != 2 || !strings.Contains(string(out), "NORA_E2E_OK") {
-		t.Fatalf("client: %v, upstream calls %d, output %s", err, n.Load(), out)
+		t.Fatalf("client: %v, upstream calls %d, output %.2400s", err, n.Load(), out)
 	}
 }

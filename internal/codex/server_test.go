@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"os"
 	"strings"
 	"testing"
 )
@@ -25,5 +26,26 @@ func TestStream(t *testing.T) {
 		if err != tc.want || out != "hi" {
 			t.Fatalf("%q => %s %v", tc.last, out, err)
 		}
+	}
+}
+
+func TestExclusiveHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", "")
+	if _, err := lockHome(); err == nil {
+		t.Fatal("inherited desktop home")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", dir)
+	f, err := lockHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := lockHome(); err == nil {
+		t.Fatal("duplicate state ownership")
 	}
 }
