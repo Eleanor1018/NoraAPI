@@ -288,3 +288,29 @@ func TestAPICooldowns(t *testing.T) {
 		t.Fatal("throttled endpoint selected")
 	}
 }
+
+func TestQueuedRequestSurvivesProbeMiss(t *testing.T) {
+	p := pool(1)
+	done := make(chan error, 1)
+	err := p.Run(t.Context(), "b", "m", "first", func(id string) error {
+		go func() { done <- p.Run(t.Context(), "b", "m", "next", accept) }()
+		for deadline := time.Now().Add(time.Second); p.Status().Queued != 1; {
+			if time.Now().After(deadline) {
+				t.Fatal("never queued")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		p.Observe(id, false)
+		if p.Status().Queued != 1 || p.Run(t.Context(), "b", "m", "new", accept) != turn.ErrUnavailable {
+			t.Fatal("lost queue or admitted during outage")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Observe("b1", true)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

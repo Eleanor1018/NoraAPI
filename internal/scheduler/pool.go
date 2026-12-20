@@ -144,7 +144,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		return err
 	}
 	p.mu.Lock()
-	if p.try(t) {
+	if p.try(t, false) {
 		p.mu.Unlock()
 		return t.err
 	}
@@ -196,7 +196,7 @@ func (p *Pool) release(t *ticket) {
 }
 
 // try returns false only when waiting for capacity can help.
-func (p *Pool) try(t *ticket) bool {
+func (p *Pool) try(t *ticket, queued bool) bool {
 	workers := p.routes[t.route]
 	if len(workers) == 0 {
 		t.err = turn.ErrModel
@@ -213,8 +213,13 @@ func (p *Pool) try(t *ticket) bool {
 	preferred, _ := p.affinity.Peek(t.thread)
 	var best *Worker
 	available, throttled, saturated := false, false, false
+	reconnecting := false
 	now := time.Now()
 	for _, w := range workers {
+		if !w.Healthy && w.Kind == Runner && !w.Draining {
+			reconnecting = true
+			continue
+		}
 		if !w.Healthy || w.Draining || now.Before(w.unavailableUntil) {
 			continue
 		}
@@ -240,6 +245,11 @@ func (p *Pool) try(t *ticket) bool {
 		}
 	}
 	if !available {
+		// A brief probe failure must not flush an existing queue. Its
+		// original timeout remains in force and no execution is replayed.
+		if queued && reconnecting {
+			return false
+		}
 		t.err = turn.ErrUnavailable
 		return true
 	}
@@ -299,7 +309,7 @@ func lessLoaded(a, b *Worker) bool {
 // Visit oldest first. An unrelated busy seat cannot block an idle one.
 func (p *Pool) dispatch() {
 	p.queue = slices.DeleteFunc(p.queue, func(t *ticket) bool {
-		if !p.try(t) {
+		if !p.try(t, true) {
 			return false
 		}
 		close(t.ready)
