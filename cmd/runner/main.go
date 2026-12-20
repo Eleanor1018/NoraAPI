@@ -16,7 +16,7 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
-func main() {
+func run() {
 	addr := flag.String("listen", "127.0.0.1:8090", "private HTTP listen address")
 	connect := flag.String("connect", "", "gateway origin for outbound-only operation")
 	verify := flag.Bool("verify", false, "verify CLI capabilities and account, then exit")
