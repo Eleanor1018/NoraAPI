@@ -314,3 +314,19 @@ func TestQueuedRequestSurvivesProbeMiss(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExtendWhileOccupied(t *testing.T) {
+	p := pool(1)
+	if err := p.Run(t.Context(), "a", "m", "session", func(string) error {
+		p.Extend([]Seat{{ID: "other", Capacity: 2}}, []Worker{{ID: "api", Seat: "other", Model: "m", Kind: API, Capacity: 2}})
+		if p.Status().Seats[0].Active != 1 {
+			t.Fatal("lost existing lease")
+		}
+		return p.Run(t.Context(), "other", "m", "session", accept)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := p.Status(); s.Completed != 2 || s.Seats[0].Active != 0 {
+		t.Fatal("lost stats")
+	}
+}

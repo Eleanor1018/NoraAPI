@@ -5,6 +5,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 )
 
@@ -39,7 +40,12 @@ func NewRegistry() *Registry {
 	return &Registry{routes: make(map[key]Route), endpoints: make(map[string]Endpoint)}
 }
 
-// Register is called during startup only, before publishing the registry.
+// Clone makes a staging registry. Only publish it after the control write commits.
+func (r *Registry) Clone() *Registry {
+	return &Registry{routes: maps.Clone(r.routes), endpoints: maps.Clone(r.endpoints)}
+}
+
+// Register is called on an unpublished registry.
 func (r *Registry) Register(id, seat, model string, route Route, endpoint Endpoint) error {
 	if _, ok := r.endpoints[id]; ok || endpoint.Execute == nil {
 		return errors.New("duplicate or invalid backend")

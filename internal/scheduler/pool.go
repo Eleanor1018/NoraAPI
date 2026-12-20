@@ -81,6 +81,15 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, *Worker](16384, nil)
 	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
 		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
+	p.Extend(seats, workers)
+	return p
+}
+
+// Extend adds validated, unique bindings to the live pool without replacing
+// leases, cooldowns, thread affinity or callers waiting on a route.
+func (p *Pool) Extend(seats []Seat, workers []Worker) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, s := range seats {
 		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
@@ -102,7 +111,7 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 			p.addRoute(&w)
 		}
 	}
-	return p
+	p.dispatch()
 }
 
 // Run never retries an admitted request, including after a partial stream.
