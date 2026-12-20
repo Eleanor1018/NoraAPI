@@ -21,15 +21,7 @@ export function BrandMark({ size = 'md', className }: BrandMarkProps) {
       className={cn(sizeClasses[size], 'shrink-0', className)}
     >
       <rect width="44" height="44" rx="13" fill="#175778" />
-      <rect
-        x="4"
-        y="4"
-        width="36"
-        height="36"
-        rx="10"
-        fill="#246E94"
-        fillOpacity="0.45"
-      />
+      <rect x="4" y="4" width="36" height="36" rx="10" fill="#246E94" fillOpacity="0.45" />
       <path
         d="M14 30V14L30 30V14"
         stroke="#F6FAFD"

@@ -1,7 +1,14 @@
 import { X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import type { SeatStatus, WorkerStatus } from '@/lib/api'
 import { formatCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -15,7 +22,8 @@ interface SeatsSectionProps {
 
 function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
   if (seat.paused) return { label: '已暂停', variant: 'destructive' as const }
-  if (!linked.some((w) => w.healthy && !w.draining)) return { label: '无可用实例', variant: 'outline' as const, muted: true }
+  if (!linked.some((w) => w.healthy && !w.draining))
+    return { label: '无可用实例', variant: 'outline' as const, muted: true }
   if (seat.capacity === 0) return { label: '无额度', variant: 'outline' as const, muted: true }
   if (seat.active >= seat.capacity) return { label: '已满', variant: 'default' as const }
   if (seat.active > 0) return { label: '占用中', variant: 'secondary' as const }
@@ -38,11 +46,17 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
         <div className="flex items-center gap-2">
           <h2 className="text-base font-semibold tracking-tight">席位</h2>
           <span className="text-xs text-muted-foreground tabular-nums">
-            {formatCount(seats.length)} · 活跃 {formatCount(totalActive)} / {formatCount(totalCapacity)}
+            {formatCount(seats.length)} · 活跃 {formatCount(totalActive)} /{' '}
+            {formatCount(totalCapacity)}
           </span>
         </div>
         {selectedSeat !== '*' && (
-          <Button variant="ghost" size="sm" onClick={() => onSelectSeat('*')} className="h-7 px-2 text-xs text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onSelectSeat('*')}
+            className="h-7 px-2 text-xs text-muted-foreground"
+          >
             <span className="font-mono">{selectedSeat}</span>
             <X className="size-3.5" />
           </Button>
@@ -73,11 +87,19 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
                 const draining = linked.filter((w) => w.draining).length
                 const selected = selectedSeat === seat.id
                 const state = getSeatState(seat, linked)
-                const pct = seat.capacity > 0 ? Math.min(100, Math.round((seat.active / seat.capacity) * 100)) : 0
+                const pct =
+                  seat.capacity > 0
+                    ? Math.min(100, Math.round((seat.active / seat.capacity) * 100))
+                    : 0
                 const toggle = () => onSelectSeat(selected ? '*' : seat.id)
 
                 return (
-                  <TableRow key={seat.id} data-state={selected ? 'selected' : undefined} onClick={toggle} className="cursor-pointer">
+                  <TableRow
+                    key={seat.id}
+                    data-state={selected ? 'selected' : undefined}
+                    onClick={toggle}
+                    className="cursor-pointer"
+                  >
                     <TableCell className="pl-3">
                       <button
                         type="button"
@@ -92,17 +114,28 @@ export function SeatsSection({ seats, workers, selectedSeat, onSelectSeat }: Sea
                       </button>
                     </TableCell>
                     <TableCell>
-                      <Badge variant={state.variant} className={cn(state.muted && 'text-muted-foreground')}>
+                      <Badge
+                        variant={state.variant}
+                        className={cn(state.muted && 'text-muted-foreground')}
+                      >
                         {state.label}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       <div className="inline-flex items-center justify-end gap-2">
                         <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block">
-                          <div className={cn('h-full rounded-full', seat.paused ? 'bg-destructive' : 'bg-primary')} style={{ width: `${pct}%` }} />
+                          <div
+                            className={cn(
+                              'h-full rounded-full',
+                              seat.paused ? 'bg-destructive' : 'bg-primary',
+                            )}
+                            style={{ width: `${pct}%` }}
+                          />
                         </div>
                         <span className="font-medium">{formatCount(seat.active)}</span>
-                        <span className="text-xs text-muted-foreground">/ {formatCount(seat.capacity)}</span>
+                        <span className="text-xs text-muted-foreground">
+                          / {formatCount(seat.capacity)}
+                        </span>
                       </div>
                     </TableCell>
                     <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">

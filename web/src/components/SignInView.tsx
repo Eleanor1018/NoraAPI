@@ -1,11 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import {
-  AlertCircle,
-  AlertTriangle,
-  Eye,
-  EyeOff,
-  Loader2,
-} from 'lucide-react'
+import { AlertCircle, AlertTriangle, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,9 +38,7 @@ export function SignInView({
         <Card>
           <CardHeader className="flex flex-row items-center justify-center gap-2.5 pb-2">
             <BrandMark size="sm" />
-            <CardTitle className="text-xl font-semibold tracking-tight">
-              NoraAPI
-            </CardTitle>
+            <CardTitle className="text-xl font-semibold tracking-tight">NoraAPI</CardTitle>
           </CardHeader>
 
           <CardContent className="space-y-4">
@@ -91,11 +83,7 @@ export function SignInView({
                   disabled={isSubmitting}
                   className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
-                  {showToken ? (
-                    <EyeOff className="size-4" />
-                  ) : (
-                    <Eye className="size-4" />
-                  )}
+                  {showToken ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </Button>
               </div>
 

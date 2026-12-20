@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
-import {
-  DrainConfirmDialog,
-  type DrainActionTarget,
-} from '@/components/DrainConfirmDialog'
+import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { OverviewSection } from '@/components/OverviewSection'
 import { SeatsSection } from '@/components/SeatsSection'
 import { SignInView } from '@/components/SignInView'
@@ -11,10 +8,7 @@ import { StatusToast, type ToastNotice } from '@/components/StatusToast'
 import { TopBar } from '@/components/TopBar'
 import { WorkerDetailSheet } from '@/components/WorkerDetailSheet'
 import { WorkersSection } from '@/components/WorkersSection'
-import {
-  AppSidebar,
-  type ConsoleRoute,
-} from '@/components/layout/app-sidebar'
+import { AppSidebar, type ConsoleRoute } from '@/components/layout/app-sidebar'
 import { Main } from '@/components/layout/main'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -46,10 +40,8 @@ export function App() {
   const gateway = useGatewayConsole()
   const { signOut: gatewaySignOut, updateWorkerDrain } = gateway
 
-  const [route, setRoute] = useState<ConsoleRoute>(() =>
-    parseRouteFromHash(window.location.hash),
-  )
-  const [resuming,setResuming] = useState(false)
+  const [route, setRoute] = useState<ConsoleRoute>(() => parseRouteFromHash(window.location.hash))
+  const [resuming, setResuming] = useState(false)
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
@@ -122,26 +114,18 @@ export function App() {
     [navigate],
   )
 
-  const handleRequestDrainAction = useCallback(
-    (worker: WorkerStatus, targetDraining: boolean) => {
-      setDrainTarget({
-        workerId: worker.id,
-        targetDraining,
-        snapshot: worker,
-      })
-    },
-    [],
-  )
+  const handleRequestDrainAction = useCallback((worker: WorkerStatus, targetDraining: boolean) => {
+    setDrainTarget({
+      workerId: worker.id,
+      targetDraining,
+      snapshot: worker,
+    })
+  }, [])
 
   const handleConfirmDrain = useCallback(
     async (workerId: string, targetDraining: boolean) => {
       await updateWorkerDrain(workerId, targetDraining)
-      showToast(
-        targetDraining
-          ? `已开启 ${workerId} 排空`
-          : `已恢复 ${workerId} 调度`,
-        'success',
-      )
+      showToast(targetDraining ? `已开启 ${workerId} 排空` : `已恢复 ${workerId} 调度`, 'success')
     },
     [updateWorkerDrain, showToast],
   )
@@ -218,12 +202,7 @@ export function App() {
                   onClick={() => void gateway.refresh()}
                   disabled={gateway.isRefreshing}
                 >
-                  <RefreshCw
-                    className={cn(
-                      'size-3.5',
-                      gateway.isRefreshing && 'animate-spin',
-                    )}
-                  />
+                  <RefreshCw className={cn('size-3.5', gateway.isRefreshing && 'animate-spin')} />
                   重试
                 </Button>
               </div>
@@ -252,7 +231,8 @@ export function App() {
                       await gateway.resume(seat.id)
                       showToast(`已恢复席位 ${seat.id}`)
                     } catch (error) {
-                      if (!(error instanceof DOMException && error.name === 'AbortError')) showToast('恢复失败，请重试', 'error')
+                      if (!(error instanceof DOMException && error.name === 'AbortError'))
+                        showToast('恢复失败，请重试', 'error')
                     } finally {
                       setResuming(false)
                     }

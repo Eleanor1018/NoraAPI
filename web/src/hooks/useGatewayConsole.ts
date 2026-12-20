@@ -169,12 +169,12 @@ export function useGatewayConsole(): GatewayConsoleState {
       const epoch = authEpochRef.current
 
       const controller = new AbortController()
-      if (mutation.current) throw new ApiError("操作进行中", {kind:"http"})
+      if (mutation.current) throw new ApiError('操作进行中', { kind: 'http' })
       mutation.current = controller
       try {
         await send(activeToken, controller.signal)
         if (authEpochRef.current === epoch) await refresh()
-        if (authEpochRef.current !== epoch) throw new DOMException("Signed out", "AbortError")
+        if (authEpochRef.current !== epoch) throw new DOMException('Signed out', 'AbortError')
       } catch (error) {
         if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
           evictSession('登录已过期')
@@ -183,8 +183,6 @@ export function useGatewayConsole(): GatewayConsoleState {
       } finally {
         if (mutation.current === controller) mutation.current = null
       }
-
-
     },
     [evictSession, refresh],
   )

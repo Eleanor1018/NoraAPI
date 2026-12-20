@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react'
 import {
-  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
-  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { ApiError, type WorkerStatus } from '@/lib/api'
@@ -60,15 +65,25 @@ export function DrainConfirmDialog({
   }
 
   return (
-    <AlertDialog open={target !== null} onOpenChange={(open) => { if (!open && !isSubmitting) onClose() }}>
+    <AlertDialog
+      open={target !== null}
+      onOpenChange={(open) => {
+        if (!open && !isSubmitting) onClose()
+      }}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{isDrainingAction ? '排空实例' : '恢复调度'}</AlertDialogTitle>
           <AlertDialogDescription className="break-all">
-            {worker?.id}{isDrainingAction && worker?.busy ? ' · 当前请求将继续执行' : ''}
+            {worker?.id}
+            {isDrainingAction && worker?.busy ? ' · 当前请求将继续执行' : ''}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
+        {submitError && (
+          <p role="alert" className="text-sm text-destructive">
+            {submitError}
+          </p>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isSubmitting}>取消</AlertDialogCancel>
           <Button onClick={handleConfirm} disabled={isSubmitting || !liveWorker}>

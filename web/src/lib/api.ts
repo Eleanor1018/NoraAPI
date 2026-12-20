@@ -74,9 +74,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
 
   const lastSeenRaw = raw.last_seen
   const lastSeen =
-    typeof lastSeenRaw === 'string' && lastSeenRaw.trim().length > 0
-      ? lastSeenRaw.trim()
-      : null
+    typeof lastSeenRaw === 'string' && lastSeenRaw.trim().length > 0 ? lastSeenRaw.trim() : null
 
   return {
     id,
@@ -113,10 +111,7 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   }
 
   const hasCoreMetric =
-    'workers' in raw ||
-    'queued' in raw ||
-    'queue_limit' in raw ||
-    'uptime_seconds' in raw
+    'workers' in raw || 'queued' in raw || 'queue_limit' in raw || 'uptime_seconds' in raw
 
   if (!hasCoreMetric) {
     throw new ApiError('状态数据不完整', {
@@ -127,13 +122,9 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   const workersRaw = Array.isArray(raw.workers) ? raw.workers : []
   const seatsRaw = Array.isArray(raw.seats) ? raw.seats : []
 
-  const workers = workersRaw
-    .map(parseWorker)
-    .filter((item): item is WorkerStatus => item !== null)
+  const workers = workersRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
 
-  const seats = seatsRaw
-    .map(parseSeat)
-    .filter((item): item is SeatStatus => item !== null)
+  const seats = seatsRaw.map(parseSeat).filter((item): item is SeatStatus => item !== null)
 
   return {
     workers,
@@ -316,7 +307,8 @@ export async function setWorkerDrain(
 export async function resumeSeat(token: string, id: string, signal: AbortSignal) {
   const response = await fetchWithTimeout(
     `/admin/api/seats/${encodeURIComponent(id)}/resume`,
-    { method: 'POST', headers: { Authorization: `Bearer ${token}` } }, signal,
+    { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+    signal,
   )
   if (!response.ok) {
     throw new ApiError(formatHttpErrorMessage(response.status, null), {

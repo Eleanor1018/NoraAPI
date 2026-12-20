@@ -8,11 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { PollIntervalMs } from '@/hooks/useGatewayConsole'
 import { formatClockTime, formatSyncRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -87,12 +83,7 @@ export function TopBar({
           value={String(pollIntervalMs)}
           onValueChange={(value) => {
             const numeric = Number(value)
-            if (
-              numeric === 5000 ||
-              numeric === 10000 ||
-              numeric === 30000 ||
-              numeric === 0
-            ) {
+            if (numeric === 5000 || numeric === 10000 || numeric === 30000 || numeric === 0) {
               onPollIntervalChange(numeric)
             }
           }}
@@ -124,9 +115,7 @@ export function TopBar({
           aria-label="刷新"
           className="px-2.5"
         >
-          <RefreshCw
-            className={cn('size-3.5', isRefreshing && 'animate-spin')}
-          />
+          <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} />
           <span className="hidden sm:inline">刷新</span>
         </Button>
 

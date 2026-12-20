@@ -76,15 +76,9 @@ export function AppSidebar({
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton
-              size="lg"
-              tooltip="NoraAPI"
-              onClick={() => handleSelect('overview')}
-            >
+            <SidebarMenuButton size="lg" tooltip="NoraAPI" onClick={() => handleSelect('overview')}>
               <BrandMark size="sm" className="size-8 rounded-lg" />
-              <span className="truncate text-sm font-semibold tracking-tight">
-                NoraAPI
-              </span>
+              <span className="truncate text-sm font-semibold tracking-tight">NoraAPI</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

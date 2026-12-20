@@ -19,10 +19,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
 
   const schedulableCount = status.seats.reduce(
     (sum, s) =>
-      sum +
-      (s.paused
-        ? 0
-        : Math.min(idle.get(s.id) ?? 0, Math.max(0, s.capacity - s.active))),
+      sum + (s.paused ? 0 : Math.min(idle.get(s.id) ?? 0, Math.max(0, s.capacity - s.active))),
     0,
   )
   const totalCapacity = status.seats.reduce((sum, s) => sum + s.capacity, 0)
@@ -34,31 +31,21 @@ export function OverviewSection({ status }: OverviewSectionProps) {
 
   const queueLimit = status.queue_limit
   const queuePercent =
-    queueLimit > 0
-      ? Math.round(Math.min(1, status.queued / queueLimit) * 100)
-      : 0
+    queueLimit > 0 ? Math.round(Math.min(1, status.queued / queueLimit) * 100) : 0
   const queueFull = queueLimit > 0 && status.queued >= queueLimit
 
   const totalHandled = status.completed + status.failed
   const successRate = computeSuccessRate(status.completed, status.failed)
 
   return (
-    <section
-      aria-label="核心指标"
-      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
-    >
+    <section aria-label="核心指标" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
       <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
           <CardTitle className="text-sm font-medium">请求队列</CardTitle>
           <Layers className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div
-            className={cn(
-              'text-2xl font-bold tabular-nums',
-              queueFull && 'text-destructive',
-            )}
-          >
+          <div className={cn('text-2xl font-bold tabular-nums', queueFull && 'text-destructive')}>
             {formatCount(status.queued)}
             <span className="text-base font-normal text-muted-foreground">
               {' '}
@@ -124,9 +111,7 @@ export function OverviewSection({ status }: OverviewSectionProps) {
           <CheckCircle2 className="size-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="text-2xl font-bold tabular-nums">
-            {formatCount(status.completed)}
-          </div>
+          <div className="text-2xl font-bold tabular-nums">{formatCount(status.completed)}</div>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
             <span className={cn(status.failed > 0 && 'text-destructive')}>
               失败 {formatCount(status.failed)}
