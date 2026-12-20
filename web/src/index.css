@@ -1,356 +1,39 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './theme.css';
 
-:root {
-  /* Material Design 3 — Light Mineral Tonal Palette for NoraAPI Control Plane */
-  --md-surface: #f6f8fb;
-  --md-surface-dim: #e5ebf2;
-  --md-surface-container-lowest: #ffffff;
-  --md-surface-container-low: #eff3f8;
-  --md-surface-container: #e8eef5;
-  --md-surface-container-high: #dfe7f0;
-  --md-surface-container-highest: #d6e0eb;
-
-  --md-on-surface: #151c24;
-  --md-on-surface-variant: #4c5968;
-  --md-outline: #707f90;
-  --md-outline-variant: #d3dde8;
-
-  --md-primary: #175778;
-  --md-on-primary: #ffffff;
-  --md-primary-container: #cfe8f7;
-  --md-on-primary-container: #063149;
-
-  --md-secondary: #486071;
-  --md-on-secondary: #ffffff;
-  --md-secondary-container: #d8e6f1;
-  --md-on-secondary-container: #142c3b;
-
-  --md-success: #16794b;
-  --md-success-container: #daf3e6;
-  --md-on-success-container: #094b2d;
-
-  --md-info: #1b65b5;
-  --md-info-container: #dcecff;
-  --md-on-info-container: #0b3c75;
-
-  --md-warning: #a86400;
-  --md-warning-container: #fef0d1;
-  --md-on-warning-container: #633a00;
-
-  --md-error: #ba2b25;
-  --md-on-error: #ffffff;
-  --md-error-container: #fde4e2;
-  --md-on-error-container: #7c1814;
-
-  /* shadcn/ui Semantic Variable Bridge */
-  --background: var(--md-surface);
-  --foreground: var(--md-on-surface);
-  --card: var(--md-surface-container-lowest);
-  --card-foreground: var(--md-on-surface);
-  --popover: var(--md-surface-container-lowest);
-  --popover-foreground: var(--md-on-surface);
-  --primary: var(--md-primary);
-  --primary-foreground: var(--md-on-primary);
-  --secondary: var(--md-secondary-container);
-  --secondary-foreground: var(--md-on-secondary-container);
-  --muted: var(--md-surface-container-low);
-  --muted-foreground: var(--md-on-surface-variant);
-  --accent: var(--md-surface-container);
-  --accent-foreground: var(--md-on-surface);
-  --destructive: var(--md-error);
-  --destructive-foreground: var(--md-on-error);
-  --border: var(--md-outline-variant);
-  --input: var(--md-outline-variant);
-  --ring: var(--md-primary);
-  --radius: 1rem;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-
-  /* Expressive Material Design 3 Tonal Tokens */
-  --color-surface: var(--md-surface);
-  --color-surface-dim: var(--md-surface-dim);
-  --color-surface-container-lowest: var(--md-surface-container-lowest);
-  --color-surface-container-low: var(--md-surface-container-low);
-  --color-surface-container: var(--md-surface-container);
-  --color-surface-container-high: var(--md-surface-container-high);
-  --color-surface-container-highest: var(--md-surface-container-highest);
-  --color-on-surface: var(--md-on-surface);
-  --color-on-surface-variant: var(--md-on-surface-variant);
-  --color-outline: var(--md-outline);
-  --color-outline-variant: var(--md-outline-variant);
-
-  --color-primary-container: var(--md-primary-container);
-  --color-on-primary-container: var(--md-on-primary-container);
-  --color-secondary-container: var(--md-secondary-container);
-  --color-on-secondary-container: var(--md-on-secondary-container);
-
-  --color-success: var(--md-success);
-  --color-success-container: var(--md-success-container);
-  --color-on-success-container: var(--md-on-success-container);
-
-  --color-info: var(--md-info);
-  --color-info-container: var(--md-info-container);
-  --color-on-info-container: var(--md-on-info-container);
-
-  --color-warning: var(--md-warning);
-  --color-warning-container: var(--md-warning-container);
-  --color-on-warning-container: var(--md-on-warning-container);
-
-  --color-error: var(--md-error);
-  --color-error-container: var(--md-error-container);
-  --color-on-error-container: var(--md-on-error-container);
-
-  --font-sans:
-    "Inter", "PingFang SC", "HarmonyOS Sans SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui,
-    -apple-system, sans-serif;
-  --font-mono:
-    "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular,
-    Menlo, Monaco, Consolas, monospace;
-
-  --radius-sm: calc(var(--radius) - 6px);
-  --radius-md: calc(var(--radius) - 4px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-}
+@custom-variant dark (&:is(.dark *));
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
-
   html {
-    color-scheme: light;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    @apply overflow-x-hidden;
   }
-
   body {
-    @apply bg-surface text-on-surface font-sans selection:bg-primary-container selection:text-on-primary-container;
-    min-height: 100dvh;
-  }
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Subtle architectural atmospheric wash for the sign-in canvas */
-.nora-canvas-wash {
-  background-color: var(--md-surface);
-  background-image:
-    radial-gradient(
-      900px circle at 14% -8%,
-      color-mix(in srgb, var(--md-primary-container) 56%, transparent) 0%,
-      transparent 58%
-    ),
-    radial-gradient(
-      760px circle at 92% 108%,
-      color-mix(in srgb, var(--md-secondary-container) 52%, transparent) 0%,
-      transparent 56%
-    );
-}
-
-/* MD3 Emphasized Decelerate Surface Transitions */
-@keyframes md3-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes md3-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes md3-dialog-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -47%) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-@keyframes md3-dialog-out {
-  from {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate(-50%, -48%) scale(0.97);
-  }
-}
-
-@keyframes md3-sheet-right-in {
-  from {
-    opacity: 0.7;
-    transform: translateX(100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes md3-sheet-right-out {
-  from {
-    opacity: 1;
-    transform: translateX(0);
-  }
-  to {
-    opacity: 0.7;
-    transform: translateX(100%);
-  }
-}
-
-@keyframes md3-sheet-bottom-in {
-  from {
-    opacity: 0.8;
-    transform: translateY(100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes md3-sheet-bottom-out {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0.8;
-    transform: translateY(100%);
-  }
-}
-
-@keyframes md3-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes md3-rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.md3-overlay[data-state="open"] {
-  animation: md3-fade-in 180ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
-
-.md3-overlay[data-state="closed"] {
-  animation: md3-fade-out 140ms cubic-bezier(0.3, 0, 1, 1) forwards;
-}
-
-.md3-dialog-content[data-state="open"] {
-  animation: md3-dialog-in 220ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
-
-.md3-dialog-content[data-state="closed"] {
-  animation: md3-dialog-out 150ms cubic-bezier(0.3, 0, 1, 1) forwards;
-}
-
-.md3-sheet-right[data-state="open"] {
-  animation: md3-sheet-right-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
-
-.md3-sheet-right[data-state="closed"] {
-  animation: md3-sheet-right-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
-}
-
-.md3-sheet-bottom[data-state="open"] {
-  animation: md3-sheet-bottom-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
-
-.md3-sheet-bottom[data-state="closed"] {
-  animation: md3-sheet-bottom-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
-}
-
-.md3-sheet-responsive[data-state="open"] {
-  animation: md3-sheet-bottom-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
-
-.md3-sheet-responsive[data-state="closed"] {
-  animation: md3-sheet-bottom-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
-}
-
-@media (min-width: 640px) {
-  .md3-sheet-responsive[data-state="open"] {
-    animation: md3-sheet-right-in 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+    @apply min-h-svh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
   }
 
-  .md3-sheet-responsive[data-state="closed"] {
-    animation: md3-sheet-right-out 180ms cubic-bezier(0.3, 0, 1, 1) forwards;
+  /* Override Radix scroll locking for sticky headers */
+  body[data-scroll-locked] {
+    overflow: unset !important;
   }
-}
 
-.md3-popover[data-state="open"] {
-  animation: md3-pop-in 160ms cubic-bezier(0.2, 0, 0, 1) forwards;
-}
+  /* Cursor pointer for buttons */
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
 
-.md3-rise-in {
-  animation: md3-rise-in 240ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .md3-overlay[data-state="open"],
-  .md3-overlay[data-state="closed"],
-  .md3-dialog-content[data-state="open"],
-  .md3-dialog-content[data-state="closed"],
-  .md3-sheet-right[data-state="open"],
-  .md3-sheet-right[data-state="closed"],
-  .md3-sheet-bottom[data-state="open"],
-  .md3-sheet-bottom[data-state="closed"],
-  .md3-sheet-responsive[data-state="open"],
-  .md3-sheet-responsive[data-state="closed"],
-  .md3-popover[data-state="open"],
-  .md3-rise-in {
-    animation: none;
+  /* Prevent focus zoom on mobile devices */
+  @media screen and (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
