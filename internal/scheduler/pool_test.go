@@ -1,0 +1,134 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func pool(n int) *Pool {
+	p := New([]Seat{{ID: "a", Capacity: n}, {ID: "b", Capacity: 1}}, []Worker{
+		{ID: "a1", Seat: "a", Model: "m"}, {ID: "a2", Seat: "a", Model: "m"}, {ID: "b1", Seat: "b", Model: "m"},
+	}, 1, time.Second)
+	for _, id := range []string{"a1", "a2", "b1"} {
+		p.Observe(id, true)
+	}
+	return p
+}
+func accept(string) error { return nil }
+func TestRouting(t *testing.T) {
+	p := pool(1)
+	run := func(seat, session, want string) {
+		t.Helper()
+		err := p.Run(t.Context(), seat, "m", session, func(id string) error {
+			if id != want {
+				t.Fatalf("got %s, want %s", id, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("a", "chat", "a1")
+	run("a", "chat", "a1")
+	run("b", "chat", "b1")
+	run("a", "", "a2")
+	p.Drain("a1", true)
+	run("a", "chat", "a2")
+	p.Observe("a2", false)
+	if err := p.Run(t.Context(), "a", "m", "", accept); err != turn.ErrUnavailable {
+		t.Fatal(err)
+	}
+	if err := p.Run(t.Context(), "b", "other", "", accept); err != turn.ErrModel {
+		t.Fatal(err)
+	}
+}
+func TestSeatPause(t *testing.T) {
+	p := pool(2)
+	_ = p.Run(t.Context(), "a", "m", "", func(string) error { return turn.ErrQuota })
+	if err := p.Run(t.Context(), "a", "m", "", accept); err != turn.ErrBusy {
+		t.Fatal(err)
+	}
+	if !p.ResumeSeat("a") {
+		t.Fatal("missing seat")
+	}
+	if err := p.Run(t.Context(), "a", "m", "", accept); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestWaitAndCancel(t *testing.T) {
+	for _, capacity := range []int{1, 2} {
+		p := pool(capacity)
+		ctx, cancel := context.WithCancel(t.Context())
+		err := p.Run(ctx, "a", "m", "thread", func(string) error {
+			done := make(chan error, 1)
+			second := "thread"
+			if capacity == 1 {
+				second = "other"
+			}
+			go func() { done <- p.Run(ctx, "a", "m", second, accept) }()
+			for deadline := time.Now().Add(time.Second); p.Status().Queued != 1; {
+				if time.Now().After(deadline) {
+					t.Fatal("no waiter")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := p.Run(ctx, "a", "m", "thread", accept); err != turn.ErrBusy {
+				t.Fatal(err)
+			}
+			if err := p.Run(ctx, "b", "m", "thread", accept); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			return nil
+		})
+		cancel()
+		if err != nil || p.Status().Queued != 0 || p.Status().Seats[0].Active != 0 {
+			t.Fatal("leaked admission", err)
+		}
+	}
+}
+func TestContention(t *testing.T) {
+	p := pool(1)
+	p.limit = 512
+	var calls atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 500; i++ {
+		wg.Go(func() {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if i%3 == 0 {
+				time.AfterFunc(10*time.Microsecond, cancel)
+			}
+			err := p.Run(ctx, "a", "m", "", func(string) error {
+				if calls.Add(1) > 1 {
+					t.Error("over capacity")
+				}
+				calls.Add(-1)
+				return nil
+			})
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if s := p.Status(); s.Seats[0].Active != 0 || s.Queued != 0 || s.Completed == 0 {
+		t.Fatal(s)
+	}
+}
+func BenchmarkAdmission(b *testing.B) {
+	p := pool(2)
+	for b.Loop() {
+		_ = p.Run(b.Context(), "a", "m", "s", accept)
+	}
+}
