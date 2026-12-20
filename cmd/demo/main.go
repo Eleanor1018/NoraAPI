@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -35,7 +36,7 @@ func (id echo) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
 }
 func main() {
 	var entries []string
-	for _, env := range []string{"DEMO_OPERATOR", "DEMO_CLIENT", "DEMO_BACKEND_0", "DEMO_BACKEND_1"} {
+	for _, env := range []string{"DEMO_OPERATOR", "DEMO_CLIENT", "DEMO_BACKEND_0", "DEMO_BACKEND_1", "DEMO_API"} {
 		if err := os.Setenv(env, rand.Text()+rand.Text()); err != nil {
 			log.Fatal(err)
 		}
@@ -48,8 +49,25 @@ func main() {
 		defer server.Close()
 		entries = append(entries, fmt.Sprintf(`{"id":%q,"model":"demo","seat":"demo-seat","url":%q,"secret_env":%q}`, id, server.URL, env))
 	}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Stream bool }
+		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer "+os.Getenv("DEMO_API") || json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: "+`{"id":"demo","object":"chat.completion.chunk","model":"demo-chat","choices":[{"index":0,"delta":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"demo","object":"chat.completion","model":"demo-chat","choices":[{"index":0,"message":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}]}`)
+	}))
+	defer api.Close()
 	g, err := gateway.Load(strings.NewReader(`{"admin_env":"DEMO_OPERATOR","queue_limit":8,"wait_seconds":10,
- "seats":[{"id":"demo-seat","capacity":1,"key_env":"DEMO_CLIENT"}],"workers":[` + strings.Join(entries, ",") + `]}`))
+ "seats":[{"id":"demo-seat","capacity":1,"key_env":"DEMO_CLIENT"}],
+ "backends":[{"id":"demo-api","kind":"api","provider":"openai","protocol":"chat_completions","seat":"demo-seat","model":"demo-chat","base_url":"` + api.URL + `/v1","secret_env":"DEMO_API","capacity":3,"pending":true}],
+ "workers":[` + strings.Join(entries, ",") + `]}`))
 	if err != nil {
 		log.Fatal(err)
 	}
