@@ -164,10 +164,10 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await button('连接控制台').click()
   await expect(page.getByLabel('搜索工作实例')).toBeVisible()
 
-  const suffix = Date.now().toString(36)
-  const seatId = `e2e-seat-${suffix}`
-  const keyName = `Mac-${suffix}`
-  const runnerId = `e2e-runner-${suffix}`
+  const suffix = 'personal'
+  const seatId = `seat-${suffix}`
+  const keyName = 'MacBook Pro'
+  const runnerId = `codex-${suffix}`
   const dialog = page.getByRole('dialog')
 
   await page.getByRole('button', { name: /^席位\s*\d+$/ }).click()
@@ -210,6 +210,13 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(keyRow).toBeVisible()
   await expect(keyRow).toContainText(seatId)
   await expect(keyRow).toContainText('有效')
+  const clientAccess = () => page.request.get('/v1/models', {
+    headers: { Authorization: `Bearer ${issuedSecret}` },
+  })
+  expect((await clientAccess()).status()).toBe(200)
+  if (process.env.SNAPSHOT_DIR) {
+    await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/keys.png`, animations: 'disabled' })
+  }
   await expect(page.locator('body')).not.toContainText(issuedSecret)
 
   await page.getByRole('button', { name: /^工作实例\s*\d+$/ }).click()
@@ -231,6 +238,9 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await page.getByRole('option', { name: '反向连接', exact: true }).click()
   await expect(dialog.getByLabel('Runner 地址')).toHaveCount(0)
 
+  if (process.env.SNAPSHOT_DIR) {
+    await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/backend.png`, animations: 'disabled' })
+  }
   const secretInput = dialog.getByLabel('Runner Token')
   await expect(secretInput).toHaveAttribute('type', 'password')
   await dialog.getByRole('button', { name: '生成令牌', exact: true }).click()
@@ -257,6 +267,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await confirmDialog.getByRole('button', { name: '确认吊销', exact: true }).click()
   await expect(confirmDialog).toBeHidden()
   await expect(keyRow).toContainText('已吊销')
+  expect((await clientAccess()).status()).toBe(401)
   await expect(keyRow.getByRole('button', { name: '吊销', exact: true })).toHaveCount(0)
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
@@ -270,4 +281,33 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await page.getByLabel('退出登录').click()
   await expect(input).toHaveValue('')
   expect(errors).toEqual([])
+})
+
+test('add native API backends on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin/')
+  await page.getByPlaceholder('运维令牌').fill(token!)
+  await page.getByRole('button', {name: '连接控制台'}).click()
+  const dialog = page.getByRole('dialog')
+  for (const [provider, protocol] of [['claude', 'Claude Messages'], ['gemini', 'Gemini']]) {
+    await page.getByRole('button', {name: '添加后端',exact:true}).click()
+    const create = dialog.getByRole('tab', { name: '新建', exact: true })
+    if (await create.count()) await create.click()
+    await dialog.getByRole('radio', {name:'API',exact:true}).click()
+    await dialog.getByLabel('后端 ID').fill(provider+'-test')
+    await dialog.getByLabel('公开模型').fill(provider+'-public')
+    await dialog.getByLabel('提供方').fill(provider)
+    await dialog.getByLabel('协议',{exact:true}).click()
+    await page.getByRole('option',{name:protocol,exact:true}).click()
+    await dialog.locator('#backend-base-url').fill('https://example.invalid/v1')
+    await dialog.locator('#backend-upstream-model').fill(provider+'-upstream')
+    await dialog.locator('#backend-capacity').fill('3')
+    await dialog.locator('#backend-rpm').fill('60')
+    await dialog.getByLabel('上游密钥',{exact:true}).fill('test-secret-'+provider)
+    await dialog.getByRole('button',{name:'创建后端'}).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByText(provider+'-test',{exact:true}).filter({visible:true})).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('test-secret-')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  }
 })
