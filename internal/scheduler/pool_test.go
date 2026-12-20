@@ -189,3 +189,23 @@ func TestBackendCapacityAndQuota(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+func TestIndependentRateLimits(t *testing.T) {
+	p := New([]Seat{{ID: "a", Capacity: 3}}, []Worker{
+		{ID: "first", Seat: "a", Kind: API, Model: "m", Capacity: 2, RPM: 1},
+		{ID: "second", Seat: "a", Kind: API, Model: "m", Capacity: 2, RPM: 1},
+	}, 10, time.Minute)
+	for _, want := range []string{"first", "second"} {
+		if err := p.Run(t.Context(), "a", "m", "same", func(id string) error {
+			if id != want {
+				t.Fatalf("got %s, want %s", id, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Run(t.Context(), "a", "m", "", accept); err != turn.ErrBusy {
+		t.Fatal(err)
+	}
+}

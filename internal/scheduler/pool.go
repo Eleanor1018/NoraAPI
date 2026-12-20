@@ -11,6 +11,7 @@ import (
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
+	"golang.org/x/time/rate"
 )
 
 type Seat struct {
@@ -26,6 +27,7 @@ const (
 )
 
 type Worker struct {
+	RPM        int        `json:"rpm"`
 	Kind       string     `json:"kind"`
 	Protocol   string     `json:"protocol"`
 	Connection string     `json:"connection"`
@@ -67,13 +69,14 @@ type Pool struct {
 	active   map[thread]bool
 	affinity *simplelru.LRU[thread, *Worker]
 	queue    []*ticket
+	rates    map[string]*rate.Limiter
 }
 
 // New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, *Worker](16384, nil)
 	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
-		workers: map[string]*Worker{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
+		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
 	for _, s := range seats {
 		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
@@ -83,6 +86,10 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 		if w.Kind == API {
 			w.Capacity = max(1, spec.Capacity)
 			w.Healthy = true
+			if spec.RPM > 0 {
+				w.RPM = spec.RPM
+				p.rates[w.ID] = rate.NewLimiter(rate.Limit(w.RPM)/60, min(w.RPM, w.Capacity))
+			}
 		} else {
 			w.Kind = Runner
 		}
@@ -201,13 +208,18 @@ func (p *Pool) try(t *ticket) bool {
 	}
 	preferred, _ := p.affinity.Peek(t.thread)
 	var best *Worker
-	available := false
+	available, throttled := false, false
+	now := time.Now()
 	for _, w := range workers {
 		if !w.Healthy || w.Draining {
 			continue
 		}
 		available = true
 		if w.Busy {
+			continue
+		}
+		if limiter := p.rates[w.ID]; limiter != nil && limiter.TokensAt(now) < 1 {
+			throttled = true
 			continue
 		}
 		if w == preferred {
@@ -222,8 +234,17 @@ func (p *Pool) try(t *ticket) bool {
 		t.err = turn.ErrUnavailable
 		return true
 	}
+	// A refill alone cannot wake the capacity queue. Signal backpressure now.
+	if best == nil && throttled {
+		t.err = turn.ErrBusy
+		return true
+	}
 	if best == nil || s.Active >= s.Capacity {
 		return false
+	}
+	if limiter := p.rates[best.ID]; limiter != nil && !limiter.AllowN(now, 1) {
+		t.err = turn.ErrBusy
+		return true
 	}
 	t.worker = best
 	best.Active++
