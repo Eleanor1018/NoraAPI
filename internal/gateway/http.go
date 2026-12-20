@@ -131,7 +131,9 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 		admin.ServeHTTP(w, r)
 	})
 	if web != nil {
-		mux.Handle("GET /admin/", http.StripPrefix("/admin/", http.FileServerFS(web)))
+		static := http.NewServeMux()
+		static.Handle("GET /admin/", http.StripPrefix("/admin/", http.FileServerFS(web)))
+		mux.Handle("/admin/", static)
 		mux.Handle("GET /{$}", http.RedirectHandler("/admin/", 302))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

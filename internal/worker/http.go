@@ -140,11 +140,13 @@ func (c Client) Healthy(ctx context.Context) bool {
 }
 
 func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
-	b, err := json.Marshal(req)
-	if err != nil {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(req); err != nil {
 		return turn.ErrInvalid
 	}
-	body, err := c.request(ctx, http.MethodPost, "/internal/run", bytes.NewReader(b))
+	body, err := c.request(ctx, http.MethodPost, "/internal/run", &b)
 	if err != nil {
 		return err
 	}
