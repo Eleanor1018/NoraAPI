@@ -1,4 +1,4 @@
-// Package scheduler assigns a single live request to an eligible CLI replica.
+// Package scheduler leases capacity on authorized backends.
 // Admission, reservation and cancellation share one lock. No I/O holds it.
 package scheduler
 
@@ -20,17 +20,27 @@ type Seat struct {
 	Paused   bool   `json:"paused"`
 }
 
+const (
+	Runner = "runner"
+	API    = "api"
+)
+
 type Worker struct {
-	ID        string     `json:"id"`
-	Provider  string     `json:"provider"`
-	Model     string     `json:"model"`
-	Seat      string     `json:"seat"`
-	Healthy   bool       `json:"healthy"`
-	Draining  bool       `json:"draining"`
-	Busy      bool       `json:"busy"`
-	Completed uint64     `json:"completed"`
-	Failed    uint64     `json:"failed"`
-	LastSeen  *time.Time `json:"last_seen"`
+	Kind       string     `json:"kind"`
+	Protocol   string     `json:"protocol"`
+	Connection string     `json:"connection"`
+	Capacity   int        `json:"capacity"`
+	Active     int        `json:"active"`
+	ID         string     `json:"id"`
+	Provider   string     `json:"provider"`
+	Model      string     `json:"model"`
+	Seat       string     `json:"seat"`
+	Healthy    bool       `json:"healthy"`
+	Draining   bool       `json:"draining"`
+	Busy       bool       `json:"busy"`
+	Completed  uint64     `json:"completed"`
+	Failed     uint64     `json:"failed"`
+	LastSeen   *time.Time `json:"last_seen"`
 }
 
 type route struct{ seat, model string }
@@ -59,7 +69,7 @@ type Pool struct {
 	queue    []*ticket
 }
 
-// New accepts a validated inventory. Workers start unavailable until probed.
+// New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, *Worker](16384, nil)
 	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
@@ -68,7 +78,14 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
 	for _, spec := range workers {
-		w := Worker{ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model}
+		w := Worker{ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
+			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
+		if w.Kind == API {
+			w.Capacity = max(1, spec.Capacity)
+			w.Healthy = true
+		} else {
+			w.Kind = Runner
+		}
 		r := route{w.Seat, w.Model}
 		p.workers[w.ID] = &w
 		p.routes[r] = append(p.routes[r], &w)
@@ -92,7 +109,11 @@ func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(wo
 		} else {
 			w.Failed++
 		}
-		if errors.Is(err, turn.ErrQuota) {
+		if t.worker.Kind == API && finished && err == nil {
+			now := time.Now().UTC()
+			t.worker.LastSeen = &now
+		}
+		if t.worker.Kind == Runner && errors.Is(err, turn.ErrQuota) {
 			p.seats[seat].Paused = true
 		}
 		// Only an independent probe changes health. A rejected turn or
@@ -157,6 +178,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 }
 
 func (p *Pool) release(t *ticket) {
+	t.worker.Active--
 	t.worker.Busy = false
 	p.seats[t.seat].Active--
 	delete(p.active, t.thread)
@@ -170,7 +192,7 @@ func (p *Pool) try(t *ticket) bool {
 		return true
 	}
 	s := p.seats[t.seat]
-	if s.Paused {
+	if s.Paused && workers[0].Kind == Runner {
 		t.err = turn.ErrBusy
 		return true
 	}
@@ -192,7 +214,7 @@ func (p *Pool) try(t *ticket) bool {
 			best = w
 			break
 		}
-		if best == nil || w.Completed+w.Failed < best.Completed+best.Failed {
+		if best == nil || lessLoaded(w, best) {
 			best = w
 		}
 	}
@@ -204,13 +226,23 @@ func (p *Pool) try(t *ticket) bool {
 		return false
 	}
 	t.worker = best
-	best.Busy = true
+	best.Active++
+	best.Busy = best.Active == best.Capacity
 	s.Active++
 	if t.session != "" {
 		p.active[t.thread] = true
 		p.affinity.Add(t.thread, best)
 	}
 	return true
+}
+
+// Compare occupancy without rounding. Favor less-used replicas on ties.
+func lessLoaded(a, b *Worker) bool {
+	x, y := int64(a.Active)*int64(b.Capacity), int64(b.Active)*int64(a.Capacity)
+	if x != y {
+		return x < y
+	}
+	return a.Completed+a.Failed < b.Completed+b.Failed
 }
 
 // Visit oldest first. An unrelated busy seat cannot block an idle one.

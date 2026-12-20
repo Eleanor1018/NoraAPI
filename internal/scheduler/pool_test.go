@@ -147,3 +147,45 @@ func TestTurnFailureDoesNotChangeHealth(t *testing.T) {
 		t.Fatal("timeout leaked ticket", err)
 	}
 }
+
+func TestBackendCapacityAndQuota(t *testing.T) {
+	p := New([]Seat{{ID: "a", Capacity: 4}}, []Worker{
+		{ID: "api", Kind: API, Seat: "a", Model: "paid", Capacity: 2},
+		{ID: "cli", Kind: Runner, Seat: "a", Model: "included", Capacity: 12},
+	}, 0, time.Second)
+	p.Observe("cli", true)
+	run := func(model, session string, f func(string) error) error {
+		return p.Run(t.Context(), "a", model, session, f)
+	}
+	if err := run("included", "1", func(string) error {
+		if run("included", "2", accept) != turn.ErrBusy {
+			t.Fatal("runner accepted concurrent turn")
+		}
+		return turn.ErrQuota
+	}); err != turn.ErrQuota {
+		t.Fatal(err)
+	}
+	if run("included", "3", accept) != turn.ErrBusy {
+		t.Fatal("subscription not paused")
+	}
+	err := run("paid", "a", func(string) error {
+		if run("paid", "a", accept) != turn.ErrBusy {
+			t.Fatal("thread ran concurrently")
+		}
+		return run("paid", "b", func(string) error {
+			if run("paid", "c", accept) != turn.ErrBusy {
+				t.Fatal("api over capacity")
+			}
+			if w := p.Status().Workers[0]; w.Active != 2 || !w.Busy || w.Capacity != 2 {
+				t.Fatal(w)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatalf("subscription quota affected API: %v", err)
+	}
+	if w := p.Status().Workers[0]; w.Active != 0 || w.Busy || w.LastSeen == nil {
+		t.Fatal(w)
+	}
+}
