@@ -27,6 +27,7 @@ const (
 )
 
 type Worker struct {
+	Pending    bool       `json:"-"`
 	RPM        int        `json:"rpm"`
 	Kind       string     `json:"kind"`
 	Protocol   string     `json:"protocol"`
@@ -81,7 +82,7 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
 	for _, spec := range workers {
-		w := Worker{ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
+		w := Worker{Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
 			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
 		if w.Kind == API {
 			w.Capacity = max(1, spec.Capacity)
@@ -93,9 +94,10 @@ func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 		} else {
 			w.Kind = Runner
 		}
-		r := route{w.Seat, w.Model}
 		p.workers[w.ID] = &w
-		p.routes[r] = append(p.routes[r], &w)
+		if !w.Pending {
+			p.addRoute(&w)
+		}
 	}
 	return p
 }
@@ -298,7 +300,7 @@ func (p *Pool) Drain(id string, drain bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
-	if w == nil {
+	if w == nil || w.Pending {
 		return false
 	}
 	w.Draining = drain
@@ -314,4 +316,45 @@ func (p *Pool) ResumeSeat(id string) bool {
 	}
 	p.seats[id].Paused = false
 	return true
+}
+
+func (p *Pool) addRoute(w *Worker) {
+	r := route{w.Seat, w.Model}
+	p.routes[r] = append(p.routes[r], w)
+}
+
+// Activate publishes a preauthorized binding, never a caller-provided URL.
+func (p *Pool) Activate(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	if w == nil {
+		return false
+	}
+	if w.Pending {
+		w.Pending = false
+		p.addRoute(w)
+		p.dispatch()
+	}
+	return true
+}
+
+func (p *Pool) Enabled(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	return w != nil && !w.Pending
+}
+
+func (p *Pool) Models(seat string) []string {
+	p.mu.Lock()
+	var models []string
+	for r := range p.routes {
+		if r.seat == seat {
+			models = append(models, r.model)
+		}
+	}
+	p.mu.Unlock()
+	slices.Sort(models)
+	return models
 }

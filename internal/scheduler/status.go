@@ -7,6 +7,7 @@ import (
 )
 
 type Status struct {
+	Pending    []Worker `json:"pending"`
 	Workers    []Worker `json:"workers"`
 	Seats      []Seat   `json:"seats"`
 	Queued     int      `json:"queued"`
@@ -18,8 +19,12 @@ type Status struct {
 
 func (p *Pool) Status() Status {
 	p.mu.Lock()
-	s := Status{Queued: len(p.queue), QueueLimit: p.limit, Uptime: int64(time.Since(p.start).Seconds())}
+	s := Status{Workers: []Worker{}, Pending: []Worker{}, Queued: len(p.queue), QueueLimit: p.limit, Uptime: int64(time.Since(p.start).Seconds())}
 	for _, w := range p.workers {
+		if w.Pending {
+			s.Pending = append(s.Pending, *w)
+			continue
+		}
 		s.Workers = append(s.Workers, *w)
 		s.Completed += w.Completed
 		s.Failed += w.Failed
@@ -28,6 +33,7 @@ func (p *Pool) Status() Status {
 		s.Seats = append(s.Seats, *seat)
 	}
 	p.mu.Unlock()
+	slices.SortFunc(s.Pending, func(a, b Worker) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortFunc(s.Workers, func(a, b Worker) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortFunc(s.Seats, func(a, b Seat) int { return cmp.Compare(a.ID, b.ID) })
 	return s

@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
@@ -21,7 +20,9 @@ func (g *Gateway) Monitor(ctx context.Context) {
 			ticker := time.NewTicker(5 * time.Second)
 			defer ticker.Stop()
 			for {
-				g.pool.Observe(id, c.Healthy(ctx))
+				if g.pool.Enabled(id) {
+					g.pool.Observe(id, c.Healthy(ctx))
+				}
 				select {
 				case <-ctx.Done():
 					return
@@ -44,15 +45,8 @@ func reject(w http.ResponseWriter, code int) {
 func (g *Gateway) client(seat string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
-		var models []string
-		for _, c := range g.clients {
-			if c.Seat == seat {
-				models = append(models, c.Model)
-			}
-		}
-		slices.Sort(models)
 		data := []map[string]any{}
-		for _, m := range slices.Compact(models) {
+		for _, m := range g.pool.Models(seat) {
 			data = append(data, map[string]any{"object": "model", "id": m, "owned_by": "noraapi", "created": 0})
 		}
 		respond(w, 200, map[string]any{"object": "list", "data": data})
@@ -78,6 +72,13 @@ func (g *Gateway) adminAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/api/status", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, g.pool.Status())
+	})
+	mux.HandleFunc("POST /admin/api/workers/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
+		if !g.pool.Activate(r.PathValue("id")) {
+			reject(w, http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("PUT /admin/api/workers/{id}/drain", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

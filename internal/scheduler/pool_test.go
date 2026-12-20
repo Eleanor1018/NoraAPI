@@ -209,3 +209,18 @@ func TestIndependentRateLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPendingNotRoutable(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 1}}, []Worker{
+		{ID: "new", Seat: "s", Model: "m", Kind: API, Pending: true},
+	}, 0, time.Second)
+	if p.Enabled("new") || len(p.Models("s")) > 0 || p.Run(t.Context(), "s", "m", "", accept) != turn.ErrModel {
+		t.Fatal("pending model exposed")
+	}
+	if p.Activate("other") || !p.Activate("new") || !p.Activate("new") || len(p.routes[route{"s", "m"}]) != 1 {
+		t.Fatal("bad activation")
+	}
+	if !p.Enabled("new") || len(p.Models("s")) != 1 || len(p.Models("other")) != 0 || p.Run(t.Context(), "s", "m", "", accept) != nil {
+		t.Fatal("route not available")
+	}
+}
