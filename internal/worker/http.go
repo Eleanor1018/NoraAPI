@@ -98,8 +98,9 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 
 type Client struct {
 	Identity
-	URL    string
-	Secret string
+	URL       string
+	Secret    string
+	Transport http.RoundTripper
 }
 
 // No redirects, environment proxy, or automatic application-level retry.
@@ -117,7 +118,12 @@ func (c Client) request(ctx context.Context, method, path string, body io.Reader
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := client.Do(r)
+	var resp *http.Response
+	if c.Transport != nil {
+		resp, err = c.Transport.RoundTrip(r)
+	} else {
+		resp, err = client.Do(r)
+	}
 	if err != nil {
 		return nil, turn.ErrUnavailable
 	}

@@ -22,7 +22,7 @@ func TestPinnedStream(t *testing.T) {
 		return turn.ErrQuota
 	})))
 	defer s.Close()
-	c := Client{id, s.URL, "other"}
+	c := Client{Identity: id, URL: s.URL, Secret: "other"}
 	if c.Healthy(t.Context()) {
 		t.Fatal("accepted wrong credential")
 	}
@@ -53,7 +53,7 @@ func TestStreamCancellation(t *testing.T) {
 		return ctx.Err()
 	})))
 	defer s.Close()
-	c := Client{id, s.URL, "worker-key"}
+	c := Client{Identity: id, URL: s.URL, Secret: "worker-key"}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	err := c.Run(ctx, turn.Request{Model: "m"}, func(e turn.Event) error {

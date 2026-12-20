@@ -4,18 +4,21 @@ package main
 import (
 	"context"
 	"flag"
-	"github.com/Eleanor1018/NoraAPI/internal/codex"
-	"github.com/Eleanor1018/NoraAPI/internal/serve"
-	"github.com/Eleanor1018/NoraAPI/internal/worker"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/codex"
+	"github.com/Eleanor1018/NoraAPI/internal/serve"
+	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8090", "private HTTP listen address")
+	connect := flag.String("connect", "", "gateway origin for outbound-only operation")
 	verify := flag.Bool("verify", false, "verify CLI capabilities and account, then exit")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -36,6 +39,12 @@ func main() {
 		return
 	}
 	handler := worker.Handler(id, secret, cli)
+	if *connect != "" {
+		if err := tunnel.Connect(ctx, *connect, id.ID, secret, handler); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := serve.HTTP(ctx, *addr, handler); err != nil {
 		log.Fatal(err)
 	}

@@ -4,13 +4,14 @@ package main
 import (
 	"context"
 	"flag"
-	"github.com/Eleanor1018/NoraAPI/internal/gateway"
-	"github.com/Eleanor1018/NoraAPI/internal/serve"
 	"io/fs"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/Eleanor1018/NoraAPI/internal/gateway"
+	"github.com/Eleanor1018/NoraAPI/internal/serve"
 )
 
 func main() {

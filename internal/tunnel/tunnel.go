@@ -1,0 +1,128 @@
+// Package tunnel carries the existing private Runner protocol over an
+// outbound WebSocket. HTTP/2 multiplexes probes, cancellation and execution
+// on a single connection without exposing a general-purpose TCP proxy.
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/net/http2"
+)
+
+// Link binds exactly one preauthorized Runner to a reverse transport.
+type Link struct {
+	lock sync.Mutex
+	conn atomic.Pointer[http2.ClientConn]
+}
+
+func (l *Link) RoundTrip(r *http.Request) (*http.Response, error) {
+	cc := l.conn.Load()
+	if cc == nil {
+		return nil, errors.New("runner disconnected")
+	}
+	return cc.RoundTrip(r)
+}
+
+// Accept must only be called after authentication. Never replace a live
+// connection or publish one to the scheduler until its identity matches.
+func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context.Context) bool, observe func(bool)) {
+	if !l.lock.TryLock() {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	defer l.lock.Unlock()
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	transport, err := http2.ConfigureTransports(&http.Transport{})
+	if err != nil {
+		return
+	}
+	transport.WriteByteTimeout = 10 * time.Second
+	cc, err := transport.NewClientConn(conn)
+	if err != nil {
+		return
+	}
+	defer cc.Close()
+	l.conn.Store(cc)
+	defer func() {
+		l.conn.Store(nil)
+		observe(false)
+	}()
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for probe(ctx) {
+		observe(true)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// Connect reestablishes a single outbound channel with bounded backoff.
+// Only literal loopback addresses may be used without TLS.
+func Connect(ctx context.Context, origin, id, secret string, handler http.Handler) error {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(origin, "?#") || strings.Trim(u.Path, "/") != "" || id == "" || secret == "" {
+		return errors.New("invalid gateway origin or runner identity")
+	}
+	switch {
+	case u.Scheme == "https":
+		u.Scheme = "wss"
+	case u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback():
+		u.Scheme = "ws"
+	default:
+		return errors.New("reverse runner requires HTTPS except on loopback")
+	}
+	endpoint := u.JoinPath("internal", "runners", url.PathEscape(id), "connect").String()
+	delay := time.Second
+	for ctx.Err() == nil {
+		start := time.Now()
+		serve(ctx, endpoint, secret, handler)
+		if time.Since(start) > 30*time.Second {
+			delay = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay):
+			delay = min(delay*2, 30*time.Second)
+		}
+	}
+	return nil
+}
+
+func serve(ctx context.Context, endpoint, secret string, handler http.Handler) {
+	dial, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(dial, endpoint, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + secret}},
+		HTTPClient: &http.Client{
+			Transport:     &http.Transport{},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	})
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	srv := http2.Server{MaxConcurrentStreams: 4, ReadIdleTimeout: 20 * time.Second, PingTimeout: 10 * time.Second}
+	srv.ServeConn(conn, &http2.ServeConnOpts{Context: ctx, Handler: handler})
+}
