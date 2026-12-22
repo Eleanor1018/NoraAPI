@@ -10,6 +10,7 @@ import {
 import { formatCount, formatExactTimestamp, formatWorkerProtocol } from '@/lib/format'
 import {
   formatDuration,
+  formatReason,
   formatRequestKey,
   formatRequestKind,
   formatTokens,
@@ -60,7 +61,7 @@ function buildDetailGroups(
       rows: [
         ['HTTP 状态', record.status > 0 ? String(record.status) : '—'],
         ['传输结果', formatTransport(record.transport)],
-        ['原因', record.reason || '—'],
+        ['原因', formatReason(record.reason)],
       ],
     },
     {

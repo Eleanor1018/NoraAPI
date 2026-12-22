@@ -18,6 +18,36 @@ const TRANSPORT_LABELS: Record<string, string> = {
   rejected: '已拒绝',
 }
 
+const REASON_LABELS: Record<string, string> = {
+  missing_terminal: '缺少结束事件',
+  response_failed: '上游响应失败',
+  response_incomplete: '上游响应未完成',
+  response_cancelled: '上游响应已取消',
+  stream_error: '流式传输错误',
+  queue_full: '队列已满',
+  queue_timeout: '排队超时',
+  rate_limited: '触发限流',
+  seat_paused: '席位已暂停',
+  no_healthy_backend: '无健康后端',
+  key_revoked: '密钥已吊销',
+  invalid_request: '请求无效',
+  model_unavailable: '模型不可用',
+  quota_exhausted: '额度已用尽',
+  upstream_busy: '上游繁忙',
+  upstream_unavailable: '上游不可用',
+  client_disconnected: '客户端已断开',
+  deadline_exceeded: '请求超时',
+  completed: '已完成',
+  stop: '正常停止',
+  done: '输出结束',
+  message_stop: '消息结束',
+  end_turn: '本轮结束',
+}
+
+export function formatReason(reason: string): string {
+  return REASON_LABELS[reason] ?? (reason || '—')
+}
+
 export function formatOutcome(outcome: string): string {
   return OUTCOME_LABELS[outcome as RequestOutcome] ?? (outcome || '—')
 }
@@ -50,13 +80,12 @@ export function formatDuration(ms: number | null): string {
 }
 
 export function getSummaryTokens(summary: RequestSummary) {
-  // The API counts known totals only, so a zero component sum may just mean "never reported".
-  const component = (value: number) => (value > 0 ? value : null)
+  const reported = (known: number, value: number) => (known > 0 || value > 0 ? value : null)
   return {
-    total: summary.known_usage > 0 ? summary.total_tokens : null,
-    input: component(summary.input_tokens),
-    output: component(summary.output_tokens),
-    cached: component(summary.cached_tokens),
+    total: reported(summary.known_usage, summary.total_tokens),
+    input: reported(summary.known_input, summary.input_tokens),
+    output: reported(summary.known_output, summary.output_tokens),
+    cached: reported(summary.known_cached, summary.cached_tokens),
   }
 }
 

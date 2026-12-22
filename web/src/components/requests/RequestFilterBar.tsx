@@ -18,6 +18,7 @@ import {
   type RequestOutcome,
   type RequestTimeRange,
 } from '@/lib/requests'
+import { cn } from '@/lib/utils'
 
 export interface FilterOption {
   value: string
@@ -56,18 +57,20 @@ function FilterSelect({
   value,
   options,
   onChange,
+  className,
 }: {
   label: string
   value: string
   options: FilterOption[]
   onChange: (value: string) => void
+  className?: string
 }) {
   return (
     <Select value={value || ALL} onValueChange={(next) => onChange(next === ALL ? '' : next)}>
       <SelectTrigger
         size="sm"
         aria-label={`${label}筛选`}
-        className="w-full min-w-0 sm:w-[136px] [&>span]:truncate"
+        className={cn('w-full min-w-0 [&>span]:truncate', className)}
       >
         <SelectValue />
       </SelectTrigger>
@@ -102,7 +105,7 @@ function RequestIdInput({
   }, [draft, value, onChange])
 
   return (
-    <div className="relative col-span-2 w-full sm:w-[220px]">
+    <div className="relative col-span-2 min-w-0 @md:col-span-1">
       <Search
         aria-hidden="true"
         className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -126,104 +129,107 @@ export function RequestFilterBar({ filters, options, onChange, onReset }: Reques
   const [resetCount, setResetCount] = useState(0)
 
   return (
-    <div
-      role="group"
-      aria-label="日志筛选"
-      className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
-    >
-      <RequestIdInput key={resetCount} value={filters.requestId} onChange={onChange} />
+    <div role="group" aria-label="日志筛选" className="@container">
+      <div className="grid grid-cols-2 items-center gap-2 @md:grid-cols-4 @5xl:grid-cols-8">
+        <RequestIdInput key={resetCount} value={filters.requestId} onChange={onChange} />
 
-      <Select
-        value={filters.range}
-        onValueChange={(range) => onChange({ range: range as RequestTimeRange })}
-      >
-        <SelectTrigger size="sm" aria-label="时间筛选" className="w-full min-w-0 sm:w-[136px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {RANGE_OPTIONS.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      <FilterSelect
-        label="结果"
-        value={filters.outcome}
-        options={OUTCOME_OPTIONS}
-        onChange={(outcome) => onChange({ outcome: outcome as '' | RequestOutcome })}
-      />
-      <FilterSelect
-        label="模型"
-        value={filters.model}
-        options={options.models}
-        onChange={(model) => onChange({ model })}
-      />
-      <FilterSelect
-        label="席位"
-        value={filters.seat}
-        options={options.seats}
-        onChange={(seat) => onChange({ seat })}
-      />
-      <FilterSelect
-        label="后端"
-        value={filters.backend}
-        options={options.backends}
-        onChange={(backend) => onChange({ backend })}
-      />
-      <FilterSelect
-        label="协议"
-        value={filters.protocol}
-        options={PROTOCOL_OPTIONS}
-        onChange={(protocol) => onChange({ protocol: protocol as '' | ApiProtocol })}
-      />
-      <FilterSelect
-        label="密钥"
-        value={filters.keyId}
-        options={options.keys}
-        onChange={(keyId) => onChange({ keyId })}
-      />
-
-      {filters.range === 'custom' ? (
-        <div className="col-span-2 grid gap-2 sm:flex sm:items-center">
-          <Input
-            type="datetime-local"
-            aria-label="开始时间"
-            value={filters.since}
-            max={filters.until || undefined}
-            onChange={(event) => onChange({ since: event.target.value })}
-            className="h-8 text-sm sm:w-[200px]"
-          />
-          <span aria-hidden="true" className="hidden text-xs text-muted-foreground sm:inline">
-            至
-          </span>
-          <Input
-            type="datetime-local"
-            aria-label="结束时间"
-            value={filters.until}
-            min={filters.since || undefined}
-            onChange={(event) => onChange({ until: event.target.value })}
-            className="h-8 text-sm sm:w-[200px]"
-          />
-        </div>
-      ) : null}
-
-      {hasRequestFilters(filters) ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setResetCount((count) => count + 1)
-            onReset()
-          }}
-          className="h-8 px-2 text-xs text-muted-foreground"
+        <Select
+          value={filters.range}
+          onValueChange={(range) => onChange({ range: range as RequestTimeRange })}
         >
-          <X className="size-3.5" />
-          重置
-        </Button>
-      ) : null}
+          <SelectTrigger
+            size="sm"
+            aria-label="时间筛选"
+            className="w-full min-w-0 [&>span]:truncate"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {RANGE_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <FilterSelect
+          label="结果"
+          value={filters.outcome}
+          options={OUTCOME_OPTIONS}
+          onChange={(outcome) => onChange({ outcome: outcome as '' | RequestOutcome })}
+        />
+        <FilterSelect
+          label="模型"
+          value={filters.model}
+          options={options.models}
+          onChange={(model) => onChange({ model })}
+        />
+        <FilterSelect
+          label="席位"
+          value={filters.seat}
+          options={options.seats}
+          onChange={(seat) => onChange({ seat })}
+        />
+        <FilterSelect
+          label="后端"
+          value={filters.backend}
+          options={options.backends}
+          onChange={(backend) => onChange({ backend })}
+        />
+        <FilterSelect
+          label="协议"
+          value={filters.protocol}
+          options={PROTOCOL_OPTIONS}
+          onChange={(protocol) => onChange({ protocol: protocol as '' | ApiProtocol })}
+        />
+        <FilterSelect
+          label="密钥"
+          value={filters.keyId}
+          options={options.keys}
+          onChange={(keyId) => onChange({ keyId })}
+          className="col-span-2 @md:col-span-1"
+        />
+
+        {filters.range === 'custom' ? (
+          <div className="col-span-2 grid gap-2 @md:col-span-4 @md:flex @md:items-center @3xl:col-span-3">
+            <Input
+              type="datetime-local"
+              aria-label="开始时间"
+              value={filters.since}
+              max={filters.until || undefined}
+              onChange={(event) => onChange({ since: event.target.value })}
+              className="h-8 min-w-0 text-sm @md:flex-1"
+            />
+            <span aria-hidden="true" className="hidden text-xs text-muted-foreground @md:inline">
+              至
+            </span>
+            <Input
+              type="datetime-local"
+              aria-label="结束时间"
+              value={filters.until}
+              min={filters.since || undefined}
+              onChange={(event) => onChange({ until: event.target.value })}
+              className="h-8 min-w-0 text-sm @md:flex-1"
+            />
+          </div>
+        ) : null}
+
+        {hasRequestFilters(filters) ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setResetCount((count) => count + 1)
+              onReset()
+            }}
+            className="h-8 justify-self-start px-2 text-xs text-muted-foreground"
+          >
+            <X className="size-3.5" />
+            重置
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }

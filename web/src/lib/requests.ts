@@ -47,6 +47,9 @@ export interface RequestSummary {
   cancelled: number
   rejected: number
   known_usage: number
+  known_input: number
+  known_output: number
+  known_cached: number
   input_tokens: number
   output_tokens: number
   total_tokens: number
@@ -202,6 +205,9 @@ function parseSummary(raw: Record<string, unknown>): RequestSummary {
     cancelled: toNonNegativeInt(raw.cancelled),
     rejected: toNonNegativeInt(raw.rejected),
     known_usage: toNonNegativeInt(raw.known_usage),
+    known_input: toNonNegativeInt(raw.known_input),
+    known_output: toNonNegativeInt(raw.known_output),
+    known_cached: toNonNegativeInt(raw.known_cached),
     input_tokens: toNonNegativeInt(raw.input_tokens),
     output_tokens: toNonNegativeInt(raw.output_tokens),
     total_tokens: toNonNegativeInt(raw.total_tokens),
