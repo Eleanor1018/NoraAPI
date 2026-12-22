@@ -242,6 +242,7 @@ func TestUsageForwarding(t *testing.T) {
 				`{"event":{"usage":{}}}` + "\n" +
 					`{"event":{"usage":{"input_tokens":-5}}}` + "\n" +
 					`{"event":{"delta":"hi","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"cached_tokens":null}}}` + "\n" +
+					`{"event":{"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":-1,"cached_tokens":-2}}}` + "\n" +
 					`{"end":"ok"}` + "\n",
 			))
 		}))
@@ -254,9 +255,11 @@ func TestUsageForwarding(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		want := &telemetry.Usage{Input: i64(10), Output: i64(5), Total: i64(15)}
-		if len(events) != 2 || events[0].Delta != "hi" || events[0].Usage != nil ||
-			events[1].Delta != "" || !sameUsage(events[1].Usage, want) {
+		want1 := &telemetry.Usage{Input: i64(10), Output: i64(5), Total: i64(15)}
+		want2 := &telemetry.Usage{Input: i64(10), Output: i64(5)}
+		if len(events) != 3 || events[0].Delta != "hi" || events[0].Usage != nil ||
+			events[1].Delta != "" || !sameUsage(events[1].Usage, want1) ||
+			events[2].Delta != "" || !sameUsage(events[2].Usage, want2) {
 			t.Fatalf("unexpected events: %+v", events)
 		}
 	})

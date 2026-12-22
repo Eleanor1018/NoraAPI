@@ -218,44 +218,11 @@ func parseClaudeUsage(raw json.RawMessage) *telemetry.Usage {
 	if json.Unmarshal(raw, &src) != nil {
 		return nil
 	}
-	in := nonNegInt64(src.Input)
-	out := nonNegInt64(src.Output)
-	cacheRead := nonNegInt64(src.CacheRead)
-	cacheCreate := nonNegInt64(src.CacheCreation)
-	var normIn *int64
-	if in != nil {
-		sum, ok := *in, true
-		if cacheRead != nil {
-			if sum <= math.MaxInt64-*cacheRead {
-				sum += *cacheRead
-			} else {
-				ok = false
-			}
-		}
-		if ok && cacheCreate != nil {
-			if sum <= math.MaxInt64-*cacheCreate {
-				sum += *cacheCreate
-			} else {
-				ok = false
-			}
-		}
-		if ok {
-			normIn = &sum
-		}
-	}
-	u := &telemetry.Usage{
-		Input:  normIn,
-		Output: out,
-		Cached: cacheRead,
-	}
-	if u.Input == nil && u.Output == nil && u.Cached == nil {
-		return nil
-	}
-	if u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
-		total := *u.Input + *u.Output
-		u.Total = &total
-	}
-	return u
+	return telemetry.NormalizeUsage(&telemetry.Usage{
+		Input:  addNonNeg(src.Input, src.CacheRead, src.CacheCreation),
+		Output: src.Output,
+		Cached: src.CacheRead,
+	}, true)
 }
 
 func parseGeminiUsage(raw json.RawMessage) *telemetry.Usage {
@@ -271,26 +238,27 @@ func parseGeminiUsage(raw json.RawMessage) *telemetry.Usage {
 	if json.Unmarshal(raw, &src) != nil {
 		return nil
 	}
-	u := &telemetry.Usage{
-		Input:  nonNegInt64(src.Input),
-		Output: nonNegInt64(src.Output),
-		Total:  nonNegInt64(src.Total),
-		Cached: nonNegInt64(src.Cached),
-	}
-	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
-		return nil
-	}
-	if u.Total == nil && u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
-		total := *u.Input + *u.Output
-		u.Total = &total
-	}
-	return u
+	return telemetry.NormalizeUsage(&telemetry.Usage{
+		Input:  src.Input,
+		Output: src.Output,
+		Total:  src.Total,
+		Cached: src.Cached,
+	}, false)
 }
 
-func nonNegInt64(v *int64) *int64 {
-	if v == nil || *v < 0 {
+func addNonNeg(base *int64, extras ...*int64) *int64 {
+	if base == nil || *base < 0 {
 		return nil
 	}
-	n := *v
-	return &n
+	sum := *base
+	for _, v := range extras {
+		if v == nil || *v < 0 {
+			continue
+		}
+		if *v > math.MaxInt64-sum {
+			return nil
+		}
+		sum += *v
+	}
+	return &sum
 }

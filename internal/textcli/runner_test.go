@@ -3,6 +3,7 @@ package textcli
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -146,6 +147,38 @@ func TestStreamUsage(t *testing.T) {
 			ok:     true,
 		},
 		{
+			name:   "claude_negative_fields_dropped",
+			vendor: "claude",
+			body:   claudeEvent + `{"type":"result","subtype":"success","is_error":false,"result":"b","usage":{"input_tokens":15,"output_tokens":-3,"cache_read_input_tokens":-10,"cache_creation_input_tokens":5}}` + "\n",
+			text:   "b",
+			ok:     true,
+			usage:  &telemetry.Usage{Input: i64(20)},
+		},
+		{
+			name:   "claude_negative_input_keeps_output_and_cached",
+			vendor: "claude",
+			body:   claudeEvent + `{"type":"result","subtype":"success","is_error":false,"result":"b","usage":{"input_tokens":-1,"output_tokens":7,"cache_read_input_tokens":20}}` + "\n",
+			text:   "b",
+			ok:     true,
+			usage:  &telemetry.Usage{Output: i64(7), Cached: i64(20)},
+		},
+		{
+			name:   "claude_cache_overflow_drops_input_and_total",
+			vendor: "claude",
+			body:   claudeEvent + `{"type":"result","subtype":"success","is_error":false,"result":"b","usage":{"input_tokens":9223372036854775807,"output_tokens":5,"cache_read_input_tokens":1,"cache_creation_input_tokens":0}}` + "\n",
+			text:   "b",
+			ok:     true,
+			usage:  &telemetry.Usage{Output: i64(5), Cached: i64(1)},
+		},
+		{
+			name:   "claude_total_overflow_keeps_input_and_output",
+			vendor: "claude",
+			body:   claudeEvent + `{"type":"result","subtype":"success","is_error":false,"result":"b","usage":{"input_tokens":9223372036854775807,"output_tokens":1,"cache_read_input_tokens":0}}` + "\n",
+			text:   "b",
+			ok:     true,
+			usage:  &telemetry.Usage{Input: i64(math.MaxInt64), Output: i64(1), Cached: i64(0)},
+		},
+		{
 			name:   "gemini_full_stats",
 			vendor: "gemini",
 			body:   geminiText + `{"type":"result","status":"success","stats":{"total_tokens":150,"input_tokens":100,"output_tokens":50,"cached":40,"input":60,"duration_ms":812,"tool_calls":0}}` + "\n",
@@ -162,12 +195,20 @@ func TestStreamUsage(t *testing.T) {
 			usage:  &telemetry.Usage{Input: i64(100), Output: i64(50), Total: i64(210), Cached: i64(0)},
 		},
 		{
-			name:   "gemini_derive_missing_total_nil_cached",
+			name:   "gemini_missing_total_not_derived",
 			vendor: "gemini",
 			body:   geminiText + `{"type":"result","status":"success","stats":{"input_tokens":100,"output_tokens":50}}` + "\n",
 			text:   "a",
 			ok:     true,
-			usage:  &telemetry.Usage{Input: i64(100), Output: i64(50), Total: i64(150)},
+			usage:  &telemetry.Usage{Input: i64(100), Output: i64(50)},
+		},
+		{
+			name:   "gemini_negative_fields_dropped",
+			vendor: "gemini",
+			body:   geminiText + `{"type":"result","status":"success","stats":{"input_tokens":100,"output_tokens":-1,"total_tokens":-2,"cached":-3}}` + "\n",
+			text:   "a",
+			ok:     true,
+			usage:  &telemetry.Usage{Input: i64(100)},
 		},
 		{
 			name:   "gemini_failed_result_retains_partial_stats",

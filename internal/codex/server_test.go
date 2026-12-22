@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"strings"
@@ -115,6 +116,13 @@ func TestStreamUsage(t *testing.T) {
 				`{"method":"thread/tokenUsage/updated","params":{"threadId":"t","tokenUsage":{"total":{"inputTokens":99}}}}` + "\n" +
 				`{"method":"thread/tokenUsage/updated","params":{"threadId":"t","tokenUsage":{"last":{"inputTokens":-1}}}}` + "\n" +
 				done,
+		},
+		{
+			name: "drop_negative_and_overflow_derived_total",
+			body: delta +
+				`{"method":"thread/tokenUsage/updated","params":{"threadId":"t","tokenUsage":{"last":{"inputTokens":9223372036854775807,"outputTokens":1,"cachedInputTokens":-5}}}}` + "\n" +
+				done,
+			us: []*telemetry.Usage{{Input: i64(math.MaxInt64), Output: i64(1)}},
 		},
 		{
 			name: "ignore_other_thread_usage",

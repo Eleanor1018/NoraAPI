@@ -268,7 +268,7 @@ func forwardEvent(ev turn.Event, emit turn.Emit) error {
 	if emit == nil {
 		return nil
 	}
-	usage := sanitizeUsage(ev.Usage)
+	usage := telemetry.NormalizeUsage(ev.Usage, false)
 	ev.Usage = nil
 	if ev.KeepAlive || ev.Delta != "" || ev.Call != nil {
 		if err := emit(ev); err != nil {
@@ -281,28 +281,4 @@ func forwardEvent(ev turn.Event, emit turn.Emit) error {
 		}
 	}
 	return nil
-}
-
-func sanitizeUsage(raw *telemetry.Usage) *telemetry.Usage {
-	if raw == nil {
-		return nil
-	}
-	u := &telemetry.Usage{
-		Input:  nonNegInt64(raw.Input),
-		Output: nonNegInt64(raw.Output),
-		Total:  nonNegInt64(raw.Total),
-		Cached: nonNegInt64(raw.Cached),
-	}
-	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
-		return nil
-	}
-	return u
-}
-
-func nonNegInt64(v *int64) *int64 {
-	if v == nil || *v < 0 {
-		return nil
-	}
-	n := *v
-	return &n
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,26 +297,10 @@ func parseTokenUsage(raw *tokenBreakdown) *telemetry.Usage {
 	if raw == nil {
 		return nil
 	}
-	u := &telemetry.Usage{
-		Input:  nonNegInt64(raw.InputTokens),
-		Output: nonNegInt64(raw.OutputTokens),
-		Total:  nonNegInt64(raw.TotalTokens),
-		Cached: nonNegInt64(raw.CachedInputTokens),
-	}
-	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
-		return nil
-	}
-	if u.Total == nil && u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
-		total := *u.Input + *u.Output
-		u.Total = &total
-	}
-	return u
-}
-
-func nonNegInt64(v *int64) *int64 {
-	if v == nil || *v < 0 {
-		return nil
-	}
-	n := *v
-	return &n
+	return telemetry.NormalizeUsage(&telemetry.Usage{
+		Input:  raw.InputTokens,
+		Output: raw.OutputTokens,
+		Total:  raw.TotalTokens,
+		Cached: raw.CachedInputTokens,
+	}, true)
 }
