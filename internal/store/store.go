@@ -75,6 +75,10 @@ func Open(ctx context.Context, path, postgres, master string) (*Store, []byte, e
 		return nil, nil, errors.New("invalid state database configuration")
 	}
 	db.SetMaxOpenConns(1)
+	if kind == "postgres" {
+		// Reserve one extra session for the best-effort request journal.
+		db.SetMaxOpenConns(2)
+	}
 	s := &Store{db: db, box: box, kind: kind}
 	// A pinned connection owns the lock for its entire lifetime. Never let
 	// database/sql silently reconnect a process with stale authorization state.
@@ -88,7 +92,7 @@ func Open(ctx context.Context, path, postgres, master string) (*Store, []byte, e
 		s.Close()
 		return nil, nil, errors.New("cannot open state database: check connectivity, permissions and master key")
 	}
-	if err = s.ensureJournal(ctx); err != nil {
+	if err = s.ensureJournal(ctx, s.conn); err != nil {
 		s.Close()
 		return nil, nil, errors.New("cannot open state database: check connectivity, permissions and master key")
 	}

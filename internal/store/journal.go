@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +32,26 @@ func (s *Store) requestTable() string {
 	return defaultJournalTable
 }
 
-// ensureJournal requires s.mu or exclusive ownership during Open.
-func (s *Store) ensureJournal(ctx context.Context) error {
+// SQLite holds an exclusive file lock, so its transactions share the pinned
+// session and mutex. PostgreSQL has exactly one spare session. A canceled
+// journal query can discard that session without losing the advisory lock.
+func (s *Store) journalConn(ctx context.Context) (*sql.Conn, func(), error) {
+	if s.kind == "postgres" {
+		conn, err := s.db.Conn(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return conn, func() { _ = conn.Close() }, nil
+	}
+	s.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, nil, err
+	}
+	return s.conn, s.mu.Unlock, nil
+}
+
+func (s *Store) ensureJournal(ctx context.Context, conn *sql.Conn) error {
 	table := s.requestTable()
 	if s.journalInit == table {
 		return nil
@@ -41,7 +60,7 @@ func (s *Store) ensureJournal(ctx context.Context) error {
 		slot INTEGER PRIMARY KEY CHECK(slot >= 0 AND slot < %d),
 		seq BIGINT NOT NULL UNIQUE CHECK(seq > 0),
 		payload BYTEA NOT NULL)`, table, journalLimit)
-	if _, err := s.conn.ExecContext(ctx, ddl); err != nil {
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
 		return err
 	}
 	s.journalInit = table
@@ -53,17 +72,15 @@ func (s *Store) ReadRequests(ctx context.Context) ([]telemetry.Record, error) {
 	if s == nil {
 		return nil, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// A canceled pgx operation can discard the session holding the
-	// advisory lock. Check again after waiting for a concurrent write.
-	if err := ctx.Err(); err != nil {
+	conn, release, err := s.journalConn(ctx)
+	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureJournal(ctx); err != nil {
+	defer release()
+	if err := s.ensureJournal(ctx, conn); err != nil {
 		return nil, err
 	}
-	rows, err := s.conn.QueryContext(ctx, "SELECT slot,seq,payload FROM "+s.requestTable()+" ORDER BY seq ASC")
+	rows, err := conn.QueryContext(ctx, "SELECT slot,seq,payload FROM "+s.requestTable()+" ORDER BY seq ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -118,17 +135,17 @@ func (s *Store) AppendRequests(ctx context.Context, items []telemetry.Record) er
 		encoded[i] = raw
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	conn, release, err := s.journalConn(ctx)
+	if err != nil {
 		return err
 	}
-	if err := s.ensureJournal(ctx); err != nil {
+	defer release()
+	if err := s.ensureJournal(ctx, conn); err != nil {
 		return err
 	}
 
 	table := s.requestTable()
-	tx, err := s.conn.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
