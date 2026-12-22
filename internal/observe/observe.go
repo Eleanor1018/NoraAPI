@@ -42,6 +42,16 @@ type Result struct {
 	Usage   telemetry.Usage
 }
 
+// Terminal distinguishes a vendor verdict (including explicit incomplete)
+// from a best-effort diagnosis made because the stream ended prematurely.
+func (r Result) Terminal() bool {
+	switch r.Reason {
+	case reasonMissingTerminal, reasonEventTooLarge, reasonBodyTooLarge, reasonEmptyBody, reasonInvalidJSON, reasonUnsupportedProtocol:
+		return false
+	}
+	return r.Outcome != ""
+}
+
 // Observer passively inspects raw SSE fragments or complete JSON response bodies.
 type Observer struct {
 	state observerState

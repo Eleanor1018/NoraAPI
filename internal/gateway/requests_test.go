@@ -93,29 +93,52 @@ func TestRunnerLogDoesNotAlterPublicEvents(t *testing.T) {
 }
 
 func TestClientCancellationAfterFirstDelta(t *testing.T) {
-	tokens(t)
-	t.Setenv("UPSTREAM", "fixture")
-	stopped := make(chan struct{})
 	const fragment = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\n"
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(stopped)
+	rec := disconnectAfterEvent(t, fragment, telemetry.Cancelled)
+	if rec.FirstMS == nil || rec.Reason != "client_disconnected" {
+		t.Fatal("expected first delta then disconnect", rec)
+	}
+}
+
+func TestTerminalSurvivesLateDisconnect(t *testing.T) {
+	for _, outcome := range []string{telemetry.Completed, telemetry.Failed, telemetry.Incomplete, telemetry.Cancelled} {
+		t.Run(outcome, func(t *testing.T) {
+			event := fmt.Sprintf("data: {\"type\":\"response.%s\",\"response\":{\"status\":%q,\"usage\":{\"total_tokens\":7}}}\n\n", outcome, outcome)
+			rec := disconnectAfterEvent(t, event, outcome)
+			if rec.Usage.Total == nil || *rec.Usage.Total != 7 {
+				t.Fatal("lost final usage", rec)
+			}
+		})
+	}
+}
+
+func disconnectAfterEvent(t *testing.T, event, outcome string) telemetry.Record {
+	t.Helper()
+	tokens(t)
+	t.Setenv("UPSTREAM", "fake-vendor")
+	done := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, fragment)
+		_, _ = io.WriteString(w, event)
 		w.(http.Flusher).Flush()
+		// Hold EOF until the client has received the terminal.
 		select {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
-			t.Error("stream was buffered or cancellation did not reach upstream")
+			t.Error("upstream still running")
 		}
 	}))
-	defer upstream.Close()
-	g, err := Load(strings.NewReader(fmt.Sprintf(apiOnly, upstream.URL)))
+	defer up.Close()
+	g, err := Load(strings.NewReader(fmt.Sprintf(apiOnly, up.URL)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := g.Handler(nil)
-	srv := httptest.NewServer(h)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		h.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -125,26 +148,24 @@ func TestClientCancellationAfterFirstDelta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	buf := make([]byte, len(fragment))
-	if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != fragment {
-		t.Fatal("first delta not delivered", err)
+	buf := make([]byte, len(event))
+	if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != event {
+		t.Fatal("event not delivered", err)
 	}
 	cancel()
 	res.Body.Close()
 	select {
-	case <-stopped:
+	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("upstream still running")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for g.history.Query(telemetry.Filter{}).Total == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
+		t.Fatal("gateway did not release")
 	}
 	p := requestLog(t, h, "?request_id="+res.Header.Get("X-Request-ID"))
-	if len(p.Items) != 1 || p.Summary.Cancelled != 1 || p.Items[0].Transport != "cancelled" || p.Items[0].FirstMS == nil {
-		t.Fatalf("cancelled trace %+v", p.Items)
+	if len(p.Items) != 1 || p.Items[0].Outcome != outcome || p.Items[0].Transport != "cancelled" {
+		t.Fatalf("disconnect trace %+v", p.Items)
 	}
-	if s := g.pool.Status(); s.Failed != 1 || s.Completed != 0 || s.Seats[0].Active != 0 {
-		t.Fatal("lease accounting after cancellation", s)
+	s := g.pool.Status()
+	if (s.Completed == 1) != (outcome == telemetry.Completed) || s.Completed+s.Failed != 1 || s.Seats[0].Active != 0 {
+		t.Fatal("wrong terminal accounting", s)
 	}
+	return p.Items[0]
 }

@@ -85,7 +85,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
+		admitted := false
 		err = g.pool.RunObserved(r.Context(), seat, model, responses.SessionHint(r.Header), rec, func(id string) error {
+			admitted = true
 			g.mu.RLock()
 			authorized := g.keys[auth.Platform(r)] == seat
 			endpoint := g.backends.Endpoint(id)
@@ -99,7 +101,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				out.observer = observe.New(protocol)
 			}
 			execErr := endpoint.Execute(out, r, body, &out.record)
-			if r.Context().Err() != nil {
+			if r.Context().Err() != nil && !errors.Is(execErr, turn.ErrQuota) {
 				execErr = r.Context().Err()
 			} else if execErr == nil {
 				execErr = out.writeErr
@@ -107,7 +109,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			out.finish(execErr)
 			return execErr
 		})
-		if err != nil && out.record.Backend == "" {
+		if err != nil && !admitted {
 			out.finish(err)
 		}
 		if errors.Is(err, turn.ErrQuota) && g.persistPause(seat) != nil {

@@ -120,7 +120,14 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 
 // Run never retries an admitted request, including after a partial stream.
 func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(workerID string) error) (err error) {
-	return p.RunObserved(ctx, seat, model, session, &telemetry.Record{Outcome: telemetry.Completed}, run)
+	var record telemetry.Record
+	return p.RunObserved(ctx, seat, model, session, &record, func(id string) error {
+		if err := run(id); err != nil {
+			return err
+		}
+		record.Outcome = telemetry.Completed
+		return nil
+	})
 }
 
 // RunObserved records the admission decision after ownership of the ticket has
@@ -147,8 +154,9 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
-		successful := finished && err == nil && (record == nil || record.Outcome == telemetry.Completed)
+		successful := finished && err == nil
 		if record != nil {
+			successful = finished && record.Outcome == telemetry.Completed
 			if successful {
 				w.Completed++
 			} else {

@@ -42,15 +42,23 @@ func (w *responseWriter) Write(b []byte) (int, error) {
 	}
 	if w.observer != nil && w.record.Status == http.StatusOK {
 		if w.record.Stream {
-			w.observer.Feed(b[:n])
+			w.observer.Feed(b)
 		} else {
-			w.observer.JSON(b[:n])
+			w.observer.JSON(b)
 		}
-		if w.observer.HasContent() {
+		if n == len(b) && w.observer.HasContent() {
 			w.record.MarkContent()
 		}
 	}
 	return n, err
+}
+
+func (w *responseWriter) FlushError() error {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.writeErr = err
+	}
+	return err
 }
 
 func (g *Gateway) begin(w http.ResponseWriter, r *http.Request, seat, protocol string) *responseWriter {
@@ -67,41 +75,45 @@ func (g *Gateway) begin(w http.ResponseWriter, r *http.Request, seat, protocol s
 // outcome. Never inject an error into a successfully relayed native stream.
 func (w *responseWriter) finish(err error) {
 	rec := &w.record
+	terminal := rec.Outcome == telemetry.Completed // Runner end frame
 	if w.observer != nil && rec.Status == http.StatusOK {
 		res := w.observer.Result()
-		rec.Usage, rec.Outcome, rec.Reason = res.Usage.Normalized(rec.Protocol != backend.Gemini), res.Outcome, res.Reason
-		rec.Transport = "complete"
-		if rec.Stream && res.Reason == "missing_terminal" {
-			rec.Transport = "eof"
-		}
-	} else if err == nil {
-		rec.Outcome, rec.Transport, rec.Reason = telemetry.Completed, "complete", ""
+		rec.Usage = res.Usage.Normalized(rec.Protocol != backend.Gemini)
+		rec.Outcome, rec.Reason = res.Outcome, res.Reason
+		terminal = res.Terminal()
 	}
 	if err == nil {
+		rec.Transport = "complete"
+		if rec.Stream && !terminal {
+			rec.Transport = "eof"
+		}
 		return
 	}
+	transport, outcome, reason := w.failure(err)
+	rec.Transport = transport
+	if !terminal {
+		rec.Outcome, rec.Reason = outcome, reason
+	}
+}
+
+func (w *responseWriter) failure(err error) (transport, outcome, reason string) {
 	switch {
-	case errors.Is(err, context.Canceled), w.writeErr != nil:
-		rec.Outcome, rec.Transport, rec.Reason = telemetry.Cancelled, "cancelled", "client_disconnected"
+	case errors.Is(err, turn.ErrQuota):
+		return "error", telemetry.Failed, "quota_exhausted"
 	case errors.Is(err, context.DeadlineExceeded):
-		rec.Outcome, rec.Transport, rec.Reason = telemetry.Failed, "timeout", "deadline_exceeded"
-	case rec.Backend == "":
-		rec.Outcome, rec.Transport = telemetry.Rejected, "rejected"
+		return "timeout", telemetry.Failed, "deadline_exceeded"
+	case errors.Is(err, context.Canceled), w.writeErr != nil:
+		return "cancelled", telemetry.Cancelled, "client_disconnected"
+	case w.record.Backend == "":
+		return "rejected", telemetry.Rejected, w.record.Reason
 	case errors.Is(err, turn.ErrInvalid):
-		rec.Outcome, rec.Transport = telemetry.Rejected, "rejected"
-		if rec.Reason == "" {
-			rec.Reason = "invalid_request"
-		}
+		return "rejected", telemetry.Rejected, "invalid_request"
+	case errors.Is(err, turn.ErrBusy):
+		return "error", telemetry.Failed, "upstream_busy"
+	case errors.Is(err, turn.ErrUnavailable):
+		return "error", telemetry.Failed, "upstream_unavailable"
 	default:
-		rec.Outcome, rec.Transport, rec.Reason = telemetry.Failed, "error", "upstream_error"
-		switch {
-		case errors.Is(err, turn.ErrQuota):
-			rec.Reason = "quota_exhausted"
-		case errors.Is(err, turn.ErrBusy):
-			rec.Reason = "upstream_busy"
-		case errors.Is(err, turn.ErrUnavailable):
-			rec.Reason = "upstream_unavailable"
-		}
+		return "error", telemetry.Failed, "upstream_error"
 	}
 }
 
