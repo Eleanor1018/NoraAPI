@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -328,5 +329,35 @@ func TestExtendWhileOccupied(t *testing.T) {
 	}
 	if s := p.Status(); s.Completed != 2 || s.Seats[0].Active != 0 {
 		t.Fatal("lost stats")
+	}
+}
+
+func TestObservedLease(t *testing.T) {
+	p := pool(1)
+	p.wait = 8 * time.Millisecond
+	r := &telemetry.Record{Outcome: telemetry.Incomplete}
+	if err := p.RunObserved(t.Context(), "a", "m", "s", r, func(id string) error {
+		if r.Candidates != 2 || r.Affinity || id != r.Backend {
+			t.Fatalf("decision %+v", r)
+		}
+		var queued telemetry.Record
+		if err := p.RunObserved(t.Context(), "a", "m", "s", &queued, accept); err != turn.ErrBusy || queued.Reason != "queue_timeout" || queued.QueueMS < 1 || queued.Backend != "" {
+			t.Fatalf("queue %+v: %v", queued, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second := &telemetry.Record{Outcome: telemetry.Completed}
+	if err := p.RunObserved(t.Context(), "a", "m", "s", second, accept); err != nil || !second.Affinity || second.Backend != r.Backend {
+		t.Fatalf("reused %+v: %v", second, err)
+	}
+	if err := p.RunObserved(t.Context(), "a", "m", "s", nil, accept); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Status().Workers {
+		if w.ID == r.Backend && (w.Completed != 1 || w.Failed != 1 || w.Active != 0) {
+			t.Fatalf("lease %+v", w)
+		}
 	}
 }

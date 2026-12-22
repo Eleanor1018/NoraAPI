@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 	"golang.org/x/time/rate"
@@ -57,9 +58,12 @@ type thread struct {
 
 type ticket struct {
 	thread
-	ready  chan struct{}
-	worker *Worker
-	err    error
+	ready      chan struct{}
+	candidates int
+	affinity   bool
+	rejection  string
+	worker     *Worker
+	err        error
 }
 
 type Pool struct {
@@ -116,8 +120,26 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 
 // Run never retries an admitted request, including after a partial stream.
 func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(workerID string) error) (err error) {
+	return p.RunObserved(ctx, seat, model, session, &telemetry.Record{Outcome: telemetry.Completed}, run)
+}
+
+// RunObserved records the admission decision after ownership of the ticket has
+// returned to this goroutine. A nil record leases capacity for a non-generation
+// operation. The callback sets the model outcome before releasing its lease.
+func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, record *telemetry.Record, run func(string) error) (err error) {
+	start := time.Now()
 	t := &ticket{thread: thread{route{seat, model}, session}, ready: make(chan struct{})}
-	if err = p.acquire(ctx, t); err != nil {
+	err = p.acquire(ctx, t)
+	if record != nil {
+		record.QueueMS = time.Since(start).Milliseconds()
+		record.Candidates = t.candidates
+		record.Reason = t.rejection
+		if err == nil {
+			record.Backend = t.worker.ID
+			record.Affinity = t.affinity
+		}
+	}
+	if err != nil {
 		return err
 	}
 	finished := false
@@ -125,12 +147,16 @@ func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(wo
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
-		if finished && err == nil {
-			w.Completed++
-		} else {
-			w.Failed++
+		successful := finished && err == nil && (record == nil || record.Outcome == telemetry.Completed)
+		if record != nil {
+			if successful {
+				w.Completed++
+			} else {
+				w.Failed++
+			}
 		}
-		if w.Kind == API && finished && ctx.Err() == nil {
+		// A clean transport carrying a model error is neutral for endpoint health.
+		if w.Kind == API && finished && ctx.Err() == nil && (err != nil || successful) {
 			w.recordAPI(err, time.Now().UTC())
 		}
 		if t.worker.Kind == Runner && errors.Is(err, turn.ErrQuota) {
@@ -166,6 +192,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		}
 	}
 	if count >= perSeat || len(p.queue) >= p.limit {
+		t.rejection = "queue_full"
 		p.mu.Unlock()
 		return turn.ErrBusy
 	}
@@ -194,6 +221,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	t.rejection = "queue_timeout"
 	return turn.ErrBusy
 }
 
@@ -207,12 +235,15 @@ func (p *Pool) release(t *ticket) {
 // try returns false only when waiting for capacity can help.
 func (p *Pool) try(t *ticket, queued bool) bool {
 	workers := p.routes[t.route]
+	t.candidates = len(workers)
 	if len(workers) == 0 {
+		t.rejection = "model_unavailable"
 		t.err = turn.ErrModel
 		return true
 	}
 	s := p.seats[t.seat]
 	if s.Paused && workers[0].Kind == Runner {
+		t.rejection = "seat_paused"
 		t.err = turn.ErrBusy
 		return true
 	}
@@ -259,11 +290,13 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		if queued && reconnecting {
 			return false
 		}
+		t.rejection = "no_healthy_backend"
 		t.err = turn.ErrUnavailable
 		return true
 	}
 	// A refill alone cannot wake the capacity queue. Signal backpressure now.
 	if best == nil && throttled && !saturated {
+		t.rejection = "rate_limited"
 		t.err = turn.ErrBusy
 		return true
 	}
@@ -271,10 +304,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		return false
 	}
 	if limiter := p.rates[best.ID]; limiter != nil && !limiter.AllowN(now, 1) {
+		t.rejection = "rate_limited"
 		t.err = turn.ErrBusy
 		return true
 	}
 	t.worker = best
+	t.affinity = best == preferred
 	best.Active++
 	best.Busy = best.Active == best.Capacity
 	s.Active++
