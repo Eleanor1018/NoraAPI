@@ -378,6 +378,51 @@ async function fetchWithTimeout(
   }
 }
 
+export type AuthMode = 'token' | 'account'
+
+export async function fetchAuthMode(signal: AbortSignal): Promise<AuthMode> {
+  const response = await fetchWithTimeout('/admin/api/auth', { cache: 'no-store' }, signal)
+  if (!response.ok) throw new ApiError('无法获取登录方式', { kind: 'http' })
+  const data: unknown = await response.json()
+  if (!isRecord(data) || (data.mode !== 'account' && data.mode !== 'token')) {
+    throw new ApiError('登录方式无效', { kind: 'parse' })
+  }
+  return data.mode
+}
+
+export async function signInAccount(account: string, password: string, signal: AbortSignal) {
+  const response = await fetchWithTimeout(
+    '/admin/api/login',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account, password }),
+    },
+    signal,
+  )
+  if (!response.ok) {
+    const message = response.status === 401 ? '账号或密码错误' : formatHttpErrorMessage(response.status, null)
+    throw new ApiError(message, { kind: 'http', status: response.status })
+  }
+  const data: unknown = await response.json()
+  if (!isRecord(data) || typeof data.token !== 'string' || !data.token) {
+    throw new ApiError('无法建立登录会话', { kind: 'parse' })
+  }
+  return data.token
+}
+
+export async function revokeSession(token: string) {
+  const res = await fetchWithTimeout('/admin/api/logout', {
+    method: 'POST',
+    keepalive: true,
+    redirect: 'error',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok && res.status !== 401) throw new ApiError('退出登录失败', { kind: 'http' })
+}
+
 export async function fetchGatewayStatus(
   token: string,
   signal?: AbortSignal,
