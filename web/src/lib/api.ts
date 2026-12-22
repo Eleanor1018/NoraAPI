@@ -126,16 +126,16 @@ export class ApiError extends Error {
 const REQUEST_TIMEOUT_MS = 12_000
 const STATUS_ENDPOINT = '/admin/api/status'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function toNonNegativeInt(value: unknown): number {
+export function toNonNegativeInt(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0
   return Math.max(0, Math.trunc(value))
 }
 
-function toStringOrEmpty(value: unknown): string {
+export function toStringOrEmpty(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
@@ -415,6 +415,44 @@ export async function fetchGatewayStatus(
   }
 
   return parseGatewayStatus(data)
+}
+
+export async function fetchAdminJson(
+  token: string,
+  url: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    signal,
+  )
+
+  if (!response.ok) {
+    const serverMessage = await extractServerErrorMessage(response)
+    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+      status: response.status,
+      kind: response.status === 401 ? 'auth' : 'http',
+      serverMessage,
+    })
+  }
+
+  try {
+    return await response.json()
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    throw new ApiError('响应数据无效', {
+      status: response.status,
+      kind: 'parse',
+    })
+  }
 }
 
 export async function setWorkerDrain(

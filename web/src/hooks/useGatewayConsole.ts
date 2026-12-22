@@ -16,6 +16,7 @@ import {
   type GatewayStatus,
   type IssuedApiKey,
 } from '@/lib/api'
+import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requests'
 
 export type PollIntervalMs = 5000 | 10000 | 30000 | 0
 
@@ -42,6 +43,7 @@ export interface GatewayConsoleState {
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   revokeKey: (id: string) => Promise<void>
   createBackend: (input: CreateBackendInput) => Promise<{ id: string }>
+  queryRequests: (view: RequestView, signal: AbortSignal) => Promise<RequestPage>
 }
 
 export function useGatewayConsole(): GatewayConsoleState {
@@ -286,7 +288,30 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const queryRequests = useCallback(
+    async (view: RequestView, signal: AbortSignal): Promise<RequestPage> => {
+      const activeToken = tokenRef.current
+      if (!activeToken) {
+        throw new ApiError('当前未登录，请重新输入运维令牌。', { kind: 'auth', status: 401 })
+      }
+      const epoch = authEpochRef.current
+
+      try {
+        const page = await fetchRequestPage(activeToken, view, signal)
+        if (authEpochRef.current !== epoch) throw new DOMException('Signed out', 'AbortError')
+        return page
+      } catch (error) {
+        if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
+          evictSession('登录已过期')
+        }
+        throw error
+      }
+    },
+    [evictSession],
+  )
+
   return {
+    queryRequests,
     resume,
     authenticated: token !== null,
     status,
