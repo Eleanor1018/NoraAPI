@@ -3,11 +3,15 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -85,5 +89,62 @@ func TestRunnerLogDoesNotAlterPublicEvents(t *testing.T) {
 	p := requestLog(t, h, "", "private-", os.Getenv("KEY"))
 	if len(p.Items) != 1 || p.Summary.Completed != 1 || p.Summary.TotalTokens != 13 || p.Summary.OutputTokens != 3 || p.Items[0].FirstMS == nil {
 		t.Fatalf("snapshot %+v", p.Summary)
+	}
+}
+
+func TestClientCancellationAfterFirstDelta(t *testing.T) {
+	tokens(t)
+	t.Setenv("UPSTREAM", "fixture")
+	stopped := make(chan struct{})
+	const fragment = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(stopped)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, fragment)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("stream was buffered or cancellation did not reach upstream")
+		}
+	}))
+	defer upstream.Close()
+	g, err := Load(strings.NewReader(fmt.Sprintf(apiOnly, upstream.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+"/v1/responses", strings.NewReader(`{"model":"paid","input":"test","stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, len(fragment))
+	if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != fragment {
+		t.Fatal("first delta not delivered", err)
+	}
+	cancel()
+	res.Body.Close()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream still running")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for g.history.Query(telemetry.Filter{}).Total == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	p := requestLog(t, h, "?request_id="+res.Header.Get("X-Request-ID"))
+	if len(p.Items) != 1 || p.Summary.Cancelled != 1 || p.Items[0].Transport != "cancelled" || p.Items[0].FirstMS == nil {
+		t.Fatalf("cancelled trace %+v", p.Items)
+	}
+	if s := g.pool.Status(); s.Failed != 1 || s.Completed != 0 || s.Seats[0].Active != 0 {
+		t.Fatal("lease accounting after cancellation", s)
 	}
 }
