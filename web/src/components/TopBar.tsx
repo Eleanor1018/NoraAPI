@@ -54,17 +54,19 @@ export function TopBar({
       : formatSyncRelative(lastSyncedAt, nowMs)
 
   return (
-    <Header fixed className="bg-background border-b">
-      <div className="flex min-w-0 items-center gap-2">
-        <h1 className="truncate text-sm font-semibold sm:text-base">{title}</h1>
+    <Header fixed className="border-b border-border/75 bg-background/85 backdrop-blur-md">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+        <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground sm:text-lg">
+          {title}
+        </h1>
         {storage ? (
           <Badge
-            variant="outline"
+            variant="secondary"
             title={`存储：${formatStorageMode(storage)}`}
-            className="h-5 shrink-0 gap-1 px-1.5 text-[11px] font-normal text-muted-foreground"
+            className="h-6 max-w-[82px] shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
           >
-            <Database className="hidden size-3 sm:inline" />
-            <span>{formatStorageMode(storage)}</span>
+            <Database className="hidden size-3 shrink-0 opacity-80 sm:inline" />
+            <span className="truncate">{formatStorageMode(storage)}</span>
           </Badge>
         ) : null}
       </div>
@@ -74,8 +76,10 @@ export function TopBar({
           <TooltipTrigger asChild>
             <div
               className={cn(
-                'hidden items-center gap-1.5 px-2 text-xs tabular-nums md:inline-flex',
-                hasError ? 'text-destructive' : 'text-muted-foreground',
+                'hidden h-8 items-center gap-1.5 rounded-full border border-border/75 bg-card px-2.5 text-xs tabular-nums shadow-[0_1px_2px_rgba(67,33,120,0.03)] md:inline-flex',
+                hasError
+                  ? 'border-destructive/30 bg-destructive/[0.06] text-destructive'
+                  : 'text-muted-foreground',
               )}
             >
               <span
@@ -83,10 +87,10 @@ export function TopBar({
                 className={cn(
                   'size-2 rounded-full',
                   hasError
-                    ? 'bg-destructive'
+                    ? 'bg-destructive ring-2 ring-destructive/20'
                     : isRefreshing
-                      ? 'animate-pulse bg-amber-500'
-                      : 'bg-emerald-500',
+                      ? 'animate-pulse bg-amber-500 ring-2 ring-amber-500/20'
+                      : 'bg-emerald-500 ring-2 ring-emerald-500/20',
                 )}
               />
               <span>{syncLabel}</span>
@@ -107,10 +111,10 @@ export function TopBar({
           <SelectTrigger
             size="sm"
             aria-label="自动刷新间隔"
-            className="w-[80px] text-xs sm:w-[96px]"
+            className="h-8 w-[76px] rounded-full border-border/85 bg-card px-2.5 text-xs shadow-[0_1px_2px_rgba(67,33,120,0.03)] sm:w-[96px] sm:px-3"
           >
             <span className="flex items-center gap-1.5 truncate">
-              <Timer className="size-3.5 shrink-0 text-muted-foreground" />
+              <Timer className="size-3.5 shrink-0 text-primary/75" />
               <SelectValue />
             </span>
           </SelectTrigger>
@@ -129,7 +133,7 @@ export function TopBar({
           onClick={onRefresh}
           disabled={isRefreshing}
           aria-label="刷新"
-          className="px-2 sm:px-2.5"
+          className="size-8 px-0 text-xs sm:h-8 sm:w-auto sm:px-3.5"
         >
           <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} />
           <span className="hidden sm:inline">刷新</span>
@@ -140,7 +144,7 @@ export function TopBar({
           size="sm"
           onClick={onSignOut}
           aria-label="退出登录"
-          className="px-2 sm:px-2.5"
+          className="size-8 px-0 text-xs text-muted-foreground hover:text-accent-foreground sm:h-8 sm:w-auto sm:px-3"
         >
           <LogOut className="size-3.5" />
           <span className="hidden sm:inline">退出登录</span>
