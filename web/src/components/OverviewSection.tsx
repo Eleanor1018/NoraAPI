@@ -55,41 +55,73 @@ export function OverviewSection({ status }: OverviewSectionProps) {
   const totalHandled = status.completed + status.failed
   const successRate = computeSuccessRate(status.completed, status.failed)
 
+  const cardClass =
+    'gap-3 py-4 transition-all duration-200 hover:border-primary/20 hover:shadow-[0_2px_6px_rgba(67,33,120,0.05),0_12px_28px_-12px_rgba(113,65,198,0.14)] sm:py-5'
+  const iconBoxClass =
+    'flex size-8 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] sm:size-10 sm:rounded-[14px]'
+
   return (
     <section aria-label="核心指标" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-          <CardTitle className="text-sm font-medium">请求队列</CardTitle>
-          <Layers className="size-4 text-muted-foreground" />
+      <Card className={cardClass}>
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
+          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
+            请求队列
+          </CardTitle>
+          <span
+            aria-hidden="true"
+            className={cn(
+              iconBoxClass,
+              queueFull
+                ? 'bg-destructive/12 text-destructive'
+                : 'bg-[#efe7ff] text-[#6d3cc5] dark:bg-primary/20 dark:text-primary',
+            )}
+          >
+            <Layers className="size-4 sm:size-[19px]" />
+          </span>
         </CardHeader>
-        <CardContent>
-          <div className={cn('text-2xl font-bold tabular-nums', queueFull && 'text-destructive')}>
+        <CardContent className="px-3.5 sm:px-5">
+          <div
+            className={cn(
+              'text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]',
+              queueFull && 'text-destructive',
+            )}
+          >
             {formatCount(status.queued)}
-            <span className="text-base font-normal text-muted-foreground">
+            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
               {' '}
               / {formatCount(queueLimit)}
             </span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
             {queueLimit > 0 ? `占用 ${queuePercent}%` : '上限 0'}
           </p>
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-          <CardTitle className="text-sm font-medium">可用并发</CardTitle>
-          <Activity className="size-4 text-muted-foreground" />
+      <Card className={cardClass}>
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
+          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
+            可用并发
+          </CardTitle>
+          <span
+            aria-hidden="true"
+            className={cn(
+              iconBoxClass,
+              'bg-[#eaefff] text-[#4b56c6] dark:bg-indigo-500/20 dark:text-indigo-300',
+            )}
+          >
+            <Activity className="size-4 sm:size-[19px]" />
+          </span>
         </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">
+        <CardContent className="px-3.5 sm:px-5">
+          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
             {formatCount(schedulableCount)}
-            <span className="text-base font-normal text-muted-foreground">
+            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
               {' '}
               / {formatCount(totalCapacity)}
             </span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
             执行中 {formatCount(activeCount)}
             {pausedSeats > 0 ? (
               <span className="text-amber-600 dark:text-amber-400">
@@ -101,20 +133,30 @@ export function OverviewSection({ status }: OverviewSectionProps) {
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-          <CardTitle className="text-sm font-medium">可用后端</CardTitle>
-          <Server className="size-4 text-muted-foreground" />
+      <Card className={cardClass}>
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
+          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
+            可用后端
+          </CardTitle>
+          <span
+            aria-hidden="true"
+            className={cn(
+              iconBoxClass,
+              'bg-[#f6e8f9] text-[#943e8f] dark:bg-fuchsia-500/20 dark:text-fuchsia-300',
+            )}
+          >
+            <Server className="size-4 sm:size-[19px]" />
+          </span>
         </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">
+        <CardContent className="px-3.5 sm:px-5">
+          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
             {formatCount(availableCount)}
-            <span className="text-base font-normal text-muted-foreground">
+            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
               {' '}
               / {formatCount(totalWorkers)}
             </span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
             {apiCount > 0 ? (
               <>
                 {runnerCount > 0 ? `Runner ${formatCount(runnerCount)} · ` : ''}
@@ -136,14 +178,26 @@ export function OverviewSection({ status }: OverviewSectionProps) {
         </CardContent>
       </Card>
 
-      <Card className="gap-2 py-4 max-sm:[&>div]:px-3">
-        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-1">
-          <CardTitle className="text-sm font-medium">已完成请求</CardTitle>
-          <CheckCircle2 className="size-4 text-muted-foreground" />
+      <Card className={cardClass}>
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
+          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
+            已完成请求
+          </CardTitle>
+          <span
+            aria-hidden="true"
+            className={cn(
+              iconBoxClass,
+              'bg-[#e3f5ef] text-[#1d7a66] dark:bg-emerald-500/20 dark:text-emerald-300',
+            )}
+          >
+            <CheckCircle2 className="size-4 sm:size-[19px]" />
+          </span>
         </CardHeader>
-        <CardContent>
-          <div className="text-2xl font-bold tabular-nums">{formatCount(status.completed)}</div>
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+        <CardContent className="px-3.5 sm:px-5">
+          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
+            {formatCount(status.completed)}
+          </div>
+          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
             <span className={cn(status.failed > 0 && 'text-destructive')}>
               失败 {formatCount(status.failed)}
             </span>

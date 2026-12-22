@@ -89,9 +89,12 @@ function FilterSelect({
       <SelectTrigger
         size="sm"
         aria-label={label}
-        className={cn('w-full min-w-0 sm:w-[132px]', className)}
+        className={cn(
+          'h-9 w-full min-w-0 rounded-full px-3 text-xs sm:w-[130px]',
+          className,
+        )}
       >
-        {icon && <ArrowUpDown className="size-3.5 text-muted-foreground" />}
+        {icon && <ArrowUpDown className="size-3.5 shrink-0 text-primary/70" />}
         <SelectValue />
       </SelectTrigger>
       <SelectContent align="end">
@@ -110,7 +113,9 @@ function KindBadge({ kind }: { kind: WorkerKind }) {
     <Badge
       variant="outline"
       className={cn(
-        kind === 'api' && 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+        kind === 'api'
+          ? 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+          : 'border-border/80 bg-muted/60 text-foreground/85',
       )}
     >
       {formatWorkerKind(kind)}
@@ -224,38 +229,40 @@ export function WorkersSection({
   const emptyLabel = workers.length === 0 ? '暂无工作实例' : '无匹配结果'
 
   return (
-    <section aria-label="工作实例列表" className="space-y-3">
+    <section aria-label="工作实例列表" className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold tracking-tight">工作实例</h2>
-          <span className="text-xs text-muted-foreground tabular-nums">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <h2 className="truncate text-base font-semibold tracking-[-0.015em] text-foreground sm:text-[1.0625rem]">
+            工作实例
+          </h2>
+          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums">
             {formatCount(filteredWorkers.length)} / {formatCount(workers.length)}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {hasFilters && (
             <Button
               variant="ghost"
               size="sm"
               onClick={resetFilters}
-              className="h-7 px-2 text-xs text-muted-foreground"
+              className="h-8 px-2.5 text-xs text-muted-foreground hover:text-accent-foreground"
             >
               <X className="size-3.5" />
               重置
             </Button>
           )}
           <Button
-            variant="outline"
+            variant="default"
             size="sm"
             onClick={onOpenAddBackend}
-            className="h-8 gap-1.5 px-2.5 text-xs"
+            className="h-9 gap-1.5 px-3.5 text-xs font-medium sm:px-4"
           >
             <Plus className="size-3.5" />
             添加后端
             {pendingCount > 0 ? (
               <span
                 aria-hidden="true"
-                className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums"
+                className="ml-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary-foreground/20 px-1.5 text-[11px] leading-none font-semibold text-primary-foreground tabular-nums"
               >
                 {formatCount(pendingCount)}
               </span>
@@ -264,11 +271,11 @@ export function WorkersSection({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative w-full lg:max-w-[240px]">
+      <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="relative w-full xl:max-w-[260px]">
           <Search
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             type="text"
@@ -277,7 +284,7 @@ export function WorkersSection({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="搜索实例…"
             aria-label="搜索工作实例"
-            className="h-8 pr-7 pl-8 text-sm"
+            className="h-9 rounded-full pr-8 pl-9 text-sm"
           />
           {searchQuery && (
             <Button
@@ -286,7 +293,7 @@ export function WorkersSection({
               size="icon"
               onClick={() => setSearchQuery('')}
               aria-label="清空搜索"
-              className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2 text-muted-foreground"
+              className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-muted-foreground"
             >
               <X className="size-3.5" />
             </Button>
@@ -345,18 +352,18 @@ export function WorkersSection({
         </div>
       </div>
 
-      <div className="hidden overflow-hidden rounded-md border border-border bg-card md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/50 hover:bg-muted/50">
-              <TableHead className="pl-3">
+            <TableRow className="bg-muted/65 hover:bg-muted/65">
+              <TableHead className="pl-5">
                 <button
                   type="button"
                   onClick={() => setSortBy('id')}
-                  className="inline-flex items-center gap-1 hover:text-foreground"
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
                 >
                   实例
-                  <ArrowUpDown className="size-3 text-muted-foreground" />
+                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
                 </button>
               </TableHead>
               <TableHead>类型</TableHead>
@@ -368,29 +375,29 @@ export function WorkersSection({
                 <button
                   type="button"
                   onClick={() => setSortBy(sortBy === 'completed' ? 'failed' : 'completed')}
-                  className="inline-flex items-center gap-1 hover:text-foreground"
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
                 >
                   完成 / 失败
-                  <ArrowUpDown className="size-3 text-muted-foreground" />
+                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
                 </button>
               </TableHead>
               <TableHead className="text-right">
                 <button
                   type="button"
                   onClick={() => setSortBy('last_seen')}
-                  className="inline-flex items-center gap-1 hover:text-foreground"
+                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
                 >
                   最近活动
-                  <ArrowUpDown className="size-3 text-muted-foreground" />
+                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
                 </button>
               </TableHead>
-              <TableHead className="pr-3 text-right">操作</TableHead>
+              <TableHead className="pr-5 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredWorkers.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={9} className="h-20 text-center text-sm text-muted-foreground">
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
                   {emptyLabel}
                 </TableCell>
               </TableRow>
@@ -403,17 +410,17 @@ export function WorkersSection({
                     onClick={() => onInspectWorker(worker.id)}
                     className={cn(
                       'cursor-pointer',
-                      !worker.healthy && 'bg-destructive/5 hover:bg-destructive/10',
+                      !worker.healthy && 'bg-destructive/[0.04] hover:bg-destructive/[0.08]',
                     )}
                   >
-                    <TableCell className="pl-3">
+                    <TableCell className="pl-5">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           onInspectWorker(worker.id)
                         }}
-                        className="font-mono text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                        className="font-mono text-[13px] font-semibold text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline"
                       >
                         {worker.id}
                       </button>
@@ -427,9 +434,9 @@ export function WorkersSection({
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="space-y-0.5">
+                      <div className="space-y-1">
                         <div className="flex items-center gap-1.5">
-                          <Badge variant="secondary" className="font-mono">
+                          <Badge variant="secondary" className="bg-secondary/80 font-mono text-[11px]">
                             {worker.provider || '—'}
                           </Badge>
                           <span className="font-mono text-xs text-foreground">
@@ -451,7 +458,7 @@ export function WorkersSection({
                       <div
                         className={cn(
                           'font-medium',
-                          worker.busy && 'text-blue-600 dark:text-blue-400',
+                          worker.busy && 'text-indigo-600 dark:text-indigo-400',
                         )}
                       >
                         {formatCount(worker.active)}
@@ -475,13 +482,13 @@ export function WorkersSection({
                     >
                       {formatWorkerLastSeenRelative(worker, nowMs)}
                     </TableCell>
-                    <TableCell className="pr-3 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center justify-end gap-1">
+                    <TableCell className="pr-5 text-right" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => onRequestDrainAction(worker, !worker.draining)}
-                          className="h-7 px-2.5 text-xs"
+                          className="h-8 px-3 text-xs"
                         >
                           {worker.draining ? '恢复' : '排空'}
                         </Button>
@@ -490,7 +497,7 @@ export function WorkersSection({
                           size="icon"
                           onClick={() => onInspectWorker(worker.id)}
                           aria-label={`查看 ${worker.id}`}
-                          className="size-7 text-muted-foreground"
+                          className="size-8 text-muted-foreground hover:text-primary"
                         >
                           <ChevronRight className="size-4" />
                         </Button>
@@ -504,9 +511,9 @@ export function WorkersSection({
         </Table>
       </div>
 
-      <div className="space-y-2 md:hidden">
+      <div className="space-y-3 md:hidden">
         {filteredWorkers.length === 0 ? (
-          <div className="rounded-md border border-border bg-card py-10 text-center text-sm text-muted-foreground">
+          <div className="rounded-2xl border border-border/80 bg-card py-12 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
             {emptyLabel}
           </div>
         ) : (
@@ -516,16 +523,16 @@ export function WorkersSection({
               <div
                 key={worker.id}
                 className={cn(
-                  'space-y-2 rounded-md border border-border bg-card p-3',
-                  !worker.healthy && 'border-destructive/40 bg-destructive/5',
+                  'space-y-3 rounded-2xl border border-border/80 bg-card p-4 shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]',
+                  !worker.healthy && 'border-destructive/35 bg-destructive/[0.04]',
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1.5">
                     <button
                       type="button"
                       onClick={() => onInspectWorker(worker.id)}
-                      className="block max-w-full truncate font-mono text-sm font-medium text-foreground"
+                      className="block max-w-full truncate font-mono text-sm font-semibold text-foreground"
                     >
                       {worker.id}
                     </button>
@@ -538,25 +545,25 @@ export function WorkersSection({
                     {formatWorkerLastSeenRelative(worker, nowMs)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border pt-2 text-xs">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border/65 pt-3 text-xs">
                   <div className="min-w-0">
                     <span className="text-muted-foreground">提供方</span>
-                    <p className="truncate font-mono">{worker.provider || '—'}</p>
+                    <p className="mt-0.5 truncate font-mono">{worker.provider || '—'}</p>
                   </div>
                   <div className="min-w-0">
                     <span className="text-muted-foreground">模型</span>
-                    <p className="truncate font-mono">{worker.model || '—'}</p>
+                    <p className="mt-0.5 truncate font-mono">{worker.model || '—'}</p>
                   </div>
                   <div className="min-w-0">
                     <span className="text-muted-foreground">连接 / 协议</span>
-                    <p className="truncate">
+                    <p className="mt-0.5 truncate">
                       {formatWorkerConnection(worker.connection)} ·{' '}
                       {formatWorkerProtocol(worker.protocol)}
                     </p>
                   </div>
                   <div className="min-w-0 tabular-nums">
                     <span className="text-muted-foreground">并发</span>
-                    <p className="truncate">
+                    <p className="mt-0.5 truncate">
                       <span className="font-medium">{formatCount(worker.active)}</span>
                       <span className="text-muted-foreground">
                         {' '}
@@ -567,21 +574,21 @@ export function WorkersSection({
                   </div>
                   <div className="min-w-0">
                     <span className="text-muted-foreground">席位</span>
-                    <p className="truncate font-mono">{worker.seat || '—'}</p>
+                    <p className="mt-0.5 truncate font-mono">{worker.seat || '—'}</p>
                   </div>
                   <div className="tabular-nums">
                     <span className="text-muted-foreground">完成 / 失败</span>
-                    <p>
+                    <p className="mt-0.5">
                       <RequestCounts completed={worker.completed} failed={worker.failed} />
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center justify-end gap-2 border-t border-border pt-2">
+                <div className="flex items-center justify-end gap-2 border-t border-border/65 pt-2.5">
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => onInspectWorker(worker.id)}
-                    className="h-8 text-xs"
+                    className="h-8 px-3 text-xs"
                   >
                     详情
                   </Button>
@@ -589,7 +596,7 @@ export function WorkersSection({
                     variant="outline"
                     size="sm"
                     onClick={() => onRequestDrainAction(worker, !worker.draining)}
-                    className="h-8 text-xs"
+                    className="h-8 px-3 text-xs"
                   >
                     {worker.draining ? '恢复' : '排空'}
                   </Button>
