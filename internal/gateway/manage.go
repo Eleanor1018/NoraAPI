@@ -94,6 +94,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		s.Keys = append(s.Keys, key)
 		return func() {
 			g.keys[key.Digest] = key.Seat
+			g.keyIDs[key.Digest] = key.ID
 			g.used[key.Digest] = true
 		}, 201
 	})
@@ -119,7 +120,10 @@ func (g *Gateway) revokeKey(w http.ResponseWriter, r *http.Request) {
 				return nil, 204
 			}
 			s.Keys[i].Revoked = true
-			return func() { delete(g.keys, k.Digest) }, 204
+			return func() {
+				delete(g.keys, k.Digest)
+				delete(g.keyIDs, k.Digest)
+			}, 204
 		}
 		return nil, 404
 	})

@@ -18,6 +18,7 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/store"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
@@ -64,6 +65,8 @@ type Gateway struct {
 	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
 	keys     map[auth.Digest]string
+	keyIDs   map[auth.Digest]string
+	history  *telemetry.History
 	backends *backend.Registry
 	pool     *scheduler.Pool
 }
@@ -95,7 +98,12 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{control: control{db: db, used: used}, clients: map[string]http.Handler{}, reverse: map[auth.Digest]reverseRunner{}, admin: auth.Key(admin), keys: map[auth.Digest]string{}, backends: backend.NewRegistry()}
+	g := &Gateway{
+		control: control{db: db, used: used},
+		clients: map[string]http.Handler{}, reverse: map[auth.Digest]reverseRunner{},
+		admin: auth.Key(admin), keys: map[auth.Digest]string{}, keyIDs: map[auth.Digest]string{},
+		backends: backend.NewRegistry(), history: telemetry.NewHistory(telemetry.DefaultHistoryCapacity),
+	}
 	var seats []scheduler.Seat
 	var workers []scheduler.Worker
 	owners := map[string]bool{}
