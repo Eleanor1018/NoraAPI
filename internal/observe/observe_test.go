@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -60,6 +61,19 @@ func feedSplit(obs *observe.Observer, stream string, size int) {
 		}
 		obs.Feed(b[i:end])
 	}
+}
+
+func repeatEmptyObjects(count int) string {
+	if count <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(count * 3)
+	b.WriteString("{}")
+	for i := 1; i < count; i++ {
+		b.WriteString(",{}")
+	}
+	return b.String()
 }
 
 func TestResponsesSSE(t *testing.T) {
@@ -193,7 +207,7 @@ func TestResponsesJSON(t *testing.T) {
 		assertUsage(t, res.Usage, i64(10), i64(0), nil, i64(0))
 	})
 
-	t.Run("JSON 200 without explicit status permitted", func(t *testing.T) {
+	t.Run("JSON 200 without explicit status permitted with real output", func(t *testing.T) {
 		obs := observe.New("responses")
 		obs.JSON([]byte(`{"id":"resp_1","output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}]}`))
 		res := obs.Result()
@@ -286,6 +300,33 @@ func TestChatCompletionsSSEAndJSON(t *testing.T) {
 		}
 	})
 
+	t.Run("DeepSeek insufficient_system_resource and aborted fail", func(t *testing.T) {
+		for _, finish := range []string{"insufficient_system_resource", "aborted"} {
+			obsSSE := observe.New("chat_completions")
+			obsSSE.Feed([]byte(`data: {"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}]}` + "\n\n"))
+			obsSSE.Feed([]byte(`data: {"choices":[{"delta":{},"finish_reason":"` + finish + `"}]}` + "\n\ndata: [DONE]\n\n"))
+			resSSE := obsSSE.Result()
+			if resSSE.Outcome != telemetry.Failed || resSSE.Reason != finish {
+				t.Fatalf("SSE finish=%s: got (%q, %q), want failed/%s", finish, resSSE.Outcome, resSSE.Reason, finish)
+			}
+			assertSafeReason(t, resSSE)
+
+			obsNoDone := observe.New("chat_completions")
+			obsNoDone.Feed([]byte(`data: {"choices":[{"delta":{},"finish_reason":"` + finish + `"}]}` + "\n\n"))
+			resNoDone := obsNoDone.Result()
+			if resNoDone.Outcome != telemetry.Failed || resNoDone.Reason != finish {
+				t.Fatalf("SSE no DONE finish=%s: got (%q, %q), want failed/%s", finish, resNoDone.Outcome, resNoDone.Reason, finish)
+			}
+
+			obsJSON := observe.New("chat_completions")
+			obsJSON.JSON([]byte(`{"choices":[{"finish_reason":"stop"},{"finish_reason":"` + finish + `"}]}`))
+			resJSON := obsJSON.Result()
+			if resJSON.Outcome != telemetry.Failed || resJSON.Reason != finish {
+				t.Fatalf("JSON finish=%s: got (%q, %q), want failed/%s", finish, resJSON.Outcome, resJSON.Reason, finish)
+			}
+		}
+	})
+
 	t.Run("error wins over DONE", func(t *testing.T) {
 		obs := observe.New("chat_completions")
 		obs.Feed([]byte(`data: {"error":{"message":"RATE_LIMIT_SECRET"}}` + "\n\ndata: [DONE]\n\n"))
@@ -296,7 +337,7 @@ func TestChatCompletionsSSEAndJSON(t *testing.T) {
 		assertSafeReason(t, res, "RATE_LIMIT_SECRET")
 	})
 
-	t.Run("JSON without finish_reason permitted except error", func(t *testing.T) {
+	t.Run("JSON without finish_reason permitted with real output except error", func(t *testing.T) {
 		obs := observe.New("chat_completions")
 		obs.JSON([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
 		res := obs.Result()
@@ -468,6 +509,62 @@ func TestGeminiSSEAndJSON(t *testing.T) {
 		assertSafeReason(t, res)
 	})
 
+	t.Run("SSE per-candidate tracking and mixed finished/unfinished", func(t *testing.T) {
+		// Candidate 0 finishes, candidate 1 never finishes -> incomplete.
+		obsMixed := observe.New("gemini")
+		obsMixed.Feed([]byte("data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"a\"}]}},{\"index\":1,\"content\":{\"parts\":[{\"text\":\"b\"}]}}]}\n\n"))
+		obsMixed.Feed([]byte("data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"}]}\n\n"))
+		resMixed := obsMixed.Result()
+		if resMixed.Outcome != telemetry.Incomplete {
+			t.Fatalf("mixed SSE got (%q, %q), want incomplete", resMixed.Outcome, resMixed.Reason)
+		}
+		assertSafeReason(t, resMixed)
+
+		// Both candidates finish across chunks -> completed.
+		obsBoth := observe.New("gemini")
+		obsBoth.Feed([]byte("data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"},{\"index\":1,\"content\":{\"parts\":[{\"text\":\"b\"}]}}]}\n\n"))
+		obsBoth.Feed([]byte("data: {\"candidates\":[{\"index\":1,\"finishReason\":\"STOP\"}]}\n\n"))
+		resBoth := obsBoth.Result()
+		if resBoth.Outcome != telemetry.Completed || resBoth.Reason != "stop" {
+			t.Fatalf("all finished SSE got (%q, %q), want completed/stop", resBoth.Outcome, resBoth.Reason)
+		}
+
+		// Mixed STOP + MAX_TOKENS + unfinished -> incomplete/max_tokens.
+		obsMax := observe.New("gemini")
+		obsMax.Feed([]byte("data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"},{\"index\":1,\"finishReason\":\"MAX_TOKENS\"},{\"index\":2,\"content\":{\"parts\":[{\"text\":\"c\"}]}}]}\n\n"))
+		resMax := obsMax.Result()
+		if resMax.Outcome != telemetry.Incomplete || resMax.Reason != "max_tokens" {
+			t.Fatalf("mixed max_tokens got (%q, %q), want incomplete/max_tokens", resMax.Outcome, resMax.Reason)
+		}
+
+		// Mixed STOP + MALFORMED_FUNCTION_CALL + unfinished -> failed.
+		obsFail := observe.New("gemini")
+		obsFail.Feed([]byte("data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\"},{\"index\":1,\"finishReason\":\"MALFORMED_FUNCTION_CALL\"},{\"index\":2,\"content\":{\"parts\":[{\"text\":\"c\"}]}}]}\n\n"))
+		resFail := obsFail.Result()
+		if resFail.Outcome != telemetry.Failed || resFail.Reason != "malformed_function_call" {
+			t.Fatalf("mixed failed got (%q, %q), want failed/malformed_function_call", resFail.Outcome, resFail.Reason)
+		}
+
+		// Out-of-bounds candidate index stays bounded and cannot falsely complete.
+		for _, badIdx := range []string{"-1", "999999", `"bad"`} {
+			obsOOB := observe.New("gemini")
+			obsOOB.Feed([]byte(`data: {"candidates":[{"index":0,"finishReason":"STOP"},{"index":` + badIdx + `,"finishReason":"STOP"}]}` + "\n\n"))
+			resOOB := obsOOB.Result()
+			if resOOB.Outcome != telemetry.Incomplete {
+				t.Fatalf("index=%s got (%q, %q), want incomplete", badIdx, resOOB.Outcome, resOOB.Reason)
+			}
+			assertSafeReason(t, resOOB)
+		}
+
+		// Out-of-bounds candidate with tool failure still fails.
+		obsOOBFail := observe.New("gemini")
+		obsOOBFail.Feed([]byte(`data: {"candidates":[{"index":999999,"finishReason":"MALFORMED_FUNCTION_CALL"}]}` + "\n\n"))
+		resOOBFail := obsOOBFail.Result()
+		if resOOBFail.Outcome != telemetry.Failed || resOOBFail.Reason != "malformed_function_call" {
+			t.Fatalf("OOB failure got (%q, %q), want failed/malformed_function_call", resOOBFail.Outcome, resOOBFail.Reason)
+		}
+	})
+
 	t.Run("SSE MAX_TOKENS, SAFETY, prompt block, and tool failure", func(t *testing.T) {
 		cases := []struct {
 			payload string
@@ -501,7 +598,7 @@ func TestGeminiSSEAndJSON(t *testing.T) {
 		assertSafeReason(t, res, "GEMINI_INTERNAL_SECRET")
 	})
 
-	t.Run("JSON without finishReason permitted except block or error", func(t *testing.T) {
+	t.Run("JSON without finishReason permitted with content, mixed finished/unfinished is incomplete", func(t *testing.T) {
 		obs := observe.New("gemini")
 		obs.JSON([]byte(`{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":2}}`))
 		res := obs.Result()
@@ -509,6 +606,12 @@ func TestGeminiSSEAndJSON(t *testing.T) {
 			t.Fatalf("outcome = %q, want completed", res.Outcome)
 		}
 		assertUsage(t, res.Usage, i64(4), i64(2), nil, nil)
+
+		obsMixed := observe.New("gemini")
+		obsMixed.JSON([]byte(`{"candidates":[{"index":0,"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"},{"index":1,"content":{"parts":[{"text":"b"}]}}]}`))
+		if resMixed := obsMixed.Result(); resMixed.Outcome != telemetry.Incomplete {
+			t.Fatalf("mixed JSON got (%q, %q), want incomplete", resMixed.Outcome, resMixed.Reason)
+		}
 
 		obsBlock := observe.New("gemini")
 		obsBlock.JSON([]byte(`{"promptFeedback":{"blockReason":"SAFETY"}}`))
@@ -524,6 +627,272 @@ func TestGeminiSSEAndJSON(t *testing.T) {
 		}
 		assertSafeReason(t, resErr, "QUOTA_SECRET")
 	})
+}
+
+func TestLargeArrayAllocationBounds(t *testing.T) {
+	// ~960 KiB of empty objects (~327,000 elements) previously allocated ~280 MiB.
+	emptyItems := repeatEmptyObjects(320_000)
+
+	t.Run("Responses SSE 960 KiB output array stays bounded", func(t *testing.T) {
+		payload := []byte(`event: response.completed` + "\n" +
+			`data: {"type":"response.completed","response":{"status":"completed","output":[` + emptyItems + `]}}` + "\n\n")
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		obs := observe.New("responses")
+		obs.Feed(payload)
+		res := obs.Result()
+		runtime.ReadMemStats(&after)
+
+		if res.Outcome != telemetry.Completed {
+			t.Fatalf("outcome = %q, want completed", res.Outcome)
+		}
+		if obs.HasContent() {
+			t.Fatalf("expected HasContent false for empty output objects")
+		}
+		if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 16<<20 {
+			t.Fatalf("allocated %d bytes for ~960 KiB SSE output array, want <= %d", alloc, 16<<20)
+		}
+	})
+
+	t.Run("Responses JSON 960 KiB output array stays bounded", func(t *testing.T) {
+		payload := []byte(`{"status":"completed","output":[` + emptyItems + `]}`)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		obs := observe.New("responses")
+		obs.JSON(payload)
+		res := obs.Result()
+		runtime.ReadMemStats(&after)
+
+		if res.Outcome != telemetry.Completed {
+			t.Fatalf("outcome = %q, want completed", res.Outcome)
+		}
+		if obs.HasContent() {
+			t.Fatalf("expected HasContent false")
+		}
+		if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 16<<20 {
+			t.Fatalf("allocated %d bytes for ~960 KiB JSON output array, want <= %d", alloc, 16<<20)
+		}
+	})
+
+	t.Run("Chat, Anthropic, and Gemini large arrays stay bounded", func(t *testing.T) {
+		cases := []struct {
+			proto       string
+			body        string
+			wantOutcome string
+		}{
+			{"chat_completions", `{"choices":[` + emptyItems + `]}`, telemetry.Incomplete},
+			{"anthropic", `{"type":"message","stop_reason":"end_turn","content":[` + emptyItems + `]}`, telemetry.Completed},
+			{"gemini", `{"candidates":[{"finishReason":"STOP","content":{"parts":[` + emptyItems + `]}}]}`, telemetry.Completed},
+			{"gemini", `{"candidates":[` + emptyItems + `]}`, telemetry.Incomplete},
+		}
+		for _, tc := range cases {
+			payload := []byte(tc.body)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			obs := observe.New(tc.proto)
+			obs.JSON(payload)
+			res := obs.Result()
+			runtime.ReadMemStats(&after)
+
+			if res.Outcome != tc.wantOutcome {
+				t.Fatalf("%s: outcome = %q, want %q", tc.proto, res.Outcome, tc.wantOutcome)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 16<<20 {
+				t.Fatalf("%s: allocated %d bytes, want <= %d", tc.proto, alloc, 16<<20)
+			}
+		}
+	})
+
+	t.Run("content probe stops at bounded element limit", func(t *testing.T) {
+		tail := `{"type":"message","content":[{"type":"output_text","text":"late"}]}`
+		payload := []byte(`{"status":"completed","output":[` + repeatEmptyObjects(100) + `,` + tail + `]}`)
+		obs := observe.New("responses")
+		obs.JSON(payload)
+		if obs.HasContent() {
+			t.Fatalf("expected content probe to stop before element 100")
+		}
+		if res := obs.Result(); res.Outcome != telemetry.Completed {
+			t.Fatalf("outcome = %q, want completed", res.Outcome)
+		}
+	})
+}
+
+func TestFailurePrecedenceAndMalformedPayloads(t *testing.T) {
+	completedEvent := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+
+	t.Run("response.failed with bad JSON locks failure over later completed", func(t *testing.T) {
+		obs := observe.New("responses")
+		obs.Feed([]byte("event: response.failed\ndata: {bad json\n\n"))
+		obs.Feed([]byte(completedEvent))
+		res := obs.Result()
+		if res.Outcome != telemetry.Failed {
+			t.Fatalf("got (%q, %q), want failed", res.Outcome, res.Reason)
+		}
+		assertSafeReason(t, res)
+	})
+
+	t.Run("response.failed with malformed nested usage locks failure and salvages valid sibling usage", func(t *testing.T) {
+		obs := observe.New("responses")
+		obs.Feed([]byte("event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":12,\"input_tokens_details\":\"bad\"}}}\n\n"))
+		obs.Feed([]byte(completedEvent))
+		res := obs.Result()
+		if res.Outcome != telemetry.Failed {
+			t.Fatalf("got (%q, %q), want failed", res.Outcome, res.Reason)
+		}
+		assertUsage(t, res.Usage, i64(12), nil, nil, nil)
+
+		// Without SSE event header, JSON type response.failed still wins despite malformed usage.
+		obsNoHeader := observe.New("responses")
+		obsNoHeader.Feed([]byte("data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":\"not-an-object\"}}\n\n"))
+		obsNoHeader.Feed([]byte(completedEvent))
+		resNoHeader := obsNoHeader.Result()
+		if resNoHeader.Outcome != telemetry.Failed {
+			t.Fatalf("no-header got (%q, %q), want failed", resNoHeader.Outcome, resNoHeader.Reason)
+		}
+		assertSafeReason(t, resNoHeader)
+	})
+
+	t.Run("response.cancelled and response.incomplete with bad JSON beat later completed", func(t *testing.T) {
+		obsCancel := observe.New("responses")
+		obsCancel.Feed([]byte("event: response.cancelled\ndata: {broken\n\n"))
+		obsCancel.Feed([]byte(completedEvent))
+		if res := obsCancel.Result(); res.Outcome != telemetry.Cancelled {
+			t.Fatalf("cancelled got (%q, %q), want cancelled", res.Outcome, res.Reason)
+		}
+
+		obsInc := observe.New("responses")
+		obsInc.Feed([]byte("event: response.incomplete\ndata: {broken\n\n"))
+		obsInc.Feed([]byte(completedEvent))
+		if res := obsInc.Result(); res.Outcome != telemetry.Incomplete {
+			t.Fatalf("incomplete got (%q, %q), want incomplete", res.Outcome, res.Reason)
+		}
+	})
+
+	t.Run("event error with data DONE fails across all protocols", func(t *testing.T) {
+		cases := []struct {
+			proto  string
+			stream string
+		}{
+			{"responses", "event: error\ndata: [DONE]\n\n" + completedEvent},
+			{"responses", "event: response.failed\ndata: [DONE]\n\n" + completedEvent},
+			{"chat_completions", "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\nevent: error\ndata: [DONE]\n\n"},
+			{"chat_completions", "event: error\ndata: [DONE]\n\ndata: [DONE]\n\n"},
+			{"anthropic", "event: error\ndata: [DONE]\n\ndata: {\"type\":\"message_stop\"}\n\n"},
+			{"gemini", "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\nevent: error\ndata: [DONE]\n\n"},
+		}
+		for _, tc := range cases {
+			obs := observe.New(tc.proto)
+			obs.Feed([]byte(tc.stream))
+			res := obs.Result()
+			if res.Outcome != telemetry.Failed {
+				t.Fatalf("proto=%s stream=%q: got (%q, %q), want failed", tc.proto, tc.stream, res.Outcome, res.Reason)
+			}
+			assertSafeReason(t, res)
+		}
+	})
+}
+
+func TestUsageStaleTotalAndClaudeCacheOnly(t *testing.T) {
+	t.Run("new input or output without total clears stale total", func(t *testing.T) {
+		obsResp := observe.New("responses")
+		obsResp.Feed([]byte("data: {\"type\":\"response.in_progress\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"total_tokens\":15}}}\n\n"))
+		obsResp.Feed([]byte("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":12}}}\n\n"))
+		resResp := obsResp.Result()
+		if resResp.Outcome != telemetry.Completed {
+			t.Fatalf("outcome = %q, want completed", resResp.Outcome)
+		}
+		assertUsage(t, resResp.Usage, i64(10), i64(12), nil, nil)
+
+		obsChat := observe.New("chat_completions")
+		obsChat.Feed([]byte("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n"))
+		obsChat.Feed([]byte("data: {\"choices\":[{\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":9}}\n\ndata: [DONE]\n\n"))
+		assertUsage(t, obsChat.Result().Usage, i64(10), i64(9), nil, nil)
+
+		obsGem := observe.New("gemini")
+		obsGem.Feed([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"a\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"))
+		obsGem.Feed([]byte("data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":8}}\n\n"))
+		assertUsage(t, obsGem.Result().Usage, i64(10), i64(8), nil, nil)
+
+		// Cached-only update keeps prior total intact.
+		obsCached := observe.New("gemini")
+		obsCached.Feed([]byte("data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"))
+		obsCached.Feed([]byte("data: {\"usageMetadata\":{\"cachedContentTokenCount\":4}}\n\n"))
+		assertUsage(t, obsCached.Result().Usage, i64(10), i64(5), i64(15), i64(4))
+
+		// Anthropic message_delta updating output_tokens without total clears stale total.
+		obsAnth := observe.New("anthropic")
+		obsAnth.Feed([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1,\"total_tokens\":11}}}\n\n"))
+		obsAnth.Feed([]byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\ndata: {\"type\":\"message_stop\"}\n\n"))
+		assertUsage(t, obsAnth.Result().Usage, i64(10), i64(20), nil, nil)
+	})
+
+	t.Run("Claude cache-only usage leaves input nil", func(t *testing.T) {
+		obsRead := observe.New("anthropic")
+		obsRead.JSON([]byte(`{"type":"message","stop_reason":"end_turn","usage":{"cache_read_input_tokens":100,"output_tokens":20}}`))
+		assertUsage(t, obsRead.Result().Usage, nil, i64(20), nil, i64(100))
+
+		obsBothCache := observe.New("anthropic")
+		obsBothCache.JSON([]byte(`{"type":"message","stop_reason":"end_turn","usage":{"cache_creation_input_tokens":50,"cache_read_input_tokens":100,"output_tokens":20}}`))
+		assertUsage(t, obsBothCache.Result().Usage, nil, i64(20), nil, i64(100))
+
+		obsSSE := observe.New("anthropic")
+		obsSSE.Feed([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"cache_read_input_tokens\":40,\"output_tokens\":1}}}\n\n"))
+		obsSSE.Feed([]byte("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\ndata: {\"type\":\"message_stop\"}\n\n"))
+		assertUsage(t, obsSSE.Result().Usage, nil, i64(9), nil, i64(40))
+
+		// Explicit input_tokens: 0 is NOT cache-only and sums normally.
+		obsZero := observe.New("anthropic")
+		obsZero.JSON([]byte(`{"type":"message","stop_reason":"end_turn","usage":{"input_tokens":0,"cache_read_input_tokens":100,"output_tokens":20}}`))
+		assertUsage(t, obsZero.Result().Usage, i64(100), i64(20), nil, i64(100))
+	})
+}
+
+func TestEmptyJSONNotCompleted(t *testing.T) {
+	cases := []struct {
+		proto string
+		body  string
+	}{
+		{"responses", `{}`},
+		{"responses", `{"id":"resp_1","output":[]}`},
+		{"chat_completions", `{}`},
+		{"chat_completions", `{"choices":[]}`},
+		{"chat_completions", `{"choices":[{"message":{"role":"assistant","content":""}}]}`},
+		{"anthropic", `{}`},
+		{"anthropic", `{"id":"msg_1","type":"message","content":[]}`},
+		{"gemini", `{}`},
+		{"gemini", `{"candidates":[]}`},
+		{"gemini", `{"candidates":[{}]}`},
+	}
+	for _, tc := range cases {
+		obs := observe.New(tc.proto)
+		obs.JSON([]byte(tc.body))
+		res := obs.Result()
+		if res.Outcome != telemetry.Incomplete {
+			t.Fatalf("proto=%s body=%s: got (%q, %q), want incomplete", tc.proto, tc.body, res.Outcome, res.Reason)
+		}
+		assertSafeReason(t, res)
+	}
+}
+
+func TestSSEMissingBlankLineDiscardedAtEOF(t *testing.T) {
+	cases := []struct {
+		proto  string
+		stream string
+	}{
+		{"responses", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n"},
+		{"chat_completions", "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n"},
+		{"anthropic", "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}"},
+		{"gemini", "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n"},
+	}
+	for _, tc := range cases {
+		obs := observe.New(tc.proto)
+		obs.Feed([]byte(tc.stream))
+		res := obs.Result()
+		if res.Outcome != telemetry.Incomplete {
+			t.Fatalf("proto=%s: got (%q, %q), want incomplete when final blank line missing", tc.proto, res.Outcome, res.Reason)
+		}
+		assertSafeReason(t, res)
+	}
 }
 
 func TestUsageEdgeCasesAndSafety(t *testing.T) {

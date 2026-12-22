@@ -106,16 +106,16 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 	t.Run("single oversized line recovers", func(t *testing.T) {
 		var p sseParser
 		var got []capturedEvent
-		oversized := 0
+		var oversizedEvents []string
 		big := "event: big\ndata: " + strings.Repeat("a", maxSSEEventBytes+256) + "\r\n\r\n"
 		next := "event: small\ndata: ok\r\n\r\n"
 		p.feed([]byte(big+next), func(name string, data []byte) {
 			got = append(got, capturedEvent{name: name, data: string(data)})
-		}, func(string) {
-			oversized++
+		}, func(name string) {
+			oversizedEvents = append(oversizedEvents, name)
 		})
-		if oversized != 1 {
-			t.Fatalf("oversized = %d, want 1", oversized)
+		if len(oversizedEvents) != 1 || oversizedEvents[0] != "big" {
+			t.Fatalf("oversizedEvents = %+v, want [big]", oversizedEvents)
 		}
 		if len(got) != 1 || got[0].name != "small" || got[0].data != "ok" {
 			t.Fatalf("got = %+v, want recovered small event", got)
@@ -164,23 +164,42 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 			t.Fatalf("expected HasContent to be true")
 		}
 	})
+
+	t.Run("oversized failure event locks precedence over later completion", func(t *testing.T) {
+		obs := New(protocolResponses)
+		obs.Feed([]byte("event: response.failed\ndata: " + strings.Repeat("z", maxSSEEventBytes+100) + "\n\n"))
+		obs.Feed([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))
+		res := obs.Result()
+		if res.Outcome != telemetry.Failed || res.Reason != reasonResponseFailed {
+			t.Fatalf("got (%q, %q), want (%q, %q)", res.Outcome, res.Reason, telemetry.Failed, reasonResponseFailed)
+		}
+	})
 }
 
 func TestSSEParserEOFHandling(t *testing.T) {
-	t.Run("discard unterminated DONE at EOF", func(t *testing.T) {
+	t.Run("missing blank line discards pending DONE idempotently", func(t *testing.T) {
 		obs := New(protocolChatCompletions)
 		obs.Feed([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n"))
 		res1 := obs.Result()
 		res2 := obs.Result()
 		if res1.Outcome != telemetry.Incomplete || res1.Reason != reasonMissingTerminal {
-			t.Fatalf("res1 = %+v, want missing terminal", res1)
+			t.Fatalf("res1 = %+v, want incomplete/missing_terminal", res1)
 		}
 		if res2.Outcome != res1.Outcome || res2.Reason != res1.Reason {
 			t.Fatalf("Result not idempotent: res1=%+v res2=%+v", res1, res2)
 		}
 	})
 
-	t.Run("truncated JSON at EOF is incomplete", func(t *testing.T) {
+	t.Run("missing blank line discards pending response.completed", func(t *testing.T) {
+		obs := New(protocolResponses)
+		obs.Feed([]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n"))
+		res := obs.Result()
+		if res.Outcome != telemetry.Incomplete || res.Reason != reasonMissingTerminal {
+			t.Fatalf("got (%q, %q), want (%q, %q)", res.Outcome, res.Reason, telemetry.Incomplete, reasonMissingTerminal)
+		}
+	})
+
+	t.Run("truncated JSON at EOF without blank line is discarded", func(t *testing.T) {
 		obs := New(protocolResponses)
 		obs.Feed([]byte(`data: {"type":"response.completed","response":{"status":"comp`))
 		res := obs.Result()
