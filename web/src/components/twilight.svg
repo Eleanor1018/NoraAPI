@@ -68,7 +68,7 @@
     <use href="#grove" transform="translate(823 579) scale(-.95 .99)"/>
     <use href="#grove" transform="translate(723 635) scale(-.53 .59)"/>
     <use href="#grove" transform="translate(665 632) scale(-.34 .31)"/>
-    <path d="M0 532Q90 552 160 589T261 655H0ZM820 537Q742 545 687 589T598 653H820Z"/>
+    <path d="M0 532Q90 552 165 579T243 625L289 652H0ZM820 531Q732 563 684 574T614 622L575 652H820Z"/>
   </g>
   <g transform="translate(507 727)">
     <path fill="#fff8ff" d="M0-67v60h-33Q-14-34 0-67M5-48 23-7H5Z"/>
@@ -76,17 +76,17 @@
     <path fill="#ebcfef" opacity=".68" d="M-26 10H20l-23 4 15 4-25 1 14 5-15 5 7-1 4 23 5-20-4-8 10-2-14-5z"/>
   </g>
   <g fill="#322379">
-    <use href="#grove" transform="translate(0 674) scale(1.17)"/>
+    <use href="#grove" transform="translate(0 684) scale(1.17)"/>
     <use href="#grove" transform="translate(112 710) scale(.87)"/>
     <use href="#grove" transform="translate(206 708) scale(.4)"/>
     <use href="#grove" transform="translate(832 691) scale(-1.14 1.27)"/>
     <use href="#grove" transform="translate(699 684) scale(-.56 .73)"/>
-    <path d="M0 579Q89 612 155 642T225 698Q235 718 294 746H0ZM820 572Q728 615 676 648T610 714L554 744H820Z"/>
+    <path d="M0 579Q89 612 154 642C192 680 234 671 259 694Q268 722 321 738L285 743H0ZM820 572Q728 605 676 635T615 674Q592 715 555 733L521 741H820Z"/>
   </g>
   <g fill="#271967">
-    <use href="#grove" transform="translate(4 792) scale(1.57 1.85)"/>
-    <use href="#grove" transform="translate(164 802) scale(.87)"/>
-    <use href="#grove" transform="translate(811 734) scale(-1.15 1.5)"/>
-    <path fill="url(#shore)" d="M0 700Q103 746 158 750T273 799Q319 839 383 856L479 891Q580 830 634 793T740 730T820 685V960H0Z"/>
+    <use href="#grove" transform="translate(4 777) scale(1.57 1.85)"/>
+    <use href="#grove" transform="translate(164 800) scale(.87)"/>
+    <use href="#grove" transform="translate(819 735) scale(-1.15 1.5)"/>
+    <path fill="url(#shore)" d="M0 700Q102 734 165 745T275 787Q319 839 383 856L479 891Q580 830 634 784T740 714T820 673V960H0Z"/>
   </g>
 </svg>

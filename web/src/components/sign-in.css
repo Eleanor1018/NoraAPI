@@ -4,12 +4,12 @@
   --si-field-border: #dfd8ec;
   --si-field-border-hover: #c3b4e1;
   --si-field-icon: #7d7393;
-  --si-label: #736989;
+  --si-label: #6d6382;
   --si-label-filled: #6d6382;
   --si-primary-top: #7b4ad1;
   --si-primary-bottom: #6a39bf;
-  --si-primary-disabled-top: #8d65d4;
-  --si-primary-disabled-bottom: #8057ca;
+  --si-primary-disabled-top: #865bd2;
+  --si-primary-disabled-bottom: #7848c5;
   --si-notice-bg: #f1e9fe;
   --si-notice-border: #e1d2fb;
   --si-notice-fg: #472185;
@@ -68,7 +68,7 @@
   position: relative;
   width: 100%;
   max-width: 460px;
-  height: clamp(192px, 26svh, 256px);
+  height: clamp(184px, min(41svh, 85vw), 376px);
   margin: 0 auto;
   border-radius: 24px;
   overflow: hidden;
@@ -97,7 +97,7 @@
   height: 100%;
   display: block;
   object-fit: cover;
-  object-position: 56% 59%;
+  object-position: 56% 60%;
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -109,7 +109,7 @@
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
-  padding: clamp(28px, 4.5svh, 44px) 24px 32px;
+  padding: clamp(28px, 6svh, 54px) 24px 32px;
 }
 
 .si-shell {
