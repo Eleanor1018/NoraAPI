@@ -32,7 +32,9 @@ npm run build --prefix web
 go run ./cmd/demo
 ```
 
-打开 [本地管理台](http://127.0.0.1:8181/admin/)，输入终端输出的 Operator 值。将终端输出的 Client 值设为 NORA_DEMO_CLIENT 后测试 SSE。两个实例共用一个并发名额。可以排空其中一个实例，再发请求观察调度结果。
+要用邮箱和密码登录，可先[设置本地管理员账号](docs/control-plane.md#设置管理员账号)，再启动演示程序。账号模式下终端不会输出演示令牌。
+
+默认演示模式下，打开 [本地管理台](http://127.0.0.1:8181/admin/)，输入终端输出的 Operator 值。将终端输出的 Client 值设为 NORA_DEMO_CLIENT 后测试 SSE。两个实例共用一个并发名额。可以排空其中一个实例，再发请求观察调度结果。
 
 ```sh
 curl -N http://127.0.0.1:8181/v1/responses \
@@ -66,7 +68,7 @@ flowchart LR
   B -->|HTTP 或反向连接| R[Runner + 官方 CLI]
   B -->|上游 Key| A[兼容模型 API]
   R --> U[官方服务]
-  O[管理台] -->|独立运维令牌| G
+  O[管理台] -->|管理会话或运维令牌| G
   G -->|控制配置与脱敏日志| D[(SQLite / PostgreSQL)]
 ```
 

@@ -1,6 +1,26 @@
 # 管理接口
 
-管理台位于 `/admin/`。请求 `/admin/api/` 时使用独立运维令牌 `Authorization: Bearer <operator-token>`。运维令牌不能访问模型。平台 Key、Runner Token、上游 Key、目标地址和会话正文不会出现在状态接口。
+管理台位于 `/admin/`。网页可以使用本地管理员账号登录。管理脚本继续通过 `Authorization: Bearer <operator-token>` 访问管理接口。两种凭据均不能访问模型。平台 Key、Runner Token、上游 Key、目标地址和会话正文不会出现在状态接口。
+
+## 设置管理员账号
+
+在仓库根目录运行以下命令。按提示输入邮箱和密码，密码输入时不会回显。邮箱仅作本机账号名，无需连接邮箱服务。
+
+```sh
+mkdir -p -m 700 "$HOME/.config/nora"
+export NORA_ADMIN_ACCOUNT_FILE="$HOME/.config/nora/admin.json"
+go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
+```
+
+用同一环境启动 Gateway 或演示程序。此后启动只需设置 `NORA_ADMIN_ACCOUNT_FILE`，无需重新初始化。容器部署时将文件只读挂载给网关，并将该变量设为容器内路径。文件内保存账号和加盐的 Argon2id 密码哈希，初始化工具不会覆盖已有文件。更换密码时生成新文件，切换路径并重启网关。启用此设置后，读取或解析失败会阻止启动。未设置时，网页沿用运维令牌登录。远程登录请使用 HTTPS 或 SSH 隧道。
+
+| 操作 | 接口 | 行为 |
+| --- | --- | --- |
+| 读取登录方式 | `GET /admin/api/auth` | 仅返回 `mode`，值为 `account` 或 `token` |
+| 登录 | `POST /admin/api/login` | 账号模式下提交含 `account` 和 `password` 的 JSON。成功返回临时 `token`，错误返回 401，尝试过于频繁返回 429 |
+| 退出 | `POST /admin/api/logout` | 以临时 Bearer 会话调用，成功返回 204 并撤销该会话 |
+
+网页只在内存中保存会话，刷新后需要重新登录。每个网关进程最多保留 32 个会话，超出时淘汰最早的会话。会话最长有效 8 小时，重启后全部失效。多副本部署时，管理台请求需保持在同一实例。请勿记录登录请求体或响应。
 
 ## 从空网关开始
 
@@ -91,7 +111,7 @@ curl -fsSG http://127.0.0.1:8080/admin/api/requests \
   --data-urlencode "request_id=$REQUEST_ID"
 ```
 
-也可以去掉 `request_id`，按席位等条件查询。接口只接受运维令牌。日志不保存密钥明文、摘要、原始会话 ID、上游地址、请求正文、生成内容、工具参数或原始报错。
+也可以去掉 `request_id`，按席位等条件查询。接口要求管理员权限。日志不保存密钥明文、摘要、原始会话 ID、上游地址、请求正文、生成内容、工具参数或原始报错。
 
 | 查询参数 | 规则 |
 | --- | --- |
