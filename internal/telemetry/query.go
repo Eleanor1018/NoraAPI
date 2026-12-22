@@ -1,0 +1,273 @@
+package telemetry
+
+import (
+	"cmp"
+	"math"
+	"math/bits"
+	"slices"
+	"time"
+)
+
+const (
+	defaultQueryLimit = 25
+	maxQueryLimit     = 100
+)
+
+// Filter selects records for History.Query. Zero-valued fields are ignored.
+type Filter struct {
+	Seat      string
+	Model     string
+	Backend   string
+	Protocol  string
+	Outcome   string
+	RequestID string
+	KeyID     string
+	Since     time.Time
+	Until     time.Time
+	Limit     int
+	Offset    int
+}
+
+// Page holds paginated records alongside summaries across all matching records.
+type Page struct {
+	Items   []Record       `json:"items"`
+	Total   int            `json:"total"`
+	Summary Summary        `json:"summary"`
+	ByModel []ModelSummary `json:"by_model"`
+}
+
+// Summary aggregates counts, reported token sums, and mean latencies.
+type Summary struct {
+	Requests      int    `json:"requests"`
+	Completed     int    `json:"completed"`
+	Failed        int    `json:"failed"`
+	Incomplete    int    `json:"incomplete"`
+	Cancelled     int    `json:"cancelled"`
+	Rejected      int    `json:"rejected"`
+	KnownUsage    int    `json:"known_usage"`
+	InputTokens   int64  `json:"input_tokens"`
+	OutputTokens  int64  `json:"output_tokens"`
+	CachedTokens  int64  `json:"cached_tokens"`
+	TotalTokens   int64  `json:"total_tokens"`
+	AvgDurationMS int64  `json:"avg_duration_ms"`
+	AvgFirstMS    *int64 `json:"avg_first_ms"`
+}
+
+// ModelSummary flattens Summary fields alongside the public model name.
+type ModelSummary struct {
+	Model string `json:"model"`
+	Summary
+}
+
+func emptyPage() Page {
+	return Page{
+		Items:   []Record{},
+		ByModel: []ModelSummary{},
+	}
+}
+
+func clampLimit(limit int) int {
+	if limit <= 0 {
+		return defaultQueryLimit
+	}
+	if limit > maxQueryLimit {
+		return maxQueryLimit
+	}
+	return limit
+}
+
+// queryRecords scans records in reverse (newest inserted first), returning
+// paginated items and aggregates across all matching records.
+func queryRecords(records []Record, f Filter) Page {
+	if len(records) == 0 {
+		return emptyPage()
+	}
+
+	limit := clampLimit(f.Limit)
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	capItems := 0
+	if offset < len(records) {
+		capItems = min(limit, len(records)-offset)
+	}
+	items := make([]Record, 0, capItems)
+
+	var overall summaryAcc
+	byModelAcc := make(map[string]*summaryAcc)
+
+	matched := 0
+	for i := len(records) - 1; i >= 0; i-- {
+		r := &records[i]
+		if !matchesFilter(r, &f) {
+			continue
+		}
+		if matched >= offset && len(items) < limit {
+			items = append(items, cloneRecord(*r))
+		}
+		matched++
+
+		overall.add(r)
+		mAcc := byModelAcc[r.Model]
+		if mAcc == nil {
+			mAcc = &summaryAcc{}
+			byModelAcc[r.Model] = mAcc
+		}
+		mAcc.add(r)
+	}
+
+	byModel := make([]ModelSummary, 0, len(byModelAcc))
+	for model, acc := range byModelAcc {
+		byModel = append(byModel, ModelSummary{
+			Model:   model,
+			Summary: acc.finish(),
+		})
+	}
+	slices.SortFunc(byModel, func(a, b ModelSummary) int {
+		if a.Requests != b.Requests {
+			return cmp.Compare(b.Requests, a.Requests)
+		}
+		return cmp.Compare(a.Model, b.Model)
+	})
+
+	summary := overall.finish()
+	return Page{
+		Items:   items,
+		Total:   summary.Requests,
+		Summary: summary,
+		ByModel: byModel,
+	}
+}
+
+func matchesFilter(r *Record, f *Filter) bool {
+	if f.Seat != "" && r.Seat != f.Seat {
+		return false
+	}
+	if f.Model != "" && r.Model != f.Model {
+		return false
+	}
+	if f.Backend != "" && r.Backend != f.Backend {
+		return false
+	}
+	if f.Protocol != "" && r.Protocol != f.Protocol {
+		return false
+	}
+	if f.Outcome != "" && r.Outcome != f.Outcome {
+		return false
+	}
+	if f.RequestID != "" && r.ID != f.RequestID {
+		return false
+	}
+	if f.KeyID != "" && r.KeyID != f.KeyID {
+		return false
+	}
+	if !f.Since.IsZero() && r.StartedAt.Before(f.Since) {
+		return false
+	}
+	if !f.Until.IsZero() && !r.StartedAt.Before(f.Until) {
+		return false
+	}
+	return true
+}
+
+type summaryAcc struct {
+	summary    Summary
+	durSum     sum128
+	firstSum   sum128
+	firstCount int
+}
+
+func (a *summaryAcc) add(r *Record) {
+	a.summary.Requests++
+	switch r.Outcome {
+	case Completed:
+		a.summary.Completed++
+	case Failed:
+		a.summary.Failed++
+	case Incomplete:
+		a.summary.Incomplete++
+	case Cancelled:
+		a.summary.Cancelled++
+	case Rejected:
+		a.summary.Rejected++
+	}
+
+	if r.Usage.Input != nil {
+		a.summary.InputTokens = addInt64Saturating(a.summary.InputTokens, *r.Usage.Input)
+	}
+	if r.Usage.Output != nil {
+		a.summary.OutputTokens = addInt64Saturating(a.summary.OutputTokens, *r.Usage.Output)
+	}
+	if r.Usage.Cached != nil {
+		a.summary.CachedTokens = addInt64Saturating(a.summary.CachedTokens, *r.Usage.Cached)
+	}
+	if r.Usage.Total != nil {
+		a.summary.KnownUsage++
+		a.summary.TotalTokens = addInt64Saturating(a.summary.TotalTokens, *r.Usage.Total)
+	}
+
+	a.durSum.add(r.DurationMS)
+	if r.FirstMS != nil {
+		a.firstSum.add(*r.FirstMS)
+		a.firstCount++
+	}
+}
+
+func (a *summaryAcc) finish() Summary {
+	s := a.summary
+	if s.Requests > 0 {
+		s.AvgDurationMS = a.durSum.avg(s.Requests)
+	}
+	if a.firstCount > 0 {
+		v := a.firstSum.avg(a.firstCount)
+		s.AvgFirstMS = &v
+	}
+	return s
+}
+
+func addInt64Saturating(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+// sum128 accumulates signed int64 values in two's complement 128-bit arithmetic
+// so averages never overflow regardless of int64 input magnitude.
+type sum128 struct {
+	hi uint64
+	lo uint64
+}
+
+func (s *sum128) add(v int64) {
+	var carry uint64
+	s.lo, carry = bits.Add64(s.lo, uint64(v), 0)
+	var sign uint64
+	if v < 0 {
+		sign = ^uint64(0)
+	}
+	s.hi, _ = bits.Add64(s.hi, sign, carry)
+}
+
+func (s sum128) avg(n int) int64 {
+	if n <= 0 {
+		return 0
+	}
+	neg := int64(s.hi) < 0
+	hi, lo := s.hi, s.lo
+	if neg {
+		var carry uint64
+		lo, carry = bits.Add64(^lo, 1, 0)
+		hi, _ = bits.Add64(^hi, 0, carry)
+	}
+	q, _ := bits.Div64(hi, lo, uint64(n))
+	if neg {
+		return -int64(q)
+	}
+	return int64(q)
+}
