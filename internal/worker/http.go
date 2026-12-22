@@ -270,15 +270,13 @@ func forwardEvent(ev turn.Event, emit turn.Emit) error {
 	}
 	usage := telemetry.NormalizeUsage(ev.Usage, false)
 	ev.Usage = nil
-	if ev.KeepAlive || ev.Delta != "" || ev.Call != nil {
-		if err := emit(ev); err != nil {
-			return err
-		}
-	}
 	if usage != nil {
 		if err := emit(turn.Event{Usage: usage}); err != nil {
 			return err
 		}
+	}
+	if ev.KeepAlive || ev.Delta != "" || ev.Call != nil {
+		return emit(ev)
 	}
 	return nil
 }

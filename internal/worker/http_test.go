@@ -257,8 +257,8 @@ func TestUsageForwarding(t *testing.T) {
 		}
 		want1 := &telemetry.Usage{Input: i64(10), Output: i64(5), Total: i64(15)}
 		want2 := &telemetry.Usage{Input: i64(10), Output: i64(5)}
-		if len(events) != 3 || events[0].Delta != "hi" || events[0].Usage != nil ||
-			events[1].Delta != "" || !sameUsage(events[1].Usage, want1) ||
+		if len(events) != 3 || events[1].Delta != "hi" || events[1].Usage != nil ||
+			events[0].Delta != "" || !sameUsage(events[0].Usage, want1) ||
 			events[2].Delta != "" || !sameUsage(events[2].Usage, want2) {
 			t.Fatalf("unexpected events: %+v", events)
 		}
