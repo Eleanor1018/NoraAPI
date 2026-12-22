@@ -57,11 +57,11 @@ func main() {
 		}
 		if req.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: "+`{"id":"demo","object":"chat.completion.chunk","model":"demo-chat","choices":[{"index":0,"delta":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			fmt.Fprint(w, "data: "+`{"id":"demo","object":"chat.completion.chunk","model":"demo-chat","choices":[{"index":0,"delta":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":4,"total_tokens":15}}`+"\n\ndata: [DONE]\n\n")
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"id":"demo","object":"chat.completion","model":"demo-chat","choices":[{"index":0,"message":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}]}`)
+		fmt.Fprint(w, `{"id":"demo","object":"chat.completion","model":"demo-chat","choices":[{"index":0,"message":{"role":"assistant","content":"NoraAPI offline demo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":4,"total_tokens":15}}`)
 	}))
 	defer api.Close()
 	g, err := gateway.Load(strings.NewReader(`{"admin_env":"DEMO_OPERATOR","queue_limit":8,"wait_seconds":10,
