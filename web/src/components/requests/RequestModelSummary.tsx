@@ -48,7 +48,7 @@ export function RequestModelSummary({
 }: RequestModelSummaryProps) {
   if (models.length === 0) {
     return (
-      <div className="rounded-md border border-border bg-card py-10 text-center text-sm text-muted-foreground">
+      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
         {emptyLabel}
       </div>
     )
@@ -56,10 +56,10 @@ export function RequestModelSummary({
 
   return (
     <>
-      <div className="hidden overflow-hidden rounded-md border border-border bg-card md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
         <Table className="text-xs">
           <TableHeader>
-            <TableRow className="bg-muted/50 hover:bg-muted/50">
+            <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="h-9 pl-3">模型</TableHead>
               <TableHead className="h-9 text-right">请求数</TableHead>
               <TableHead className="h-9 text-right">已完成</TableHead>
@@ -105,7 +105,7 @@ export function RequestModelSummary({
         </Table>
       </div>
 
-      <div className="space-y-2 md:hidden">
+      <div className="space-y-2.5 md:hidden">
         {models.map((item) => {
           const tokens = getSummaryTokens(item)
           const fields = [
@@ -120,7 +120,7 @@ export function RequestModelSummary({
           return (
             <div
               key={item.model}
-              className="space-y-2 rounded-md border border-border bg-card p-3 text-xs"
+              className="space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]"
             >
               <div className="flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">

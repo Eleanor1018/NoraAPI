@@ -167,10 +167,10 @@ export function SeatsSection({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-md border border-border bg-card">
+      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/50 hover:bg-muted/50">
+            <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="pl-3">席位</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">并发</TableHead>

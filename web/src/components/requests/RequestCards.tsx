@@ -25,19 +25,19 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
 export function RequestCards({ records, keyNames, emptyLabel, onInspect }: RequestCardsProps) {
   if (records.length === 0) {
     return (
-      <div className="rounded-md border border-border bg-card py-10 text-center text-sm text-muted-foreground md:hidden">
+      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:hidden">
         {emptyLabel}
       </div>
     )
   }
 
   return (
-    <div className="space-y-2 md:hidden">
+    <div className="space-y-2.5 md:hidden">
       {records.map((record) => (
         <div
           key={record.id}
           onClick={() => onInspect(record)}
-          className="cursor-pointer space-y-2 rounded-md border border-border bg-card p-3"
+          className="cursor-pointer space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">

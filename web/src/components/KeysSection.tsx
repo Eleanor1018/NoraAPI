@@ -245,10 +245,10 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
         </Button>
       </div>
 
-      <div className="hidden overflow-hidden rounded-md border border-border bg-card md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/50 hover:bg-muted/50">
+            <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="pl-3">名称</TableHead>
               <TableHead>ID</TableHead>
               <TableHead>席位</TableHead>
@@ -303,9 +303,9 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
         </Table>
       </div>
 
-      <div className="space-y-2 md:hidden">
+      <div className="space-y-2.5 md:hidden">
         {sortedKeys.length === 0 ? (
-          <div className="rounded-md border border-border bg-card py-10 text-center text-sm text-muted-foreground">
+          <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
             暂无密钥
           </div>
         ) : (
@@ -313,7 +313,7 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
             <div
               key={item.id}
               className={cn(
-                'space-y-2 rounded-md border border-border bg-card p-3',
+                'space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]',
                 item.revoked && 'opacity-65',
               )}
             >
