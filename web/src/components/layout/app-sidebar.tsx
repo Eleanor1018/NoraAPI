@@ -148,7 +148,7 @@ export function AppSidebar({
                     {item.alert ? (
                       <span
                         aria-hidden="true"
-                        className="absolute top-2 right-2 hidden size-1.5 rounded-full bg-amber-500 group-data-[collapsible=icon]:block"
+                        className="absolute top-2 right-2.5 hidden size-1.5 rounded-full bg-amber-500 group-data-[collapsible=icon]:block"
                       />
                     ) : null}
                   </SidebarMenuButton>
