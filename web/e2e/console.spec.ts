@@ -391,3 +391,120 @@ test('add native API backends on mobile', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   }
 })
+
+for (const [device, width, height] of [
+  ['desktop', 1440, 960],
+  ['mobile', 390, 844],
+] as const) {
+  test(`request log on ${device}`, async ({ page, request }) => {
+    const admin = { headers: { Authorization: `Bearer ${token}` } }
+    const keyName = device === 'desktop' ? '开发工作站' : '移动端'
+    const created = await request.post('/admin/api/keys', {
+      ...admin,
+      data: { seat: 'demo-seat', name: keyName },
+    })
+    expect(created.status()).toBe(201)
+    const { id, key }: { id: string; key: string } = await created.json()
+    try {
+      const headers = { Authorization: `Bearer ${key}` }
+      const models = await request.get('/v1/models', { headers })
+      expect(models.status()).toBe(200)
+      const { data }: { data: { id: string }[] } = await models.json()
+      if (!data.some((model) => model.id === 'demo-chat')) {
+        const activated = await request.post('/admin/api/workers/demo-api/activate', admin)
+        expect(activated.status()).toBe(204)
+      }
+
+      const prompt = `private-prompt-${id}`
+      const assertRedacted = (text: string) => {
+        const secrets = [token!, key, prompt, 'offline demo', 'Bearer ', 'nora_']
+        expect(secrets.some((secret) => text.includes(secret)), 'sensitive data in log').toBe(false)
+      }
+      const infer = async (path: string, body: object, terminal: string) => {
+        const result = await request.post(path, { headers, data: { ...body, stream: true } })
+        expect(result.status()).toBe(200)
+        expect(result.headers()['content-type']).toContain('text/event-stream')
+        expect(await result.text()).toContain(terminal)
+        const requestId = result.headers()['x-request-id']
+        expect(requestId).toBeTruthy()
+        return requestId
+      }
+      const runnerId = await infer(
+        '/v1/responses',
+        { model: 'demo', input: prompt },
+        'response.completed',
+      )
+      const apiId = await infer(
+        '/v1/chat/completions',
+        { model: 'demo-chat', messages: [{ role: 'user', content: prompt }] },
+        'data: [DONE]',
+      )
+      expect(apiId).not.toBe(runnerId)
+
+      await page.setViewportSize({ width, height })
+      await page.goto('/admin/')
+      await page.getByPlaceholder('运维令牌').fill(token!)
+      await page.getByRole('button', { name: '连接控制台' }).click()
+      if (device === 'mobile') await page.getByRole('button', { name: '切换侧栏' }).click()
+      await page.getByRole('button', { name: '使用日志', exact: true }).click()
+      await expect(page).toHaveURL(/#\/requests$/)
+      const log = page.getByRole('region', { name: '使用日志' })
+      const filter = log.getByLabel('请求 ID 筛选')
+      const sheet = page.getByRole('dialog', { name: '请求详情' })
+      const checkWidth = async () => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+      for (const requestId of [runnerId, apiId]) {
+        await expect(log.getByText(requestId, { exact: true }).filter({ visible: true })).toBeVisible()
+      }
+      await checkWidth()
+      assertRedacted(await page.content())
+      if (process.env.SNAPSHOT_DIR) {
+        await page.screenshot({
+          path: `${process.env.SNAPSHOT_DIR}/requests-${device}.png`,
+          fullPage: true,
+          animations: 'disabled',
+        })
+      }
+
+      for (const [requestId, model, protocol, backend, usage] of [
+        [runnerId, 'demo', 'Responses', /^demo-codex-\d+$/, ['—', '—', '—']],
+        [apiId, 'demo-chat', 'Chat Completions', 'demo-api', ['11', '4', '15']],
+      ] as const) {
+        const filtered = page.waitForResponse((res) => {
+          const url = new URL(res.url())
+          return url.pathname === '/admin/api/requests' && url.searchParams.get('request_id') === requestId
+        })
+        await filter.fill(requestId)
+        const result = await filtered
+        expect(result.status()).toBe(200)
+        assertRedacted(await result.text())
+        await expect(log.getByText(/^1 条 · 容量/)).toBeVisible()
+        await expect(log.getByText(requestId, { exact: true }).filter({ visible: true })).toBeVisible()
+        await expect(log.getByText(`已知用量 ${requestId === apiId ? 1 : 0} / 1`)).toBeVisible()
+        await checkWidth()
+        const name = device === 'mobile' ? '详情' : `查看请求 ${requestId}`
+        await log.getByRole('button', { name, exact: true }).click()
+        await expect(sheet).toBeVisible()
+        await expect(sheet).toContainText(requestId)
+        await expect(sheet.getByText('已完成', { exact: true })).toBeVisible()
+        for (const [label, value] of [
+          ['模型', model], ['协议', protocol], ['响应方式', '流式'], ['后端', backend],
+          ['席位', 'demo-seat'], ['密钥', keyName], ['密钥 ID', id], ['HTTP 状态', '200'],
+          ['输入', usage[0]], ['输出', usage[1]], ['总量', usage[2]],
+        ] as const) {
+          const row = sheet.locator('dl > div').filter({ has: page.getByText(label, { exact: true }) })
+          await expect(row.locator('dd')).toHaveText(value)
+        }
+        assertRedacted(await page.content())
+        expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await checkWidth()
+        await page.keyboard.press('Escape')
+        await expect(sheet).toBeHidden()
+      }
+    } finally {
+      const revoked = await request.delete(`/admin/api/keys/${id}`, admin)
+      expect(revoked.status()).toBe(204)
+    }
+  })
+}
