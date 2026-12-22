@@ -67,6 +67,7 @@ type Gateway struct {
 	keys     map[auth.Digest]string
 	keyIDs   map[auth.Digest]string
 	history  *telemetry.History
+	logMu    sync.Mutex
 	backends *backend.Registry
 	pool     *scheduler.Pool
 }
@@ -146,6 +147,17 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	g.pool = scheduler.New(seats, workers, cfg.QueueLimit, time.Duration(cfg.WaitSeconds)*time.Second)
 	if err := g.restore(data, owners); err != nil {
 		return nil, err
+	}
+	if db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		rows, err := db.ReadRequests(ctx)
+		if err != nil {
+			return nil, errors.New("cannot restore request history")
+		}
+		for _, rec := range rows {
+			g.history.Add(rec)
+		}
 	}
 	return g, nil
 }

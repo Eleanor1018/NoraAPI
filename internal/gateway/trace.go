@@ -108,5 +108,9 @@ func (g *Gateway) saveRequest(w *responseWriter) {
 	rec := w.record
 	rec.DurationMS = time.Since(rec.StartedAt).Milliseconds()
 	rec.StartedAt = rec.StartedAt.UTC()
+	// Match persisted ordering even when many leases end together.
+	g.logMu.Lock()
 	g.history.Add(rec)
+	g.db.EnqueueRequest(rec)
+	g.logMu.Unlock()
 }

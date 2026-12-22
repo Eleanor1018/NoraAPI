@@ -43,5 +43,5 @@ func (g *Gateway) listRequests(w http.ResponseWriter, r *http.Request) {
 		telemetry.Page
 		Capacity int    `json:"capacity"`
 		Dropped  uint64 `json:"dropped"`
-	}{g.history.Query(f), telemetry.DefaultHistoryCapacity, 0})
+	}{g.history.Query(f), telemetry.DefaultHistoryCapacity, g.db.DroppedRequests()})
 }
