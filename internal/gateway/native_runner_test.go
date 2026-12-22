@@ -103,6 +103,13 @@ func TestOfflineNativeRunners(t *testing.T) {
 			if answer.Code != 200 || hits.Load() != 1 || !strings.Contains(answer.Body.String(), "NORA_NATIVE_OK") || !strings.Contains(answer.Body.String(), "response.completed") {
 				t.Fatalf("gateway=%d upstream=%d missing complete stream", answer.Code, hits.Load())
 			}
+			page := requestLog(t, h, "?request_id="+answer.Header().Get("X-Request-ID"), "SYNTHETIC-PROMPT", "NORA_NATIVE_OK", issuedKey.Key)
+			if len(page.Items) != 1 || page.Summary.Completed != 1 || page.Items[0].Provider != v.provider || page.Items[0].FirstMS == nil {
+				t.Fatal("missing completed runner trace")
+			}
+			if s := page.Summary; s.KnownUsage != 1 || s.InputTokens != 2 || s.OutputTokens != 4 || s.TotalTokens != 6 {
+				t.Fatalf("native CLI report mismatch: %+v", s)
+			}
 		})
 	}
 }
