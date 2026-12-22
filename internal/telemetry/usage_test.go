@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-func i64(v int64) *int64 { return &v }
-
 func sameInt64(a, b *int64) bool {
 	if a == nil || b == nil {
 		return a == b

@@ -45,6 +45,9 @@ type Summary struct {
 	Cancelled     int    `json:"cancelled"`
 	Rejected      int    `json:"rejected"`
 	KnownUsage    int    `json:"known_usage"`
+	KnownInput    int    `json:"known_input"`
+	KnownOutput   int    `json:"known_output"`
+	KnownCached   int    `json:"known_cached"`
 	InputTokens   int64  `json:"input_tokens"`
 	OutputTokens  int64  `json:"output_tokens"`
 	CachedTokens  int64  `json:"cached_tokens"`
@@ -195,12 +198,15 @@ func (a *summaryAcc) add(r *Record) {
 	}
 
 	if r.Usage.Input != nil {
+		a.summary.KnownInput++
 		a.summary.InputTokens = addInt64Saturating(a.summary.InputTokens, *r.Usage.Input)
 	}
 	if r.Usage.Output != nil {
+		a.summary.KnownOutput++
 		a.summary.OutputTokens = addInt64Saturating(a.summary.OutputTokens, *r.Usage.Output)
 	}
 	if r.Usage.Cached != nil {
+		a.summary.KnownCached++
 		a.summary.CachedTokens = addInt64Saturating(a.summary.CachedTokens, *r.Usage.Cached)
 	}
 	if r.Usage.Total != nil {

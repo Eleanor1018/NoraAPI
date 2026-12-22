@@ -304,6 +304,9 @@ func TestHistoryUsageOutcomesAveragesAndModelSummaryJSON(t *testing.T) {
 	if s.Completed != 1 || s.Failed != 1 || s.Incomplete != 1 || s.Cancelled != 1 || s.Rejected != 1 {
 		t.Fatalf("unexpected outcome counts: %+v", s)
 	}
+	if s.KnownInput != 2 || s.KnownOutput != 2 || s.KnownCached != 2 {
+		t.Fatalf("partial usage coverage: %+v", s)
+	}
 	if s.KnownUsage != 3 {
 		t.Fatalf("known_usage = %d, want 3", s.KnownUsage)
 	}
@@ -360,7 +363,7 @@ func TestHistoryUsageOutcomesAveragesAndModelSummaryJSON(t *testing.T) {
 	}
 	wantKeys := []string{
 		"model", "requests", "completed", "failed", "incomplete", "cancelled", "rejected",
-		"known_usage", "input_tokens", "output_tokens", "cached_tokens", "total_tokens",
+		"known_usage", "known_input", "known_output", "known_cached", "input_tokens", "output_tokens", "cached_tokens", "total_tokens",
 		"avg_duration_ms", "avg_first_ms",
 	}
 	for _, k := range wantKeys {
