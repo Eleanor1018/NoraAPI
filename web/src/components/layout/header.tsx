@@ -26,23 +26,18 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
   return (
     <header
       className={cn(
-        'z-50 h-16',
+        'z-40 h-16 transition-[box-shadow,border-color,background-color] duration-200',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'shadow' : 'shadow-none',
+        offset > 8 && fixed
+          ? 'border-border bg-background/90 shadow-[0_6px_24px_-12px_rgba(67,33,120,0.14)] backdrop-blur-md'
+          : 'shadow-none',
         className
       )}
       {...props}
     >
-      <div
-        className={cn(
-          'relative flex h-full items-center gap-3 p-4 sm:gap-4',
-          offset > 10 &&
-            fixed &&
-            'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
-        )}
-      >
-        <SidebarTrigger variant='outline' className='max-md:scale-125' />
-        <Separator orientation='vertical' className='h-6' />
+      <div className="relative flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-6 lg:px-8">
+        <SidebarTrigger variant='ghost' className='shrink-0' />
+        <Separator orientation='vertical' className='hidden h-5 bg-border/80 sm:block' />
         {children}
       </div>
     </header>

@@ -222,7 +222,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           uptimeSeconds={status.uptime_seconds}
         />
 
-        <SidebarInset className="min-w-0">
+        <SidebarInset className="min-w-0 bg-background @container/content">
           <TopBar
             title={ROUTE_TITLES[route]}
             storage={status.storage}
@@ -236,21 +236,22 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
             onSignOut={handleSignOut}
           />
 
-          <Main className="space-y-6">
+          <Main className="space-y-6 sm:space-y-7">
             {gateway.refreshError ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/25 bg-destructive/[0.07] px-4 py-3 text-sm text-destructive shadow-[0_1px_2px_rgba(179,38,30,0.04)]"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <AlertCircle className="size-4 shrink-0" />
-                  <span>{gateway.refreshError}</span>
+                  <span className="break-words">{gateway.refreshError}</span>
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => void gateway.refresh()}
                   disabled={gateway.isRefreshing}
+                  className="border-destructive/30 bg-card text-destructive hover:bg-destructive/10 hover:text-destructive"
                 >
                   <RefreshCw className={cn('size-3.5', gateway.isRefreshing && 'animate-spin')} />
                   重试
@@ -262,16 +263,17 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               <div
                 key={seat.id}
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.08] px-4 py-3 text-sm text-amber-900 shadow-[0_1px_2px_rgba(217,119,6,0.04)] dark:text-amber-200"
               >
-                <div className="flex items-center gap-2">
-                  <AlertTriangle className="size-4 shrink-0" />
-                  <span>席位 {seat.id} Runner 订阅已暂停</span>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <AlertTriangle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="break-words">席位 {seat.id} Runner 订阅已暂停</span>
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={resuming}
+                  className="border-amber-500/35 bg-card text-amber-900 hover:bg-amber-500/15 dark:text-amber-200"
                   onClick={async () => {
                     if (!window.confirm(`确认恢复席位 ${seat.id} 的调度？`)) {
                       return
