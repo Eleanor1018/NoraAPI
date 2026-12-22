@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -139,6 +141,8 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 			Failed                      *bool `json:"is_error"`
 			Event                       json.RawMessage
 			Subtype                     string
+			Usage                       json.RawMessage
+			Stats                       json.RawMessage
 		}
 		if done || json.Unmarshal(scanner.Bytes(), &msg) != nil {
 			return turn.ErrUnavailable
@@ -148,6 +152,11 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 		case "tool_use", "tool_result", "error":
 			return turn.ErrUnavailable
 		case "result":
+			if u := parseResultUsage(provider, msg.Usage, msg.Stats); u != nil {
+				if err := emit(turn.Event{Usage: u}); err != nil {
+					return err
+				}
+			}
 			if (provider == "claude" && (msg.Failed == nil || *msg.Failed || msg.Subtype != "success")) || (provider == "gemini" && msg.Status != "success") {
 				return turn.ErrUnavailable
 			}
@@ -183,4 +192,105 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 		return turn.ErrUnavailable
 	}
 	return nil
+}
+
+func parseResultUsage(provider string, usageRaw, statsRaw json.RawMessage) *telemetry.Usage {
+	switch provider {
+	case "claude":
+		return parseClaudeUsage(usageRaw)
+	case "gemini":
+		return parseGeminiUsage(statsRaw)
+	default:
+		return nil
+	}
+}
+
+func parseClaudeUsage(raw json.RawMessage) *telemetry.Usage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var src struct {
+		Input         *int64 `json:"input_tokens"`
+		Output        *int64 `json:"output_tokens"`
+		CacheRead     *int64 `json:"cache_read_input_tokens"`
+		CacheCreation *int64 `json:"cache_creation_input_tokens"`
+	}
+	if json.Unmarshal(raw, &src) != nil {
+		return nil
+	}
+	in := nonNegInt64(src.Input)
+	out := nonNegInt64(src.Output)
+	cacheRead := nonNegInt64(src.CacheRead)
+	cacheCreate := nonNegInt64(src.CacheCreation)
+	var normIn *int64
+	if in != nil {
+		sum, ok := *in, true
+		if cacheRead != nil {
+			if sum <= math.MaxInt64-*cacheRead {
+				sum += *cacheRead
+			} else {
+				ok = false
+			}
+		}
+		if ok && cacheCreate != nil {
+			if sum <= math.MaxInt64-*cacheCreate {
+				sum += *cacheCreate
+			} else {
+				ok = false
+			}
+		}
+		if ok {
+			normIn = &sum
+		}
+	}
+	u := &telemetry.Usage{
+		Input:  normIn,
+		Output: out,
+		Cached: cacheRead,
+	}
+	if u.Input == nil && u.Output == nil && u.Cached == nil {
+		return nil
+	}
+	if u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
+		total := *u.Input + *u.Output
+		u.Total = &total
+	}
+	return u
+}
+
+func parseGeminiUsage(raw json.RawMessage) *telemetry.Usage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var src struct {
+		Input  *int64 `json:"input_tokens"`
+		Output *int64 `json:"output_tokens"`
+		Total  *int64 `json:"total_tokens"`
+		Cached *int64 `json:"cached"`
+	}
+	if json.Unmarshal(raw, &src) != nil {
+		return nil
+	}
+	u := &telemetry.Usage{
+		Input:  nonNegInt64(src.Input),
+		Output: nonNegInt64(src.Output),
+		Total:  nonNegInt64(src.Total),
+		Cached: nonNegInt64(src.Cached),
+	}
+	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
+		return nil
+	}
+	if u.Total == nil && u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
+		total := *u.Input + *u.Output
+		u.Total = &total
+	}
+	return u
+}
+
+func nonNegInt64(v *int64) *int64 {
+	if v == nil || *v < 0 {
+		return nil
+	}
+	n := *v
+	return &n
 }
