@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -35,6 +36,9 @@ func (id echo) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
 	return nil
 }
 func main() {
+	port := flag.Int("port", 8181, "loopback HTTP port")
+	flag.Parse()
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	var entries []string
 	for _, env := range []string{"DEMO_OPERATOR", "DEMO_CLIENT", "DEMO_BACKEND_0", "DEMO_BACKEND_1", "DEMO_API"} {
 		if err := os.Setenv(env, rand.Text()+rand.Text()); err != nil {
@@ -80,11 +84,11 @@ func main() {
 		log.Fatal("build web/dist first")
 	}
 	defer root.Close()
-	fmt.Println("Offline demo at http://127.0.0.1:8181/admin/")
+	fmt.Printf("Offline demo at http://%s/admin/\n", addr)
 	if os.Getenv("NORA_ADMIN_ACCOUNT_FILE") == "" {
 		fmt.Println("Operator:", os.Getenv("DEMO_OPERATOR"))
 		fmt.Println("Client:", os.Getenv("DEMO_CLIENT"))
 	}
-	server := http.Server{Addr: "127.0.0.1:8181", Handler: g.Handler(root.FS()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	server := http.Server{Addr: addr, Handler: g.Handler(root.FS()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
