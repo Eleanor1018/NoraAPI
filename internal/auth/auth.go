@@ -1,4 +1,4 @@
-// Package auth handles NoraAPI bearer credentials only.
+// Package auth handles NoraAPI bearer credentials and local administrator sign-in.
 package auth
 
 import (

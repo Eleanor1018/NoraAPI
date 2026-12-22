@@ -20,22 +20,7 @@ type session struct {
 // Sessions is a concurrency-safe, bounded per-process admin bearer session pool.
 type Sessions struct {
 	mu      sync.Mutex
-	now     func() time.Time
 	entries []session
-}
-
-func NewSessions() *Sessions {
-	return newSessions(time.Now)
-}
-
-func newSessions(now func() time.Time) *Sessions {
-	if now == nil {
-		now = time.Now
-	}
-	return &Sessions{
-		now:     now,
-		entries: make([]session, 0, maxSessions),
-	}
 }
 
 func (s *Sessions) Issue() string {
@@ -45,10 +30,10 @@ func (s *Sessions) Issue() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.nowTime()
+	now := time.Now()
 	s.pruneLocked(now)
-	if len(s.entries) >= maxSessions {
-		s.entries = slices.Delete(s.entries, 0, len(s.entries)-maxSessions+1)
+	if len(s.entries) == maxSessions {
+		s.entries = slices.Delete(s.entries, 0, 1)
 	}
 	s.entries = append(s.entries, session{
 		key:     key,
@@ -65,7 +50,7 @@ func (s *Sessions) Valid(key Digest) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.pruneLocked(s.nowTime())
+	s.pruneLocked(time.Now())
 	for _, e := range s.entries {
 		if e.key == key {
 			return true
@@ -85,13 +70,6 @@ func (s *Sessions) Revoke(key Digest) {
 	s.entries = slices.DeleteFunc(s.entries, func(e session) bool {
 		return e.key == key
 	})
-}
-
-func (s *Sessions) nowTime() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
 }
 
 func (s *Sessions) pruneLocked(now time.Time) {

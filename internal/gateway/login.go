@@ -21,7 +21,6 @@ func (g *Gateway) ConfigureAccount(path string) error {
 	}
 	g.login = &adminLogin{
 		account:  account,
-		sessions: auth.NewSessions(),
 		attempts: rate.NewLimiter(rate.Every(2*time.Second), 10),
 		slots:    make(chan struct{}, 2),
 	}
@@ -30,7 +29,7 @@ func (g *Gateway) ConfigureAccount(path string) error {
 
 type adminLogin struct {
 	account  *auth.Account
-	sessions *auth.Sessions
+	sessions auth.Sessions
 	attempts *rate.Limiter
 	slots    chan struct{}
 }
