@@ -352,7 +352,7 @@ export function WorkersSection({
         </div>
       </div>
 
-      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
@@ -513,7 +513,7 @@ export function WorkersSection({
 
       <div className="space-y-3 md:hidden">
         {filteredWorkers.length === 0 ? (
-          <div className="rounded-2xl border border-border/80 bg-card py-12 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
+          <div className="rounded-2xl border border-border/80 bg-card py-12 text-center text-sm text-muted-foreground shadow-panel">
             {emptyLabel}
           </div>
         ) : (
@@ -523,7 +523,7 @@ export function WorkersSection({
               <div
                 key={worker.id}
                 className={cn(
-                  'space-y-3 rounded-2xl border border-border/80 bg-card p-4 shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]',
+                  'space-y-3 rounded-2xl border border-border/80 bg-card p-4 shadow-tile',
                   !worker.healthy && 'border-destructive/35 bg-destructive/[0.04]',
                 )}
               >

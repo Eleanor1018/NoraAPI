@@ -21,7 +21,7 @@ interface RequestTableProps {
 
 export function RequestTable({ records, keyNames, emptyLabel, onInspect }: RequestTableProps) {
   return (
-    <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
+    <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
       <Table className="text-xs">
         <TableHeader>
           <TableRow className="bg-muted/65 hover:bg-muted/65">

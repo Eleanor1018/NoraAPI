@@ -167,7 +167,7 @@ export function SeatsSection({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
+      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">

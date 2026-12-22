@@ -76,7 +76,7 @@ export function TopBar({
           <TooltipTrigger asChild>
             <div
               className={cn(
-                'hidden h-8 items-center gap-1.5 rounded-full border border-border/75 bg-card px-2.5 text-xs tabular-nums shadow-[0_1px_2px_rgba(67,33,120,0.03)] md:inline-flex',
+                'hidden h-8 items-center gap-1.5 rounded-full border border-border/75 bg-card px-2.5 text-xs tabular-nums shadow-control md:inline-flex',
                 hasError
                   ? 'border-destructive/30 bg-destructive/[0.06] text-destructive'
                   : 'text-muted-foreground',

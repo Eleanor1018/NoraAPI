@@ -48,7 +48,7 @@ export function RequestModelSummary({
 }: RequestModelSummaryProps) {
   if (models.length === 0) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)]">
+      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-panel">
         {emptyLabel}
       </div>
     )
@@ -56,7 +56,7 @@ export function RequestModelSummary({
 
   return (
     <>
-      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(67,33,120,0.03),0_8px_24px_-12px_rgba(67,33,120,0.08)] md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
         <Table className="text-xs">
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
@@ -120,7 +120,7 @@ export function RequestModelSummary({
           return (
             <div
               key={item.model}
-              className="space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-[0_1px_2px_rgba(67,33,120,0.03),0_6px_18px_-10px_rgba(67,33,120,0.07)]"
+              className="space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-tile"
             >
               <div className="flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
