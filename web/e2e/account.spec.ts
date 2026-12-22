@@ -31,11 +31,12 @@ for (const [width, height] of [
         })
       }
     }
-    const login = async () => {
+    const login = async (withEnter = false) => {
       await account.fill(username)
       await secret.fill(password)
       const status = page.waitForResponse(`**${statusPath}`)
-      await submit.click()
+      if (withEnter) await secret.press('Enter')
+      else await submit.click()
       const response = await status
       expect(response.status()).toBe(200)
       const auth = (await response.request().headerValue('authorization')) ?? ''
@@ -44,7 +45,9 @@ for (const [width, height] of [
       await expect(account).toBeHidden()
       await expect(secret).toBeHidden()
       const text = await page.locator('body').innerText()
-      expect([username, password, auth.slice(7)].some((value) => text.includes(value))).toBe(false)
+      const cookies = await page.context().cookies()
+      const exposed = [text, page.url(), ...cookies.map(({ value }) => value)].join(' ')
+      expect([username, password, auth.slice(7)].some((value) => exposed.includes(value))).toBe(false)
       return auth
     }
 
@@ -52,6 +55,10 @@ for (const [width, height] of [
     await expect(account).toHaveValue('')
     await expect(secret).toHaveValue('')
     await expect(secret).toHaveAttribute('type', 'password')
+    await expect(account).toHaveAttribute('autocomplete', 'username')
+    await expect(secret).toHaveAttribute('autocomplete', 'current-password')
+    await expect(page.getByPlaceholder('运维令牌')).toHaveCount(0)
+    await expect(submit).toBeInViewport({ ratio: 1 })
     await checkPage('sign-in')
     await account.fill(username)
     await secret.fill('incorrect preview password')
@@ -64,7 +71,7 @@ for (const [width, height] of [
     await expect(search).toBeHidden()
     await checkPage()
 
-    const first = await login()
+    const first = await login(true)
     await checkPage('overview')
     await page.reload()
     await expect(account).toBeVisible()
@@ -81,3 +88,19 @@ for (const [width, height] of [
     await expect.poll(async () => (await replay()).status()).toBe(401)
   })
 }
+
+test('sign-in layout stays usable in a narrow panel and on tablets', async ({ page }) => {
+  await page.goto('/admin/')
+  const submit = page.getByRole('button', { name: '登录', exact: true })
+  for (const [width, height] of [[320, 640], [768, 1024], [1024, 720], [1280, 720]]) {
+    await page.setViewportSize({ width, height })
+    await expect(submit).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    if (process.env.SNAPSHOT_DIR) {
+      await page.screenshot({
+        path: `${process.env.SNAPSHOT_DIR}/account-sign-in-${width}.png`,
+        animations: 'disabled',
+      })
+    }
+  }
+})
