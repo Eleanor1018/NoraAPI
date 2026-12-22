@@ -50,6 +50,12 @@ curl -N http://127.0.0.1:8181/v1/chat/completions \
   -d '{"model":"demo-chat","messages":[{"role":"user","content":"hello"}],"stream":true}'
 ```
 
+## 使用日志
+
+在管理台打开 **使用日志**，用客户端响应头中的 `X-Request-ID` 定位一次推理。可以按模型、席位、密钥和后端筛选，查看排队、首字、总耗时以及实际报告的用量。流式请求分别记录 HTTP 状态和模型终态。最近 4096 条脱敏记录支持[查询和跨重启恢复](docs/control-plane.md#使用日志)。
+
+![使用日志，按请求查看 Runner 与 API 的结果和用量](docs/images/requests.png)
+
 ## 请求路径
 
 ```mermaid
@@ -61,7 +67,7 @@ flowchart LR
   B -->|上游 Key| A[兼容模型 API]
   R --> U[官方服务]
   O[管理台] -->|独立运维令牌| G
-  G -->|控制配置| D[(SQLite / PostgreSQL)]
+  G -->|控制配置与脱敏日志| D[(SQLite / PostgreSQL)]
 ```
 
 | 边界 | 当前实现 |
