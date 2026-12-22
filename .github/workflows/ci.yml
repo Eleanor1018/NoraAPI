@@ -44,7 +44,16 @@ jobs:
           curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8181/healthz
           export NORA_DEMO_TOKEN=$(awk '/^Operator:/{print $2}' "$RUNNER_TEMP/demo.log")
           test -n "$NORA_DEMO_TOKEN"
-          BROWSER_CHANNEL=chrome npm --prefix web run test:e2e
+          BROWSER_CHANNEL=chrome npm --prefix web run test:e2e -- console.spec.ts
+      - name: Verify account login and server-side logout
+        run: |
+          export NORA_ADMIN_ACCOUNT_FILE="$RUNNER_TEMP/demo-account.json"
+          printf '%s\n' 'preview@example.test' 'Local preview abc 123!' | go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
+          ./bin/demo > "$RUNNER_TEMP/account-demo.log" &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8181/healthz
+          BROWSER_CHANNEL=chrome NORA_E2E_ACCOUNT=1 npm --prefix web run test:e2e -- account.spec.ts
   windows:
     runs-on: windows-latest
     timeout-minutes: 10
