@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -234,6 +236,21 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != thread {
 				return turn.ErrUnavailable
 			}
+		case "thread/tokenUsage/updated":
+			var u struct {
+				ThreadID   string `json:"threadId"`
+				TokenUsage struct {
+					Last *tokenBreakdown `json:"last"`
+				} `json:"tokenUsage"`
+			}
+			if json.Unmarshal(m.Params, &u) == nil && u.ThreadID == thread {
+				if usage := parseTokenUsage(u.TokenUsage.Last); usage != nil {
+					if err := emit(turn.Event{Usage: usage}); err != nil {
+						return err
+					}
+				}
+			}
+			continue
 		default:
 			continue
 		}
@@ -268,4 +285,39 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			return turn.ErrUnavailable
 		}
 	}
+}
+
+type tokenBreakdown struct {
+	InputTokens       *int64 `json:"inputTokens"`
+	OutputTokens      *int64 `json:"outputTokens"`
+	TotalTokens       *int64 `json:"totalTokens"`
+	CachedInputTokens *int64 `json:"cachedInputTokens"`
+}
+
+func parseTokenUsage(raw *tokenBreakdown) *telemetry.Usage {
+	if raw == nil {
+		return nil
+	}
+	u := &telemetry.Usage{
+		Input:  nonNegInt64(raw.InputTokens),
+		Output: nonNegInt64(raw.OutputTokens),
+		Total:  nonNegInt64(raw.TotalTokens),
+		Cached: nonNegInt64(raw.CachedInputTokens),
+	}
+	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
+		return nil
+	}
+	if u.Total == nil && u.Input != nil && u.Output != nil && *u.Input <= math.MaxInt64-*u.Output {
+		total := *u.Input + *u.Output
+		u.Total = &total
+	}
+	return u
+}
+
+func nonNegInt64(v *int64) *int64 {
+	if v == nil || *v < 0 {
+		return nil
+	}
+	n := *v
+	return &n
 }
