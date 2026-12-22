@@ -1,0 +1,44 @@
+// Package telemetry defines the sanitized record shared by protocol observers,
+// the scheduler and the operator console. It must never carry request bodies.
+package telemetry
+
+import "time"
+
+const (
+	Completed  = "completed"
+	Failed     = "failed"
+	Incomplete = "incomplete"
+	Cancelled  = "cancelled"
+	Rejected   = "rejected"
+)
+
+// Usage fields are snapshots. Nil means the vendor did not report a count.
+type Usage struct {
+	Input  *int64 `json:"input_tokens"`
+	Output *int64 `json:"output_tokens"`
+	Total  *int64 `json:"total_tokens"`
+	Cached *int64 `json:"cached_tokens"`
+}
+
+type Record struct {
+	ID         string    `json:"id"`
+	StartedAt  time.Time `json:"started_at"`
+	Seat       string    `json:"seat"`
+	KeyID      string    `json:"key_id"`
+	Model      string    `json:"model"`
+	Protocol   string    `json:"protocol"`
+	Provider   string    `json:"provider"`
+	Backend    string    `json:"backend"`
+	Kind       string    `json:"kind"`
+	Stream     bool      `json:"stream"`
+	Status     int       `json:"status"`
+	Outcome    string    `json:"outcome"`
+	Transport  string    `json:"transport"`
+	Reason     string    `json:"reason"`
+	QueueMS    int64     `json:"queue_ms"`
+	FirstMS    *int64    `json:"first_ms"`
+	DurationMS int64     `json:"duration_ms"`
+	Candidates int       `json:"candidates"`
+	Affinity   bool      `json:"affinity"`
+	Usage      Usage     `json:"usage"`
+}
