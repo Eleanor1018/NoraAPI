@@ -266,3 +266,27 @@ func TestStreamUsage(t *testing.T) {
 		t.Fatalf("lost cancellation on usage event: got %v", err)
 	}
 }
+
+func TestGeminiWarningsAndLocalFailureStats(t *testing.T) {
+	const text = `{"type":"message","role":"assistant","delta":true,"content":"a"}` + "\n"
+	const result = `{"type":"result","status":"success","stats":{"input_tokens":2,"total_tokens":5}}`
+	for _, severity := range []string{"warning", "error"} {
+		body := `{"type":"error","severity":"` + severity + `"}` + "\n" + text + result
+		var usage *telemetry.Usage
+		err := readEvents(strings.NewReader(body), "gemini", func(e turn.Event) error {
+			if e.Usage != nil {
+				usage = e.Usage
+			}
+			return nil
+		}, nil)
+		if (err == nil) != (severity == "warning") || usage == nil || usage.Total == nil || *usage.Total != 5 {
+			t.Fatalf("%s %v %+v", severity, err, usage)
+		}
+	}
+	if parseGeminiUsage([]byte(`{"models":{},"total_tokens":0,"input_tokens":0,"output_tokens":0}`)) != nil {
+		t.Fatal("placeholder counted as a report")
+	}
+	if parseGeminiUsage([]byte(`{"models":{"m":{}},"total_tokens":0}`)) == nil {
+		t.Fatal("real zero lost")
+	}
+}

@@ -133,23 +133,30 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 	limited := &io.LimitedReader{R: out, N: 32 << 20}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 32<<10), 4<<20)
-	done, seen := false, false
+	done, seen, failed := false, false, false
 	for scanner.Scan() {
 		var msg struct {
-			Type, Status, Role, Content string
-			Delta                       bool
-			Failed                      *bool `json:"is_error"`
-			Event                       json.RawMessage
-			Subtype                     string
-			Usage                       json.RawMessage
-			Stats                       json.RawMessage
+			Type, Status, Role, Content, Severity string
+			Delta                                 bool
+			Failed                                *bool `json:"is_error"`
+			Event                                 json.RawMessage
+			Subtype                               string
+			Usage                                 json.RawMessage
+			Stats                                 json.RawMessage
 		}
 		if done || json.Unmarshal(scanner.Bytes(), &msg) != nil {
 			return turn.ErrUnavailable
 		}
 		var delta string
 		switch msg.Type {
-		case "tool_use", "tool_result", "error":
+		case "error":
+			if provider != "gemini" {
+				return turn.ErrUnavailable
+			}
+			// Gemini emits recoverable warnings as error events. A fatal
+			// event can still be followed by a final usage snapshot.
+			failed = failed || msg.Severity != "warning"
+		case "tool_use", "tool_result":
 			return turn.ErrUnavailable
 		case "result":
 			if u := parseResultUsage(provider, msg.Usage, msg.Stats); u != nil {
@@ -157,7 +164,7 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 					return err
 				}
 			}
-			if (provider == "claude" && (msg.Failed == nil || *msg.Failed || msg.Subtype != "success")) || (provider == "gemini" && msg.Status != "success") {
+			if failed || (provider == "claude" && (msg.Failed == nil || *msg.Failed || msg.Subtype != "success")) || (provider == "gemini" && msg.Status != "success") {
 				return turn.ErrUnavailable
 			}
 			done = true
@@ -181,7 +188,7 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 				delta = msg.Content
 			}
 		}
-		if delta != "" {
+		if !failed && delta != "" {
 			if err := emit(turn.Event{Delta: delta}); err != nil {
 				return err
 			}
@@ -230,12 +237,18 @@ func parseGeminiUsage(raw json.RawMessage) *telemetry.Usage {
 		return nil
 	}
 	var src struct {
-		Input  *int64 `json:"input_tokens"`
-		Output *int64 `json:"output_tokens"`
-		Total  *int64 `json:"total_tokens"`
-		Cached *int64 `json:"cached"`
+		Input  *int64          `json:"input_tokens"`
+		Output *int64          `json:"output_tokens"`
+		Total  *int64          `json:"total_tokens"`
+		Cached *int64          `json:"cached"`
+		Models json.RawMessage `json:"models"`
 	}
 	if json.Unmarshal(raw, &src) != nil {
+		return nil
+	}
+	// A local error before the first API call produces an empty model
+	// map with synthetic zeroes. Only omit that specific placeholder.
+	if bytes.Equal(src.Models, []byte("{}")) && zeroOrAbsent(src.Input) && zeroOrAbsent(src.Output) && zeroOrAbsent(src.Total) && zeroOrAbsent(src.Cached) {
 		return nil
 	}
 	return telemetry.NormalizeUsage(&telemetry.Usage{
@@ -245,6 +258,8 @@ func parseGeminiUsage(raw json.RawMessage) *telemetry.Usage {
 		Cached: src.Cached,
 	}, false)
 }
+
+func zeroOrAbsent(n *int64) bool { return n == nil || *n == 0 }
 
 func addNonNeg(base *int64, extras ...*int64) *int64 {
 	if base == nil || *base < 0 {
