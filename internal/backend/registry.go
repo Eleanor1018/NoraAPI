@@ -5,6 +5,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"maps"
 	"net/http"
 )
@@ -26,7 +27,7 @@ type key struct{ seat, model string }
 
 // Execute owns the response once it starts writing. Before that point
 // the gateway can still translate errors into the client's protocol.
-type Execute func(http.ResponseWriter, *http.Request, []byte) error
+type Execute func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error
 
 type Endpoint struct {
 	Execute Execute

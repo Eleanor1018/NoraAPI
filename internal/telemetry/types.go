@@ -42,3 +42,11 @@ type Record struct {
 	Affinity   bool      `json:"affinity"`
 	Usage      Usage     `json:"usage"`
 }
+
+// MarkContent is called on the first text or tool output, never on heartbeats.
+func (r *Record) MarkContent() {
+	if r.FirstMS == nil {
+		ms := time.Since(r.StartedAt).Milliseconds()
+		r.FirstMS = &ms
+	}
+}

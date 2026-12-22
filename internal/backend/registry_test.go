@@ -1,13 +1,14 @@
 package backend
 
 import (
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"net/http"
 	"testing"
 )
 
 func TestRoutingBoundary(t *testing.T) {
 	r := NewRegistry()
-	e := Endpoint{Execute: func(http.ResponseWriter, *http.Request, []byte) error { return nil }}
+	e := Endpoint{Execute: func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error { return nil }}
 	a := Route{Kind: "runner", Protocol: Responses, Provider: "codex", UpstreamModel: "m"}
 	b := Route{Kind: "api", Protocol: Responses, Provider: "openai", UpstreamModel: "m"}
 	if r.Register("a", "s", "m", a, e) != nil || r.Register("replica", "s", "m", a, e) != nil {

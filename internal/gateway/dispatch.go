@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"io"
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
@@ -100,7 +102,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				publicError(out, r, 401)
 				return turn.ErrInvalid
 			}
-			return endpoint.Execute(out, r, body)
+			return endpoint.Execute(out, r, body, &telemetry.Record{StartedAt: time.Now()})
 		})
 		if errors.Is(err, turn.ErrQuota) && g.persistPause(seat) != nil {
 			log.Print("quota pause could not be persisted")

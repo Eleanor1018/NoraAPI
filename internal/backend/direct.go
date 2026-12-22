@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,7 +25,7 @@ func Direct(baseURL, secret string, route Route) (Endpoint, error) {
 	if err != nil {
 		return Endpoint{}, err
 	}
-	return Endpoint{Execute: func(w http.ResponseWriter, r *http.Request, body []byte) error {
+	return Endpoint{Execute: func(w http.ResponseWriter, r *http.Request, body []byte, _ *telemetry.Record) error {
 		switch route.Protocol {
 		case Anthropic:
 			return client.Messages(r.Context(), w, body, r.URL.Path == "/v1/messages/count_tokens", r.Header.Values("Anthropic-Beta"))
