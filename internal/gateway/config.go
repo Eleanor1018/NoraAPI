@@ -64,6 +64,7 @@ type Gateway struct {
 	monitor  context.Context
 	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
+	login    *adminLogin
 	keys     map[auth.Digest]string
 	keyIDs   map[auth.Digest]string
 	history  *telemetry.History

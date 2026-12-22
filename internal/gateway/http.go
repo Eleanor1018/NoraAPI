@@ -97,7 +97,7 @@ func (g *Gateway) client(seat string) http.Handler {
 	return mux
 }
 
-func (g *Gateway) adminAPI() http.Handler {
+func (g *Gateway) adminAPI() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/api/status", g.status)
 	mux.HandleFunc("GET /admin/api/requests", g.listRequests)
@@ -130,14 +130,7 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	}
 	mux.HandleFunc("/v1/", public)
 	mux.HandleFunc("/v1beta/", public)
-	admin := g.adminAPI()
-	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
-		if auth.From(r) != g.admin {
-			reject(w, 401)
-			return
-		}
-		admin.ServeHTTP(w, r)
-	})
+	g.mountAdmin(mux)
 	if web != nil {
 		static := http.NewServeMux()
 		static.Handle("GET /admin/", http.StripPrefix("/admin/", http.FileServerFS(web)))
@@ -147,7 +140,7 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		mux.ServeHTTP(w, r)
 	})
 }

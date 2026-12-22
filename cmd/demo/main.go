@@ -71,6 +71,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := g.ConfigureAccount(os.Getenv("NORA_ADMIN_ACCOUNT_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	g.Monitor(context.Background())
 	root, err := os.OpenRoot("web/dist")
 	if err != nil {
@@ -78,8 +81,10 @@ func main() {
 	}
 	defer root.Close()
 	fmt.Println("Offline demo at http://127.0.0.1:8181/admin/")
-	fmt.Println("Operator:", os.Getenv("DEMO_OPERATOR"))
-	fmt.Println("Client:", os.Getenv("DEMO_CLIENT"))
+	if os.Getenv("NORA_ADMIN_ACCOUNT_FILE") == "" {
+		fmt.Println("Operator:", os.Getenv("DEMO_OPERATOR"))
+		fmt.Println("Client:", os.Getenv("DEMO_CLIENT"))
+	}
 	server := http.Server{Addr: "127.0.0.1:8181", Handler: g.Handler(root.FS()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }

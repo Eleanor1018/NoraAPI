@@ -54,6 +54,9 @@ func main() {
 		defer root.Close()
 		assets = root.FS()
 	}
+	if err := g.ConfigureAccount(os.Getenv("NORA_ADMIN_ACCOUNT_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	g.Monitor(ctx)
 	handler := g.Handler(assets)
 	if err := serve.HTTP(ctx, *addr, handler); err != nil {
