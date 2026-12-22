@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -20,11 +21,14 @@ import (
 )
 
 type Store struct {
-	db      *sql.DB
-	conn    *sql.Conn
-	box     cipher.AEAD
-	kind    string
-	version int64
+	mu           sync.Mutex
+	db           *sql.DB
+	conn         *sql.Conn
+	box          cipher.AEAD
+	kind         string
+	version      int64
+	journalTable string
+	journalInit  string
 }
 
 // Open requires a separate, stable master key. Never derive it from the
@@ -83,6 +87,10 @@ func Open(ctx context.Context, path, postgres, master string) (*Store, []byte, e
 		s.Close()
 		return nil, nil, errors.New("cannot open state database: check connectivity, permissions and master key")
 	}
+	if err = s.ensureJournal(ctx); err != nil {
+		s.Close()
+		return nil, nil, errors.New("cannot open state database: check connectivity, permissions and master key")
+	}
 	return s, data, nil
 }
 
@@ -103,10 +111,18 @@ func (s *Store) acquire(ctx context.Context) bool {
 }
 
 func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.conn != nil {
 		_ = s.conn.Close()
 	}
-	return s.db.Close()
+	if s.db != nil {
+		return s.db.Close()
+	}
+	return nil
 }
 
 // Monitor stops a PostgreSQL gateway when the session holding its lock dies.
@@ -123,7 +139,9 @@ func (s *Store) Monitor(ctx context.Context, lost func()) {
 			return
 		case <-tick.C:
 			probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+			s.mu.Lock()
 			err := s.conn.PingContext(probe)
+			s.mu.Unlock()
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
@@ -151,7 +169,7 @@ func (s *Store) read(ctx context.Context) ([]byte, error) {
 	var sealed []byte
 	err := s.conn.QueryRowContext(ctx, "SELECT revision,payload FROM nora_control WHERE id=1").Scan(&s.version, &sealed)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err = s.Save(ctx, []byte("{}")); err != nil {
+		if err = s.save(ctx, []byte("{}")); err != nil {
 			return nil, err
 		}
 		return []byte("{}"), nil
@@ -169,6 +187,12 @@ func (s *Store) Save(ctx context.Context, data []byte) error {
 	if s == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.save(ctx, data)
+}
+
+func (s *Store) save(ctx context.Context, data []byte) error {
 	next := s.version + 1
 	blob := s.box.Seal(nil, nil, data, domain(next))
 	var result sql.Result
