@@ -27,7 +27,7 @@ type sseParser struct {
 	dataBuf       []byte
 }
 
-func (p *sseParser) feed(chunk []byte, onEvent func(event string, data []byte), onOversized func()) {
+func (p *sseParser) feed(chunk []byte, onEvent func(event string, data []byte), onOversized func(event string)) {
 	for _, b := range chunk {
 		if !p.bomDone {
 			if b == utf8BOM[p.bomLen] {
@@ -40,32 +40,25 @@ func (p *sseParser) feed(chunk []byte, onEvent func(event string, data []byte), 
 				continue
 			}
 			p.bomDone = true
-			if p.bomLen > 0 {
-				n := p.bomLen
-				p.bomLen = 0
-				for i := 0; i < n; i++ {
-					p.feedByte(p.bomBuf[i], onEvent, onOversized)
-				}
+			for i := 0; i < p.bomLen; i++ {
+				p.feedByte(p.bomBuf[i], onEvent, onOversized)
 			}
+			p.bomLen = 0
 		}
 		p.feedByte(b, onEvent, onOversized)
 	}
 }
 
-func (p *sseParser) feedByte(b byte, onEvent func(event string, data []byte), onOversized func()) {
+func (p *sseParser) feedByte(b byte, onEvent func(event string, data []byte), onOversized func(event string)) {
 	if p.pendingCR {
 		p.pendingCR = false
 		if b == '\n' {
 			return
 		}
 	}
-	if b == '\r' {
+	if b == '\r' || b == '\n' {
 		p.finishLine(onEvent, onOversized)
-		p.pendingCR = true
-		return
-	}
-	if b == '\n' {
-		p.finishLine(onEvent, onOversized)
+		p.pendingCR = b == '\r'
 		return
 	}
 
@@ -89,10 +82,10 @@ func (p *sseParser) feedByte(b byte, onEvent func(event string, data []byte), on
 	p.lineBuf = append(p.lineBuf, b)
 }
 
-func (p *sseParser) finishLine(onEvent func(event string, data []byte), onOversized func()) {
+func (p *sseParser) finishLine(onEvent func(event string, data []byte), onOversized func(event string)) {
 	if !p.lineHasBytes {
 		if p.eventTooLarge {
-			onOversized()
+			onOversized(p.eventName)
 		} else if p.hasData {
 			onEvent(p.eventName, p.dataBuf)
 		}
@@ -140,72 +133,12 @@ func (p *sseParser) finishLine(onEvent func(event string, data []byte), onOversi
 	p.lineTooLong = false
 }
 
-func (p *sseParser) hasPending() bool {
-	return p.eventTooLarge || p.hasData || p.lineHasBytes || p.bomLen > 0
-}
-
-func (p *sseParser) flushEOF(onEvent func(event string, data []byte), onOversized func()) {
-	if p.eventTooLarge {
-		onOversized()
-		return
-	}
-
-	eventName := p.eventName
-	hasData := p.hasData
-	var data []byte
-	if hasData {
-		data = append([]byte(nil), p.dataBuf...)
-	}
-
-	var trailing []byte
-	if !p.bomDone && p.bomLen > 0 {
-		trailing = p.bomBuf[:p.bomLen]
-	} else if p.lineHasBytes && !p.inComment && !p.lineTooLong {
-		trailing = p.lineBuf
-	}
-
-	if len(trailing) > 0 && trailing[0] != ':' {
-		field, value := parseSSEField(trailing)
-		switch {
-		case bytes.Equal(field, []byte("data")):
-			extra := len(value)
-			if hasData {
-				extra++
-			}
-			if len(data)+extra > maxSSEEventBytes {
-				onOversized()
-				return
-			}
-			if hasData {
-				data = append(data, '\n')
-			}
-			data = append(data, value...)
-			hasData = true
-		case bytes.Equal(field, []byte("event")):
-			if len(value) <= maxSSEEventNameBytes {
-				eventName = string(value)
-			} else {
-				eventName = ""
-			}
-		}
-	}
-
-	if hasData {
-		onEvent(eventName, data)
-	}
-}
-
-func parseSSEField(line []byte) (field []byte, value []byte) {
-	idx := bytes.IndexByte(line, ':')
-	if idx < 0 {
+func parseSSEField(line []byte) (field, value []byte) {
+	field, value, ok := bytes.Cut(line, []byte{':'})
+	if !ok {
 		return line, nil
 	}
-	field = line[:idx]
-	value = line[idx+1:]
-	if len(value) > 0 && value[0] == ' ' {
-		value = value[1:]
-	}
-	return field, value
+	return field, bytes.TrimPrefix(value, []byte{' '})
 }
 
 func shrinkOrReset(buf []byte) []byte {

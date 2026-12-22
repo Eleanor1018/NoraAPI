@@ -2,7 +2,6 @@ package observe
 
 import (
 	"bytes"
-	"encoding/json"
 	"math"
 	"strconv"
 
@@ -64,6 +63,8 @@ func (u *usageSnapshot) replace(input, output, total, cached tokenCount) {
 	}
 	if total.state == countValid {
 		u.total = total
+	} else if input.state == countValid || output.state == countValid {
+		u.total = tokenCount{}
 	}
 	if cached.state == countValid {
 		u.cached = cached
@@ -94,6 +95,7 @@ type anthropicUsageState struct {
 }
 
 func (a *anthropicUsageState) apply(dst *usageSnapshot, input, cacheCreate, cacheRead, output, total tokenCount) {
+	inUpdated := input.state != countAbsent || cacheCreate.state != countAbsent || cacheRead.state != countAbsent
 	if input.state != countAbsent {
 		a.input = input
 	}
@@ -104,53 +106,37 @@ func (a *anthropicUsageState) apply(dst *usageSnapshot, input, cacheCreate, cach
 		a.cacheRead = cacheRead
 	}
 
-	if a.input.state == countInvalid || a.cacheCreate.state == countInvalid || a.cacheRead.state == countInvalid {
-		dst.input = tokenCount{state: countInvalid}
-	} else {
-		var sum int64
-		var any bool
-		ok := true
-		for _, part := range [3]tokenCount{a.input, a.cacheCreate, a.cacheRead} {
-			if part.state != countValid {
-				continue
+	if inUpdated {
+		switch {
+		case a.input.state == countInvalid || a.cacheCreate.state == countInvalid || a.cacheRead.state == countInvalid:
+			dst.input = tokenCount{state: countInvalid}
+		case a.input.state == countValid:
+			sum, ok := a.input.val, true
+			for _, part := range [2]tokenCount{a.cacheCreate, a.cacheRead} {
+				if part.state == countValid {
+					sum, ok = safeAdd(sum, part.val)
+					if !ok {
+						break
+					}
+				}
 			}
-			any = true
-			sum, ok = safeAdd(sum, part.val)
-			if !ok {
-				break
-			}
-		}
-		if any {
 			if ok {
 				dst.input = tokenCount{state: countValid, val: sum}
 			} else {
 				dst.input = tokenCount{state: countInvalid}
 			}
 		}
+		if a.cacheRead.state != countAbsent {
+			dst.cached = a.cacheRead
+		}
 	}
 
-	if a.cacheRead.state == countValid {
-		dst.cached = a.cacheRead
-	} else if a.cacheRead.state == countInvalid {
-		dst.cached = tokenCount{state: countInvalid}
-	}
 	if output.state == countValid {
 		dst.output = output
 	}
 	if total.state == countValid {
 		dst.total = total
+	} else if output.state == countValid || (inUpdated && dst.input.state != countAbsent) {
+		dst.total = tokenCount{}
 	}
-}
-
-func hasJSONValue(raw json.RawMessage) bool {
-	b := bytes.TrimSpace(raw)
-	return len(b) > 0 && !bytes.Equal(b, []byte("null"))
-}
-
-func hasErrorValue(raw json.RawMessage) bool {
-	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) || bytes.Equal(b, []byte("false")) || bytes.Equal(b, []byte(`""`)) {
-		return false
-	}
-	return true
 }

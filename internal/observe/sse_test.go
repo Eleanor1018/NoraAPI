@@ -41,7 +41,7 @@ func TestSSEParserFramingAndSplits(t *testing.T) {
 		onEvent := func(name string, data []byte) {
 			got = append(got, capturedEvent{name: name, data: string(data)})
 		}
-		onOversized := func() { oversized++ }
+		onOversized := func(string) { oversized++ }
 
 		b := []byte(raw)
 		for i := 0; i < len(b); i += step {
@@ -75,7 +75,7 @@ func TestSSEParserGiantCommentAllowed(t *testing.T) {
 	stream := giantComment + "event: ok\r\ndata: {\"a\":1}\r\n\r\n"
 	p.feed([]byte(stream), func(name string, data []byte) {
 		got = append(got, capturedEvent{name: name, data: string(data)})
-	}, func() {
+	}, func(string) {
 		oversized++
 	})
 
@@ -95,7 +95,7 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 		oversized := 0
 		p.feed([]byte("data: "+payload+"\n\n"), func(_ string, data []byte) {
 			gotLen = len(data)
-		}, func() {
+		}, func(string) {
 			oversized++
 		})
 		if oversized != 0 || gotLen != maxSSEEventBytes {
@@ -111,7 +111,7 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 		next := "event: small\ndata: ok\r\n\r\n"
 		p.feed([]byte(big+next), func(name string, data []byte) {
 			got = append(got, capturedEvent{name: name, data: string(data)})
-		}, func() {
+		}, func(string) {
 			oversized++
 		})
 		if oversized != 1 {
@@ -130,7 +130,7 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 		stream := chunk + chunk + chunk + chunk + "data: trailing-in-oversized\n\n" + "data: after\n\n"
 		p.feed([]byte(stream), func(name string, data []byte) {
 			got = append(got, capturedEvent{name: name, data: string(data)})
-		}, func() {
+		}, func(string) {
 			oversized++
 		})
 		if oversized != 1 {
@@ -167,13 +167,13 @@ func TestSSEParserOversizedEventRecovery(t *testing.T) {
 }
 
 func TestSSEParserEOFHandling(t *testing.T) {
-	t.Run("unterminated DONE line flushes at EOF idempotently", func(t *testing.T) {
+	t.Run("discard unterminated DONE at EOF", func(t *testing.T) {
 		obs := New(protocolChatCompletions)
 		obs.Feed([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n"))
 		res1 := obs.Result()
 		res2 := obs.Result()
-		if res1.Outcome != telemetry.Completed || res1.Reason != reasonStop {
-			t.Fatalf("res1 = %+v, want completed/stop", res1)
+		if res1.Outcome != telemetry.Incomplete || res1.Reason != reasonMissingTerminal {
+			t.Fatalf("res1 = %+v, want missing terminal", res1)
 		}
 		if res2.Outcome != res1.Outcome || res2.Reason != res1.Reason {
 			t.Fatalf("Result not idempotent: res1=%+v res2=%+v", res1, res2)
@@ -184,8 +184,8 @@ func TestSSEParserEOFHandling(t *testing.T) {
 		obs := New(protocolResponses)
 		obs.Feed([]byte(`data: {"type":"response.completed","response":{"status":"comp`))
 		res := obs.Result()
-		if res.Outcome != telemetry.Incomplete || res.Reason != reasonInvalidJSON {
-			t.Fatalf("got (%q, %q), want (%q, %q)", res.Outcome, res.Reason, telemetry.Incomplete, reasonInvalidJSON)
+		if res.Outcome != telemetry.Incomplete || res.Reason != reasonMissingTerminal {
+			t.Fatalf("got (%q, %q), want (%q, %q)", res.Outcome, res.Reason, telemetry.Incomplete, reasonMissingTerminal)
 		}
 	})
 

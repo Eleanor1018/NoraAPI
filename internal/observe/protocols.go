@@ -7,158 +7,250 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 )
 
+const (
+	maxArrayElems    = 64
+	maxContentProbes = 64
+)
+
+// jsonString decodes short JSON enum strings without failing on non-string values.
+type jsonString string
+
+func (s *jsonString) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || b[0] != '"' {
+		return nil
+	}
+	if len(b) > 256 {
+		*s = "?"
+		return nil
+	}
+	var v string
+	if json.Unmarshal(b, &v) == nil {
+		*s = jsonString(v)
+	}
+	return nil
+}
+
 func jsonNonEmptyString(raw json.RawMessage) bool {
 	b := bytes.TrimSpace(raw)
-	if len(b) < 2 || b[0] != '"' {
+	return len(b) > 2 && b[0] == '"' && b[len(b)-1] == '"'
+}
+
+func hasJSONValue(raw json.RawMessage) bool {
+	b := bytes.TrimSpace(raw)
+	return len(b) > 0 && !bytes.Equal(b, []byte("null"))
+}
+
+func hasErrorValue(raw json.RawMessage) bool {
+	b := bytes.TrimSpace(raw)
+	return len(b) > 0 &&
+		!bytes.Equal(b, []byte("null")) &&
+		!bytes.Equal(b, []byte("false")) &&
+		!bytes.Equal(b, []byte(`""`))
+}
+
+func unmarshalObject(raw json.RawMessage, dst any) bool {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || b[0] != '{' {
 		return false
 	}
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
+	return json.Unmarshal(b, dst) == nil
+}
+
+func walkJSONArray(raw json.RawMessage, limit int, fn func(idx int, elem json.RawMessage) bool) (truncated, ok bool) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || b[0] != '[' {
+		return false, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('[') {
+		return false, false
+	}
+	var elem json.RawMessage
+	for i := 0; dec.More(); i++ {
+		if i >= limit {
+			return true, true
+		}
+		elem = elem[:0]
+		if err := dec.Decode(&elem); err != nil {
+			return false, false
+		}
+		if fn(i, elem) {
+			return false, true
+		}
+	}
+	return false, true
+}
+
+func probeArray(raw json.RawMessage, budget *int, fn func(elem json.RawMessage) bool) bool {
+	if *budget <= 0 {
 		return false
 	}
-	return s != ""
+	found := false
+	walkJSONArray(raw, *budget, func(_ int, elem json.RawMessage) bool {
+		*budget--
+		if fn(elem) {
+			found = true
+			return true
+		}
+		return *budget <= 0
+	})
+	return found
+}
+
+var chatFinishReasons = map[string]verdict{
+	"stop":                         {telemetry.Completed, reasonStop},
+	"tool_calls":                   {telemetry.Completed, "tool_calls"},
+	"function_call":                {telemetry.Completed, "function_call"},
+	"length":                       {telemetry.Incomplete, "length"},
+	"content_filter":               {telemetry.Incomplete, "content_filter"},
+	"error":                        {telemetry.Failed, "finish_error"},
+	"insufficient_system_resource": {telemetry.Failed, "insufficient_system_resource"},
+	"aborted":                      {telemetry.Failed, "aborted"},
+}
+
+var anthropicStopReasons = map[string]verdict{
+	"end_turn":                      {telemetry.Completed, "end_turn"},
+	"tool_use":                      {telemetry.Completed, "tool_use"},
+	"stop_sequence":                 {telemetry.Completed, "stop_sequence"},
+	"max_tokens":                    {telemetry.Incomplete, "max_tokens"},
+	"model_context_window_exceeded": {telemetry.Incomplete, "max_tokens"},
+	"refusal":                       {telemetry.Incomplete, "refusal"},
+	"pause_turn":                    {telemetry.Incomplete, "pause_turn"},
+}
+
+var geminiFinishReasons = map[string]verdict{
+	"STOP":                     {telemetry.Completed, reasonStop},
+	"MAX_TOKENS":               {telemetry.Incomplete, "max_tokens"},
+	"SAFETY":                   {telemetry.Incomplete, "safety"},
+	"RECITATION":               {telemetry.Incomplete, "recitation"},
+	"PROHIBITED_CONTENT":       {telemetry.Incomplete, "prohibited_content"},
+	"IMAGE_PROHIBITED_CONTENT": {telemetry.Incomplete, "prohibited_content"},
+	"BLOCKLIST":                {telemetry.Incomplete, "blocklist"},
+	"SPII":                     {telemetry.Incomplete, "spii"},
+	"IMAGE_SAFETY":             {telemetry.Incomplete, "image_safety"},
+	"LANGUAGE":                 {telemetry.Incomplete, "language"},
+	"NO_IMAGE":                 {telemetry.Incomplete, "no_image"},
+	"OTHER":                    {telemetry.Incomplete, "other"},
+	"MALFORMED_FUNCTION_CALL":  {telemetry.Failed, "malformed_function_call"},
+	"UNEXPECTED_TOOL_CALL":     {telemetry.Failed, "unexpected_tool_call"},
+	"TOO_MANY_TOOL_CALLS":      {telemetry.Failed, "too_many_tool_calls"},
+}
+
+func mapReason(table map[string]verdict, raw jsonString) (verdict, bool) {
+	if raw == "" {
+		return verdict{}, false
+	}
+	if v, ok := table[string(raw)]; ok {
+		return v, true
+	}
+	return verdict{telemetry.Incomplete, reasonUnknownFinishReason}, true
 }
 
 // --- OpenAI Responses ---
 
-type responsesUsage struct {
-	InputTokens        tokenCount `json:"input_tokens"`
-	OutputTokens       tokenCount `json:"output_tokens"`
-	TotalTokens        tokenCount `json:"total_tokens"`
-	InputTokensDetails *struct {
-		CachedTokens tokenCount `json:"cached_tokens"`
-	} `json:"input_tokens_details"`
-}
-
-type responsesIncompleteDetails struct {
-	Reason string `json:"reason"`
-}
-
-type responsesOutputItem struct {
-	Type      string          `json:"type"`
-	CallID    string          `json:"call_id"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-	Input     json.RawMessage `json:"input"`
-	Content   []struct {
-		Type    string `json:"type"`
-		Text    string `json:"text"`
-		Refusal string `json:"refusal"`
-	} `json:"content"`
-	Summary []struct {
-		Text string `json:"text"`
-	} `json:"summary"`
-}
-
 type responsesObject struct {
-	Status            string                      `json:"status"`
-	Error             json.RawMessage             `json:"error"`
-	IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
-	Output            []responsesOutputItem       `json:"output"`
-	OutputText        json.RawMessage             `json:"output_text"`
-	Usage             *responsesUsage             `json:"usage"`
+	Status            jsonString      `json:"status"`
+	Error             json.RawMessage `json:"error"`
+	IncompleteDetails json.RawMessage `json:"incomplete_details"`
+	Output            json.RawMessage `json:"output"`
+	OutputText        json.RawMessage `json:"output_text"`
+	Usage             json.RawMessage `json:"usage"`
 }
 
 type responsesEvent struct {
-	Type      string               `json:"type"`
-	Error     json.RawMessage      `json:"error"`
-	Response  *responsesObject     `json:"response"`
-	Delta     json.RawMessage      `json:"delta"`
-	Text      json.RawMessage      `json:"text"`
-	Refusal   json.RawMessage      `json:"refusal"`
-	Arguments json.RawMessage      `json:"arguments"`
-	Input     json.RawMessage      `json:"input"`
-	Item      *responsesOutputItem `json:"item"`
-	Part      *struct {
-		Type    string `json:"type"`
-		Text    string `json:"text"`
-		Refusal string `json:"refusal"`
-	} `json:"part"`
+	Type      jsonString      `json:"type"`
+	Error     json.RawMessage `json:"error"`
+	Response  json.RawMessage `json:"response"`
+	Delta     json.RawMessage `json:"delta"`
+	Text      json.RawMessage `json:"text"`
+	Refusal   json.RawMessage `json:"refusal"`
+	Arguments json.RawMessage `json:"arguments"`
+	Input     json.RawMessage `json:"input"`
+	Item      json.RawMessage `json:"item"`
+	Part      json.RawMessage `json:"part"`
 }
 
 func (s *observerState) handleResponsesEvent(event string, data []byte) {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		}
-		return
+	switch event {
+	case "error":
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
+	case "response.failed":
+		s.verdict.raise(telemetry.Failed, reasonResponseFailed)
+	case "response.cancelled":
+		s.verdict.raise(telemetry.Cancelled, reasonResponseCancelled)
+	case "response.incomplete":
+		defer s.verdict.raise(telemetry.Incomplete, reasonResponseIncomplete)
 	}
-	if bytes.Equal(trimmed, []byte("[DONE]")) {
+
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("[DONE]")) {
 		return
 	}
 	if trimmed[0] != '{' {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+		s.malformed = true
 		return
 	}
 
 	var ev responsesEvent
-	if err := json.Unmarshal(trimmed, &ev); err != nil {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+	if json.Unmarshal(trimmed, &ev) != nil {
+		s.malformed = true
 		return
 	}
 
-	if ev.Response != nil && ev.Response.Usage != nil {
-		s.applyResponsesUsage(ev.Response.Usage)
+	var resp responsesObject
+	hasResp := unmarshalObject(ev.Response, &resp)
+	if hasResp {
+		s.applyResponsesUsage(resp.Usage)
 	}
 
-	evType := ev.Type
+	evType := string(ev.Type)
 	if evType == "" {
 		evType = event
 	}
-
 	if event == "error" || evType == "error" {
-		s.setOutcome(telemetry.Failed, reasonStreamError)
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
 		return
 	}
 	if hasErrorValue(ev.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
-	if ev.Response != nil && hasErrorValue(ev.Response.Error) {
-		if responsesObjectHasContent(ev.Response) {
+	if hasResp && hasErrorValue(resp.Error) {
+		if !s.hasContent && responsesObjectHasContent(&resp) {
 			s.hasContent = true
 		}
-		s.setOutcome(telemetry.Failed, reasonResponseFailed)
+		s.verdict.raise(telemetry.Failed, reasonResponseFailed)
 		return
 	}
 
 	switch evType {
 	case "response.failed":
-		if ev.Response != nil && responsesObjectHasContent(ev.Response) {
+		if hasResp && !s.hasContent && responsesObjectHasContent(&resp) {
 			s.hasContent = true
 		}
-		s.setOutcome(telemetry.Failed, reasonResponseFailed)
+		s.verdict.raise(telemetry.Failed, reasonResponseFailed)
 	case "response.cancelled":
-		if ev.Response != nil && responsesObjectHasContent(ev.Response) {
+		if hasResp && !s.hasContent && responsesObjectHasContent(&resp) {
 			s.hasContent = true
 		}
-		s.setOutcome(telemetry.Cancelled, reasonResponseCancelled)
+		s.verdict.raise(telemetry.Cancelled, reasonResponseCancelled)
 	case "response.incomplete":
-		if ev.Response != nil && responsesObjectHasContent(ev.Response) {
+		if hasResp && !s.hasContent && responsesObjectHasContent(&resp) {
 			s.hasContent = true
 		}
-		var details *responsesIncompleteDetails
-		if ev.Response != nil {
-			details = ev.Response.IncompleteDetails
-		}
-		s.setOutcome(telemetry.Incomplete, mapResponsesIncompleteReason(details))
+		s.verdict.raise(telemetry.Incomplete, mapResponsesIncompleteReason(resp.IncompleteDetails))
 	case "response.completed":
-		if ev.Response != nil {
-			if responsesObjectHasContent(ev.Response) {
+		if hasResp {
+			if !s.hasContent && responsesObjectHasContent(&resp) {
 				s.hasContent = true
 			}
-			s.applyResponsesStatus(ev.Response, true)
+			s.applyResponsesStatus(&resp, true)
+		} else if hasJSONValue(ev.Response) {
+			s.malformed = true
 		} else {
-			s.setOutcome(telemetry.Completed, reasonCompleted)
+			s.verdict.raise(telemetry.Completed, reasonCompleted)
 		}
 	case "response.output_text.delta",
 		"response.refusal.delta",
@@ -167,31 +259,34 @@ func (s *observerState) handleResponsesEvent(event string, data []byte) {
 		"response.mcp_call_arguments.delta",
 		"response.reasoning_summary_text.delta",
 		"response.reasoning_text.delta":
-		if jsonNonEmptyString(ev.Delta) {
+		if !s.hasContent && jsonNonEmptyString(ev.Delta) {
 			s.hasContent = true
 		}
 	case "response.output_text.done":
-		if jsonNonEmptyString(ev.Text) {
+		if !s.hasContent && jsonNonEmptyString(ev.Text) {
 			s.hasContent = true
 		}
 	case "response.refusal.done":
-		if jsonNonEmptyString(ev.Refusal) {
+		if !s.hasContent && jsonNonEmptyString(ev.Refusal) {
 			s.hasContent = true
 		}
 	case "response.function_call_arguments.done", "response.mcp_call_arguments.done":
-		if jsonNonEmptyString(ev.Arguments) {
+		if !s.hasContent && jsonNonEmptyString(ev.Arguments) {
 			s.hasContent = true
 		}
 	case "response.custom_tool_call_input.done":
-		if jsonNonEmptyString(ev.Input) {
+		if !s.hasContent && jsonNonEmptyString(ev.Input) {
 			s.hasContent = true
 		}
 	case "response.output_item.added", "response.output_item.done":
-		if ev.Item != nil && responsesItemHasContent(ev.Item) {
-			s.hasContent = true
+		if !s.hasContent {
+			budget := maxContentProbes
+			if responsesItemHasContent(ev.Item, &budget) {
+				s.hasContent = true
+			}
 		}
 	case "response.content_part.added", "response.content_part.done":
-		if ev.Part != nil && (ev.Part.Text != "" || ev.Part.Refusal != "") {
+		if !s.hasContent && responsesPartHasContent(ev.Part) {
 			s.hasContent = true
 		}
 	}
@@ -199,65 +294,75 @@ func (s *observerState) handleResponsesEvent(event string, data []byte) {
 
 func (s *observerState) handleResponsesJSON(body []byte) {
 	var resp responsesObject
-	if err := json.Unmarshal(body, &resp); err != nil {
-		s.setOutcome(telemetry.Incomplete, reasonInvalidJSON)
+	if json.Unmarshal(body, &resp) != nil {
+		s.verdict.raise(telemetry.Incomplete, reasonInvalidJSON)
 		return
 	}
-	if resp.Usage != nil {
-		s.applyResponsesUsage(resp.Usage)
-	}
+	s.applyResponsesUsage(resp.Usage)
 	if responsesObjectHasContent(&resp) {
 		s.hasContent = true
 	}
 	if hasErrorValue(resp.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
-	s.applyResponsesStatus(&resp, true)
+	s.applyResponsesStatus(&resp, s.hasContent)
 }
 
 func (s *observerState) applyResponsesStatus(resp *responsesObject, allowEmptyCompleted bool) {
 	if hasErrorValue(resp.Error) {
-		s.setOutcome(telemetry.Failed, reasonResponseFailed)
+		s.verdict.raise(telemetry.Failed, reasonResponseFailed)
 		return
 	}
 	switch resp.Status {
 	case "completed":
-		s.setOutcome(telemetry.Completed, reasonCompleted)
+		s.verdict.raise(telemetry.Completed, reasonCompleted)
 	case "":
 		if allowEmptyCompleted {
-			s.setOutcome(telemetry.Completed, reasonCompleted)
+			s.verdict.raise(telemetry.Completed, reasonCompleted)
 		}
 	case "failed":
-		s.setOutcome(telemetry.Failed, reasonResponseFailed)
+		s.verdict.raise(telemetry.Failed, reasonResponseFailed)
 	case "incomplete":
-		s.setOutcome(telemetry.Incomplete, mapResponsesIncompleteReason(resp.IncompleteDetails))
+		s.verdict.raise(telemetry.Incomplete, mapResponsesIncompleteReason(resp.IncompleteDetails))
 	case "cancelled":
-		s.setOutcome(telemetry.Cancelled, reasonResponseCancelled)
+		s.verdict.raise(telemetry.Cancelled, reasonResponseCancelled)
 	case "in_progress", "queued":
-		s.setOutcome(telemetry.Incomplete, reasonResponseIncomplete)
+		s.verdict.raise(telemetry.Incomplete, reasonResponseIncomplete)
 	default:
-		s.setOutcome(telemetry.Incomplete, reasonUnknownStatus)
+		s.verdict.raise(telemetry.Incomplete, reasonUnknownStatus)
 	}
 }
 
-func (s *observerState) applyResponsesUsage(u *responsesUsage) {
-	var cached tokenCount
-	if u.InputTokensDetails != nil {
-		cached = u.InputTokensDetails.CachedTokens
+func (s *observerState) applyResponsesUsage(raw json.RawMessage) {
+	var u struct {
+		InputTokens        tokenCount      `json:"input_tokens"`
+		OutputTokens       tokenCount      `json:"output_tokens"`
+		TotalTokens        tokenCount      `json:"total_tokens"`
+		InputTokensDetails json.RawMessage `json:"input_tokens_details"`
 	}
-	s.usage.replace(u.InputTokens, u.OutputTokens, u.TotalTokens, cached)
+	if !unmarshalObject(raw, &u) {
+		return
+	}
+	var details struct {
+		CachedTokens tokenCount `json:"cached_tokens"`
+	}
+	unmarshalObject(u.InputTokensDetails, &details)
+	s.usage.replace(u.InputTokens, u.OutputTokens, u.TotalTokens, details.CachedTokens)
 }
 
-func mapResponsesIncompleteReason(d *responsesIncompleteDetails) string {
-	if d == nil {
+func mapResponsesIncompleteReason(raw json.RawMessage) string {
+	var d struct {
+		Reason jsonString `json:"reason"`
+	}
+	if !unmarshalObject(raw, &d) {
 		return reasonResponseIncomplete
 	}
 	switch d.Reason {
 	case "max_output_tokens":
-		return reasonMaxOutputTokens
+		return "max_output_tokens"
 	case "content_filter":
-		return reasonContentFilter
+		return "content_filter"
 	default:
 		return reasonResponseIncomplete
 	}
@@ -267,332 +372,264 @@ func responsesObjectHasContent(resp *responsesObject) bool {
 	if jsonNonEmptyString(resp.OutputText) {
 		return true
 	}
-	for i := range resp.Output {
-		if responsesItemHasContent(&resp.Output[i]) {
-			return true
-		}
-	}
-	return false
+	budget := maxContentProbes
+	return probeArray(resp.Output, &budget, func(elem json.RawMessage) bool {
+		return responsesItemHasContent(elem, &budget)
+	})
 }
 
-func responsesItemHasContent(item *responsesOutputItem) bool {
+func responsesItemHasContent(raw json.RawMessage, budget *int) bool {
+	var item struct {
+		Type      jsonString      `json:"type"`
+		CallID    json.RawMessage `json:"call_id"`
+		Name      json.RawMessage `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+		Input     json.RawMessage `json:"input"`
+		Content   json.RawMessage `json:"content"`
+		Summary   json.RawMessage `json:"summary"`
+	}
+	if !unmarshalObject(raw, &item) {
+		return false
+	}
 	switch item.Type {
 	case "function_call", "custom_tool_call", "mcp_call":
-		return item.Name != "" || item.CallID != "" || jsonNonEmptyString(item.Arguments) || jsonNonEmptyString(item.Input)
+		return jsonNonEmptyString(item.Name) || jsonNonEmptyString(item.CallID) ||
+			jsonNonEmptyString(item.Arguments) || jsonNonEmptyString(item.Input)
 	case "reasoning":
-		for i := range item.Summary {
-			if item.Summary[i].Text != "" {
-				return true
-			}
-		}
-		return false
+		return probeArray(item.Summary, budget, responsesPartHasContent)
 	default:
-		for i := range item.Content {
-			if item.Content[i].Text != "" || item.Content[i].Refusal != "" {
-				return true
-			}
-		}
-		return false
+		return probeArray(item.Content, budget, responsesPartHasContent)
 	}
 }
 
-// --- OpenAI Chat Completions ---
-
-type chatUsage struct {
-	PromptTokens        tokenCount `json:"prompt_tokens"`
-	CompletionTokens    tokenCount `json:"completion_tokens"`
-	TotalTokens         tokenCount `json:"total_tokens"`
-	PromptCacheHit      tokenCount `json:"prompt_cache_hit_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens tokenCount `json:"cached_tokens"`
-	} `json:"prompt_tokens_details"`
+func responsesPartHasContent(raw json.RawMessage) bool {
+	var part struct {
+		Text    json.RawMessage `json:"text"`
+		Refusal json.RawMessage `json:"refusal"`
+	}
+	return unmarshalObject(raw, &part) && (jsonNonEmptyString(part.Text) || jsonNonEmptyString(part.Refusal))
 }
 
-type chatToolCall struct {
-	ID       string `json:"id"`
-	Function *struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-type chatFunctionCall struct {
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
-}
-
-type chatContentCarrier struct {
-	Content          json.RawMessage   `json:"content"`
-	Refusal          json.RawMessage   `json:"refusal"`
-	ReasoningContent json.RawMessage   `json:"reasoning_content"`
-	Reasoning        json.RawMessage   `json:"reasoning"`
-	ToolCalls        []chatToolCall    `json:"tool_calls"`
-	FunctionCall     *chatFunctionCall `json:"function_call"`
-}
-
-type chatChoice struct {
-	FinishReason string              `json:"finish_reason"`
-	Delta        *chatContentCarrier `json:"delta"`
-	Message      *chatContentCarrier `json:"message"`
-}
+// --- OpenAI / DeepSeek Chat Completions ---
 
 type chatPayload struct {
 	Error   json.RawMessage `json:"error"`
-	Choices []chatChoice    `json:"choices"`
-	Usage   *chatUsage      `json:"usage"`
+	Choices json.RawMessage `json:"choices"`
+	Usage   json.RawMessage `json:"usage"`
+}
+
+type chatChoice struct {
+	FinishReason jsonString      `json:"finish_reason"`
+	Delta        json.RawMessage `json:"delta"`
+	Message      json.RawMessage `json:"message"`
 }
 
 func (s *observerState) handleChatEvent(event string, data []byte) {
+	if event == "error" {
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
+	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		}
 		return
 	}
 	if bytes.Equal(trimmed, []byte("[DONE]")) {
-		s.chatDone = true
+		if event != "error" {
+			s.sawDone = true
+		}
 		return
 	}
 	if trimmed[0] != '{' {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+		s.malformed = true
 		return
 	}
 
 	var chunk chatPayload
-	if err := json.Unmarshal(trimmed, &chunk); err != nil {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+	if json.Unmarshal(trimmed, &chunk) != nil {
+		s.malformed = true
 		return
 	}
-
-	if chunk.Usage != nil {
-		s.applyChatUsage(chunk.Usage)
-	}
+	s.applyChatUsage(chunk.Usage)
 	if event == "error" {
-		s.setOutcome(telemetry.Failed, reasonStreamError)
 		return
 	}
 	if hasErrorValue(chunk.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
 
-	for i := range chunk.Choices {
-		ch := &chunk.Choices[i]
-		if chatCarrierHasContent(ch.Delta) || chatCarrierHasContent(ch.Message) {
+	truncated, _ := walkJSONArray(chunk.Choices, maxArrayElems, func(_ int, elem json.RawMessage) bool {
+		var ch chatChoice
+		if !unmarshalObject(elem, &ch) {
+			return false
+		}
+		if !s.hasContent && (chatCarrierHasContent(ch.Delta) || chatCarrierHasContent(ch.Message)) {
 			s.hasContent = true
 		}
-		if out, rsn, ok := mapChatFinishReason(ch.FinishReason); ok {
-			s.recordChatFinish(out, rsn)
+		if v, ok := mapReason(chatFinishReasons, ch.FinishReason); ok {
+			s.recordPending(v)
 		}
+		return false
+	})
+	if truncated {
+		s.recordPending(verdict{telemetry.Incomplete, reasonEventTooLarge})
 	}
 }
 
 func (s *observerState) handleChatJSON(body []byte) {
 	var resp chatPayload
-	if err := json.Unmarshal(body, &resp); err != nil {
-		s.setOutcome(telemetry.Incomplete, reasonInvalidJSON)
+	if json.Unmarshal(body, &resp) != nil {
+		s.verdict.raise(telemetry.Incomplete, reasonInvalidJSON)
 		return
 	}
-	if resp.Usage != nil {
-		s.applyChatUsage(resp.Usage)
-	}
+	s.applyChatUsage(resp.Usage)
 	if hasErrorValue(resp.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
 
 	sawFinish := false
-	for i := range resp.Choices {
-		ch := &resp.Choices[i]
-		if chatCarrierHasContent(ch.Message) || chatCarrierHasContent(ch.Delta) {
+	truncated, _ := walkJSONArray(resp.Choices, maxArrayElems, func(_ int, elem json.RawMessage) bool {
+		var ch chatChoice
+		if !unmarshalObject(elem, &ch) {
+			return false
+		}
+		if !s.hasContent && (chatCarrierHasContent(ch.Message) || chatCarrierHasContent(ch.Delta)) {
 			s.hasContent = true
 		}
-		if out, rsn, ok := mapChatFinishReason(ch.FinishReason); ok {
+		if v, ok := mapReason(chatFinishReasons, ch.FinishReason); ok {
 			sawFinish = true
-			s.setOutcome(out, rsn)
+			s.verdict.raise(v.kind, v.reason)
 		}
+		return false
+	})
+	if truncated {
+		s.verdict.raise(telemetry.Incomplete, reasonBodyTooLarge)
 	}
-	if !sawFinish {
-		s.setOutcome(telemetry.Completed, reasonCompleted)
+	if !sawFinish && s.hasContent {
+		s.verdict.raise(telemetry.Completed, reasonCompleted)
 	}
 }
 
-func (s *observerState) applyChatUsage(u *chatUsage) {
-	var cached tokenCount
-	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens.state != countAbsent {
-		cached = u.PromptTokensDetails.CachedTokens
-	} else if u.PromptCacheHit.state != countAbsent {
+func (s *observerState) applyChatUsage(raw json.RawMessage) {
+	var u struct {
+		PromptTokens        tokenCount      `json:"prompt_tokens"`
+		CompletionTokens    tokenCount      `json:"completion_tokens"`
+		TotalTokens         tokenCount      `json:"total_tokens"`
+		PromptCacheHit      tokenCount      `json:"prompt_cache_hit_tokens"`
+		PromptTokensDetails json.RawMessage `json:"prompt_tokens_details"`
+	}
+	if !unmarshalObject(raw, &u) {
+		return
+	}
+	var details struct {
+		CachedTokens tokenCount `json:"cached_tokens"`
+	}
+	unmarshalObject(u.PromptTokensDetails, &details)
+	cached := details.CachedTokens
+	if cached.state == countAbsent {
 		cached = u.PromptCacheHit
 	}
 	s.usage.replace(u.PromptTokens, u.CompletionTokens, u.TotalTokens, cached)
 }
 
-func mapChatFinishReason(raw string) (outcome, reason string, ok bool) {
-	if raw == "" {
-		return "", "", false
+func chatCarrierHasContent(raw json.RawMessage) bool {
+	var c struct {
+		Content          json.RawMessage `json:"content"`
+		Refusal          json.RawMessage `json:"refusal"`
+		ReasoningContent json.RawMessage `json:"reasoning_content"`
+		Reasoning        json.RawMessage `json:"reasoning"`
+		ToolCalls        json.RawMessage `json:"tool_calls"`
+		FunctionCall     json.RawMessage `json:"function_call"`
 	}
-	switch raw {
-	case "stop":
-		return telemetry.Completed, reasonStop, true
-	case "tool_calls":
-		return telemetry.Completed, reasonToolCalls, true
-	case "function_call":
-		return telemetry.Completed, reasonFunctionCall, true
-	case "length":
-		return telemetry.Incomplete, reasonLength, true
-	case "content_filter":
-		return telemetry.Incomplete, reasonContentFilter, true
-	case "error":
-		return telemetry.Failed, reasonFinishError, true
-	default:
-		return telemetry.Incomplete, reasonUnknownFinishReason, true
-	}
-}
-
-func chatCarrierHasContent(c *chatContentCarrier) bool {
-	if c == nil {
+	if !unmarshalObject(raw, &c) {
 		return false
 	}
-	if chatContentHasData(c.Content) ||
+	if jsonNonEmptyString(c.Content) ||
 		jsonNonEmptyString(c.Refusal) ||
 		jsonNonEmptyString(c.ReasoningContent) ||
-		jsonNonEmptyString(c.Reasoning) {
+		jsonNonEmptyString(c.Reasoning) ||
+		chatFunctionHasData(c.FunctionCall) {
 		return true
 	}
-	for i := range c.ToolCalls {
-		tc := &c.ToolCalls[i]
-		if tc.ID != "" {
-			return true
+	budget := maxContentProbes
+	if probeArray(c.Content, &budget, func(elem json.RawMessage) bool {
+		var part struct {
+			Text json.RawMessage `json:"text"`
 		}
-		if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-			return true
-		}
-	}
-	if c.FunctionCall != nil && (c.FunctionCall.Name != "" || c.FunctionCall.Arguments != "") {
+		return unmarshalObject(elem, &part) && jsonNonEmptyString(part.Text)
+	}) {
 		return true
 	}
-	return false
+	return probeArray(c.ToolCalls, &budget, func(elem json.RawMessage) bool {
+		var tc struct {
+			ID       json.RawMessage `json:"id"`
+			Function json.RawMessage `json:"function"`
+		}
+		return unmarshalObject(elem, &tc) && (jsonNonEmptyString(tc.ID) || chatFunctionHasData(tc.Function))
+	})
 }
 
-func chatContentHasData(raw json.RawMessage) bool {
-	if jsonNonEmptyString(raw) {
-		return true
+func chatFunctionHasData(raw json.RawMessage) bool {
+	var fn struct {
+		Name      json.RawMessage `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
-	b := bytes.TrimSpace(raw)
-	if len(b) == 0 || b[0] != '[' {
-		return false
-	}
-	var parts []struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(b, &parts); err != nil {
-		return false
-	}
-	for i := range parts {
-		if parts[i].Text != "" {
-			return true
-		}
-	}
-	return false
+	return unmarshalObject(raw, &fn) && (jsonNonEmptyString(fn.Name) || jsonNonEmptyString(fn.Arguments))
 }
 
 // --- Anthropic Messages ---
 
-type anthropicUsage struct {
-	InputTokens              tokenCount `json:"input_tokens"`
-	CacheCreationInputTokens tokenCount `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     tokenCount `json:"cache_read_input_tokens"`
-	OutputTokens             tokenCount `json:"output_tokens"`
-	TotalTokens              tokenCount `json:"total_tokens"`
-}
-
-type anthropicContentBlock struct {
-	Type     string `json:"type"`
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Text     string `json:"text"`
-	Thinking string `json:"thinking"`
-}
-
 type anthropicMessage struct {
-	Type       string                  `json:"type"`
-	Error      json.RawMessage         `json:"error"`
-	StopReason string                  `json:"stop_reason"`
-	Content    []anthropicContentBlock `json:"content"`
-	Usage      *anthropicUsage         `json:"usage"`
-}
-
-type anthropicDelta struct {
-	Type        string `json:"type"`
-	Text        string `json:"text"`
-	PartialJSON string `json:"partial_json"`
-	Thinking    string `json:"thinking"`
-	StopReason  string `json:"stop_reason"`
-}
-
-type anthropicEvent struct {
-	Type         string                 `json:"type"`
-	Error        json.RawMessage        `json:"error"`
-	Message      *anthropicMessage      `json:"message"`
-	ContentBlock *anthropicContentBlock `json:"content_block"`
-	Delta        *anthropicDelta        `json:"delta"`
-	Usage        *anthropicUsage        `json:"usage"`
+	Type       jsonString      `json:"type"`
+	Error      json.RawMessage `json:"error"`
+	StopReason jsonString      `json:"stop_reason"`
+	Content    json.RawMessage `json:"content"`
+	Usage      json.RawMessage `json:"usage"`
 }
 
 func (s *observerState) handleAnthropicEvent(event string, data []byte) {
+	if event == "error" {
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
+	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		}
 		return
 	}
 	if trimmed[0] != '{' {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+		s.malformed = true
 		return
 	}
 
-	var ev anthropicEvent
-	if err := json.Unmarshal(trimmed, &ev); err != nil {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+	var ev struct {
+		Type         jsonString      `json:"type"`
+		Error        json.RawMessage `json:"error"`
+		Message      json.RawMessage `json:"message"`
+		ContentBlock json.RawMessage `json:"content_block"`
+		Delta        json.RawMessage `json:"delta"`
+		Usage        json.RawMessage `json:"usage"`
+	}
+	if json.Unmarshal(trimmed, &ev) != nil {
+		s.malformed = true
 		return
 	}
 
-	if ev.Message != nil && ev.Message.Usage != nil {
-		s.applyAnthropicUsage(ev.Message.Usage)
+	var msg anthropicMessage
+	hasMsg := unmarshalObject(ev.Message, &msg)
+	if hasMsg {
+		s.applyAnthropicUsage(msg.Usage)
 	}
-	if ev.Usage != nil {
-		s.applyAnthropicUsage(ev.Usage)
-	}
+	s.applyAnthropicUsage(ev.Usage)
 
-	evType := ev.Type
+	evType := string(ev.Type)
 	if evType == "" {
 		evType = event
 	}
-
 	if event == "error" || evType == "error" {
-		s.setOutcome(telemetry.Failed, reasonStreamError)
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
 		return
 	}
-	if hasErrorValue(ev.Error) || (ev.Message != nil && hasErrorValue(ev.Message.Error)) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+	if hasErrorValue(ev.Error) || (hasMsg && hasErrorValue(msg.Error)) {
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
 
@@ -600,61 +637,74 @@ func (s *observerState) handleAnthropicEvent(event string, data []byte) {
 	case "ping":
 		return
 	case "message_start":
-		if ev.Message != nil {
-			for i := range ev.Message.Content {
-				if anthropicBlockHasContent(&ev.Message.Content[i]) {
+		if hasMsg {
+			if !s.hasContent {
+				budget := maxContentProbes
+				if probeArray(msg.Content, &budget, anthropicBlockHasContent) {
 					s.hasContent = true
 				}
 			}
-			if out, rsn, ok := mapAnthropicStopReason(ev.Message.StopReason); ok {
-				s.recordAnthropicStop(out, rsn)
+			if v, ok := mapReason(anthropicStopReasons, msg.StopReason); ok {
+				s.recordPending(v)
 			}
 		}
 	case "content_block_start":
-		if anthropicBlockHasContent(ev.ContentBlock) {
+		if !s.hasContent && anthropicBlockHasContent(ev.ContentBlock) {
 			s.hasContent = true
 		}
 	case "content_block_delta":
-		if anthropicDeltaHasContent(ev.Delta) {
+		if !s.hasContent && anthropicDeltaHasContent(ev.Delta) {
 			s.hasContent = true
 		}
 	case "message_delta":
-		if ev.Delta != nil {
-			if out, rsn, ok := mapAnthropicStopReason(ev.Delta.StopReason); ok {
-				s.recordAnthropicStop(out, rsn)
+		var d struct {
+			StopReason jsonString `json:"stop_reason"`
+		}
+		if unmarshalObject(ev.Delta, &d) {
+			if v, ok := mapReason(anthropicStopReasons, d.StopReason); ok {
+				s.recordPending(v)
 			}
 		}
 	case "message_stop":
-		s.anthropicStop = true
+		s.sawDone = true
 	}
 }
 
 func (s *observerState) handleAnthropicJSON(body []byte) {
 	var msg anthropicMessage
-	if err := json.Unmarshal(body, &msg); err != nil {
-		s.setOutcome(telemetry.Incomplete, reasonInvalidJSON)
+	if json.Unmarshal(body, &msg) != nil {
+		s.verdict.raise(telemetry.Incomplete, reasonInvalidJSON)
 		return
 	}
-	if msg.Usage != nil {
-		s.applyAnthropicUsage(msg.Usage)
-	}
+	s.applyAnthropicUsage(msg.Usage)
 	if msg.Type == "error" || hasErrorValue(msg.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
-	for i := range msg.Content {
-		if anthropicBlockHasContent(&msg.Content[i]) {
-			s.hasContent = true
-		}
+	budget := maxContentProbes
+	if probeArray(msg.Content, &budget, anthropicBlockHasContent) {
+		s.hasContent = true
 	}
-	if out, rsn, ok := mapAnthropicStopReason(msg.StopReason); ok {
-		s.setOutcome(out, rsn)
+	if v, ok := mapReason(anthropicStopReasons, msg.StopReason); ok {
+		s.verdict.raise(v.kind, v.reason)
 		return
 	}
-	s.setOutcome(telemetry.Completed, reasonCompleted)
+	if s.hasContent {
+		s.verdict.raise(telemetry.Completed, reasonCompleted)
+	}
 }
 
-func (s *observerState) applyAnthropicUsage(u *anthropicUsage) {
+func (s *observerState) applyAnthropicUsage(raw json.RawMessage) {
+	var u struct {
+		InputTokens              tokenCount `json:"input_tokens"`
+		CacheCreationInputTokens tokenCount `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     tokenCount `json:"cache_read_input_tokens"`
+		OutputTokens             tokenCount `json:"output_tokens"`
+		TotalTokens              tokenCount `json:"total_tokens"`
+	}
+	if !unmarshalObject(raw, &u) {
+		return
+	}
 	s.anthropicUsage.apply(
 		&s.usage,
 		u.InputTokens,
@@ -665,221 +715,196 @@ func (s *observerState) applyAnthropicUsage(u *anthropicUsage) {
 	)
 }
 
-func mapAnthropicStopReason(raw string) (outcome, reason string, ok bool) {
-	if raw == "" {
-		return "", "", false
+func anthropicBlockHasContent(raw json.RawMessage) bool {
+	var b struct {
+		Type     jsonString      `json:"type"`
+		ID       json.RawMessage `json:"id"`
+		Name     json.RawMessage `json:"name"`
+		Text     json.RawMessage `json:"text"`
+		Thinking json.RawMessage `json:"thinking"`
 	}
-	switch raw {
-	case "end_turn":
-		return telemetry.Completed, reasonEndTurn, true
-	case "tool_use":
-		return telemetry.Completed, reasonToolUse, true
-	case "stop_sequence":
-		return telemetry.Completed, reasonStopSequence, true
-	case "max_tokens", "model_context_window_exceeded":
-		return telemetry.Incomplete, reasonMaxTokens, true
-	case "refusal":
-		return telemetry.Incomplete, reasonRefusal, true
-	case "pause_turn":
-		return telemetry.Incomplete, reasonPauseTurn, true
-	default:
-		return telemetry.Incomplete, reasonUnknownFinishReason, true
-	}
-}
-
-func anthropicBlockHasContent(b *anthropicContentBlock) bool {
-	if b == nil {
+	if !unmarshalObject(raw, &b) {
 		return false
 	}
 	switch b.Type {
 	case "tool_use", "server_tool_use", "mcp_tool_use":
-		return b.Name != "" || b.ID != ""
+		return jsonNonEmptyString(b.Name) || jsonNonEmptyString(b.ID)
 	case "text":
-		return b.Text != ""
+		return jsonNonEmptyString(b.Text)
 	case "thinking":
-		return b.Thinking != ""
+		return jsonNonEmptyString(b.Thinking)
 	default:
-		return b.Text != "" || b.Thinking != ""
+		return jsonNonEmptyString(b.Text) || jsonNonEmptyString(b.Thinking)
 	}
 }
 
-func anthropicDeltaHasContent(d *anthropicDelta) bool {
-	if d == nil {
+func anthropicDeltaHasContent(raw json.RawMessage) bool {
+	var d struct {
+		Type        jsonString      `json:"type"`
+		Text        json.RawMessage `json:"text"`
+		PartialJSON json.RawMessage `json:"partial_json"`
+		Thinking    json.RawMessage `json:"thinking"`
+	}
+	if !unmarshalObject(raw, &d) {
 		return false
 	}
 	switch d.Type {
 	case "text_delta":
-		return d.Text != ""
+		return jsonNonEmptyString(d.Text)
 	case "input_json_delta":
-		return d.PartialJSON != ""
+		return jsonNonEmptyString(d.PartialJSON)
 	case "thinking_delta":
-		return d.Thinking != ""
+		return jsonNonEmptyString(d.Thinking)
 	case "signature_delta":
 		return false
 	default:
-		return d.Text != "" || d.PartialJSON != "" || d.Thinking != ""
+		return jsonNonEmptyString(d.Text) || jsonNonEmptyString(d.PartialJSON) || jsonNonEmptyString(d.Thinking)
 	}
 }
 
 // --- Gemini generateContent ---
 
-type geminiUsageMetadata struct {
-	PromptTokenCount        tokenCount `json:"promptTokenCount"`
-	CandidatesTokenCount    tokenCount `json:"candidatesTokenCount"`
-	TotalTokenCount         tokenCount `json:"totalTokenCount"`
-	CachedContentTokenCount tokenCount `json:"cachedContentTokenCount"`
-}
-
-type geminiPart struct {
-	Text           string          `json:"text"`
-	FunctionCall   json.RawMessage `json:"functionCall"`
-	ExecutableCode json.RawMessage `json:"executableCode"`
-	InlineData     json.RawMessage `json:"inlineData"`
-	FileData       json.RawMessage `json:"fileData"`
-}
-
-type geminiCandidate struct {
-	FinishReason string `json:"finishReason"`
-	Content      *struct {
-		Parts []geminiPart `json:"parts"`
-	} `json:"content"`
-}
-
-type geminiPromptFeedback struct {
-	BlockReason string `json:"blockReason"`
-}
-
 type geminiResponse struct {
-	Error          json.RawMessage       `json:"error"`
-	Candidates     []geminiCandidate     `json:"candidates"`
-	PromptFeedback *geminiPromptFeedback `json:"promptFeedback"`
-	UsageMetadata  *geminiUsageMetadata  `json:"usageMetadata"`
+	Error          json.RawMessage `json:"error"`
+	Candidates     json.RawMessage `json:"candidates"`
+	PromptFeedback json.RawMessage `json:"promptFeedback"`
+	UsageMetadata  json.RawMessage `json:"usageMetadata"`
 }
 
 func (s *observerState) handleGeminiEvent(event string, data []byte) {
+	if event == "error" {
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
+	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		}
 		return
 	}
 	if trimmed[0] != '{' {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+		s.malformed = true
 		return
 	}
 
 	var resp geminiResponse
-	if err := json.Unmarshal(trimmed, &resp); err != nil {
-		if event == "error" {
-			s.setOutcome(telemetry.Failed, reasonStreamError)
-		} else {
-			s.malformed = true
-		}
+	if json.Unmarshal(trimmed, &resp) != nil {
+		s.malformed = true
 		return
 	}
-
-	s.applyGeminiResponse(&resp, event == "error", false)
+	s.applyGeminiResponse(&resp, event == "error")
 }
 
 func (s *observerState) handleGeminiJSON(body []byte) {
 	var resp geminiResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		s.setOutcome(telemetry.Incomplete, reasonInvalidJSON)
+	if json.Unmarshal(body, &resp) != nil {
+		s.verdict.raise(telemetry.Incomplete, reasonInvalidJSON)
 		return
 	}
-	s.applyGeminiResponse(&resp, false, true)
+	s.applyGeminiResponse(&resp, false)
 }
 
-func (s *observerState) applyGeminiResponse(resp *geminiResponse, isErrorEvent, allowImplicitCompleted bool) {
-	if resp.UsageMetadata != nil {
-		s.usage.replace(
-			resp.UsageMetadata.PromptTokenCount,
-			resp.UsageMetadata.CandidatesTokenCount,
-			resp.UsageMetadata.TotalTokenCount,
-			resp.UsageMetadata.CachedContentTokenCount,
-		)
+func (s *observerState) applyGeminiResponse(resp *geminiResponse, isErrorEvent bool) {
+	var u struct {
+		Prompt     tokenCount `json:"promptTokenCount"`
+		Candidates tokenCount `json:"candidatesTokenCount"`
+		Total      tokenCount `json:"totalTokenCount"`
+		Cached     tokenCount `json:"cachedContentTokenCount"`
+	}
+	if unmarshalObject(resp.UsageMetadata, &u) {
+		s.usage.replace(u.Prompt, u.Candidates, u.Total, u.Cached)
 	}
 	if isErrorEvent {
-		s.setOutcome(telemetry.Failed, reasonStreamError)
 		return
 	}
 	if hasErrorValue(resp.Error) {
-		s.setOutcome(telemetry.Failed, reasonUpstreamError)
+		s.verdict.raise(telemetry.Failed, reasonUpstreamError)
 		return
 	}
 
-	sawTerminal := false
-	if resp.PromptFeedback != nil && resp.PromptFeedback.BlockReason != "" && resp.PromptFeedback.BlockReason != "BLOCK_REASON_UNSPECIFIED" {
-		sawTerminal = true
-		s.setOutcome(telemetry.Incomplete, reasonPromptBlocked)
+	var pf struct {
+		BlockReason jsonString `json:"blockReason"`
+	}
+	if unmarshalObject(resp.PromptFeedback, &pf) && pf.BlockReason != "" && pf.BlockReason != "BLOCK_REASON_UNSPECIFIED" {
+		s.verdict.raise(telemetry.Incomplete, "prompt_blocked")
 	}
 
-	for i := range resp.Candidates {
-		cand := &resp.Candidates[i]
-		if cand.Content != nil {
-			for j := range cand.Content.Parts {
-				if geminiPartHasContent(&cand.Content.Parts[j]) {
-					s.hasContent = true
-				}
+	truncated, _ := walkJSONArray(resp.Candidates, maxArrayElems, func(pos int, elem json.RawMessage) bool {
+		var cand struct {
+			Index        tokenCount      `json:"index"`
+			FinishReason jsonString      `json:"finishReason"`
+			Content      json.RawMessage `json:"content"`
+		}
+		if !unmarshalObject(elem, &cand) {
+			return false
+		}
+		if !s.hasContent && geminiContentHasData(cand.Content) {
+			s.hasContent = true
+		}
+
+		idx, idxOK := pos, true
+		switch cand.Index.state {
+		case countValid:
+			if cand.Index.val >= maxArrayElems {
+				idxOK = false
+			} else {
+				idx = int(cand.Index.val)
 			}
+		case countInvalid:
+			idxOK = false
 		}
-		if out, rsn, ok := mapGeminiFinishReason(cand.FinishReason); ok {
-			sawTerminal = true
-			s.setOutcome(out, rsn)
-		}
-	}
 
-	if allowImplicitCompleted && !sawTerminal {
-		s.setOutcome(telemetry.Completed, reasonCompleted)
+		var v verdict
+		var hasFinish bool
+		if cand.FinishReason != "FINISH_REASON_UNSPECIFIED" {
+			v, hasFinish = mapReason(geminiFinishReasons, cand.FinishReason)
+		}
+		s.recordGeminiCandidate(idx, idxOK, v, hasFinish)
+		return false
+	})
+	if truncated {
+		s.geminiUnbounded = true
 	}
 }
 
-func mapGeminiFinishReason(raw string) (outcome, reason string, ok bool) {
-	switch raw {
-	case "", "FINISH_REASON_UNSPECIFIED":
-		return "", "", false
-	case "STOP":
-		return telemetry.Completed, reasonStop, true
-	case "MAX_TOKENS":
-		return telemetry.Incomplete, reasonMaxTokens, true
-	case "SAFETY":
-		return telemetry.Incomplete, reasonSafety, true
-	case "RECITATION":
-		return telemetry.Incomplete, reasonRecitation, true
-	case "PROHIBITED_CONTENT", "IMAGE_PROHIBITED_CONTENT":
-		return telemetry.Incomplete, reasonProhibitedContent, true
-	case "BLOCKLIST":
-		return telemetry.Incomplete, reasonBlocklist, true
-	case "SPII":
-		return telemetry.Incomplete, reasonSPII, true
-	case "IMAGE_SAFETY":
-		return telemetry.Incomplete, reasonImageSafety, true
-	case "LANGUAGE":
-		return telemetry.Incomplete, reasonLanguage, true
-	case "NO_IMAGE":
-		return telemetry.Incomplete, reasonNoImage, true
-	case "OTHER":
-		return telemetry.Incomplete, reasonOther, true
-	case "MALFORMED_FUNCTION_CALL":
-		return telemetry.Failed, reasonMalformedFunctionCall, true
-	case "UNEXPECTED_TOOL_CALL":
-		return telemetry.Failed, reasonUnexpectedToolCall, true
-	case "TOO_MANY_TOOL_CALLS":
-		return telemetry.Failed, reasonTooManyToolCalls, true
-	default:
-		return telemetry.Incomplete, reasonUnknownFinishReason, true
+func (s *observerState) recordGeminiCandidate(idx int, idxOK bool, v verdict, hasFinish bool) {
+	if hasFinish && v.kind == telemetry.Failed {
+		s.verdict.raise(v.kind, v.reason)
+	}
+	if !idxOK || idx < 0 || idx >= maxArrayElems {
+		s.geminiUnbounded = true
+		if hasFinish && v.kind != telemetry.Completed {
+			s.verdict.raise(v.kind, v.reason)
+		}
+		return
+	}
+	if idx >= len(s.geminiCands) {
+		s.geminiCands = append(s.geminiCands, make([]geminiCandidateState, idx+1-len(s.geminiCands))...)
+	}
+	c := &s.geminiCands[idx]
+	c.seen = true
+	if hasFinish {
+		c.verdict.raise(v.kind, v.reason)
 	}
 }
 
-func geminiPartHasContent(p *geminiPart) bool {
-	return p.Text != "" ||
-		hasJSONValue(p.FunctionCall) ||
-		hasJSONValue(p.ExecutableCode) ||
-		hasJSONValue(p.InlineData) ||
-		hasJSONValue(p.FileData)
+func geminiContentHasData(raw json.RawMessage) bool {
+	var c struct {
+		Parts json.RawMessage `json:"parts"`
+	}
+	if !unmarshalObject(raw, &c) {
+		return false
+	}
+	budget := maxContentProbes
+	return probeArray(c.Parts, &budget, func(elem json.RawMessage) bool {
+		var p struct {
+			Text           json.RawMessage `json:"text"`
+			FunctionCall   json.RawMessage `json:"functionCall"`
+			ExecutableCode json.RawMessage `json:"executableCode"`
+			InlineData     json.RawMessage `json:"inlineData"`
+			FileData       json.RawMessage `json:"fileData"`
+		}
+		return unmarshalObject(elem, &p) && (jsonNonEmptyString(p.Text) ||
+			hasJSONValue(p.FunctionCall) ||
+			hasJSONValue(p.ExecutableCode) ||
+			hasJSONValue(p.InlineData) ||
+			hasJSONValue(p.FileData))
+	})
 }

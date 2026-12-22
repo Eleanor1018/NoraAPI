@@ -16,48 +16,23 @@ const (
 )
 
 const (
-	reasonCompleted             = "completed"
-	reasonStop                  = "stop"
-	reasonToolCalls             = "tool_calls"
-	reasonFunctionCall          = "function_call"
-	reasonDone                  = "done"
-	reasonEndTurn               = "end_turn"
-	reasonToolUse               = "tool_use"
-	reasonStopSequence          = "stop_sequence"
-	reasonMessageStop           = "message_stop"
-	reasonResponseCancelled     = "response_cancelled"
-	reasonResponseFailed        = "response_failed"
-	reasonResponseIncomplete    = "response_incomplete"
-	reasonStreamError           = "stream_error"
-	reasonUpstreamError         = "upstream_error"
-	reasonFinishError           = "finish_error"
-	reasonMalformedFunctionCall = "malformed_function_call"
-	reasonUnexpectedToolCall    = "unexpected_tool_call"
-	reasonTooManyToolCalls      = "too_many_tool_calls"
-	reasonMissingTerminal       = "missing_terminal"
-	reasonEventTooLarge         = "event_too_large"
-	reasonBodyTooLarge          = "body_too_large"
-	reasonEmptyBody             = "empty_body"
-	reasonInvalidJSON           = "invalid_json"
-	reasonUnsupportedProtocol   = "unsupported_protocol"
-	reasonMaxOutputTokens       = "max_output_tokens"
-	reasonMaxTokens             = "max_tokens"
-	reasonLength                = "length"
-	reasonContentFilter         = "content_filter"
-	reasonRefusal               = "refusal"
-	reasonPauseTurn             = "pause_turn"
-	reasonPromptBlocked         = "prompt_blocked"
-	reasonSafety                = "safety"
-	reasonRecitation            = "recitation"
-	reasonProhibitedContent     = "prohibited_content"
-	reasonBlocklist             = "blocklist"
-	reasonSPII                  = "spii"
-	reasonImageSafety           = "image_safety"
-	reasonLanguage              = "language"
-	reasonNoImage               = "no_image"
-	reasonOther                 = "other"
-	reasonUnknownStatus         = "unknown_status"
-	reasonUnknownFinishReason   = "unknown_finish_reason"
+	reasonCompleted           = "completed"
+	reasonStop                = "stop"
+	reasonDone                = "done"
+	reasonMessageStop         = "message_stop"
+	reasonResponseCancelled   = "response_cancelled"
+	reasonResponseFailed      = "response_failed"
+	reasonResponseIncomplete  = "response_incomplete"
+	reasonStreamError         = "stream_error"
+	reasonUpstreamError       = "upstream_error"
+	reasonMissingTerminal     = "missing_terminal"
+	reasonEventTooLarge       = "event_too_large"
+	reasonBodyTooLarge        = "body_too_large"
+	reasonEmptyBody           = "empty_body"
+	reasonInvalidJSON         = "invalid_json"
+	reasonUnsupportedProtocol = "unsupported_protocol"
+	reasonUnknownStatus       = "unknown_status"
+	reasonUnknownFinishReason = "unknown_finish_reason"
 )
 
 // Result holds the sanitized model outcome and normalized usage snapshot.
@@ -76,11 +51,10 @@ type Observer struct {
 // New creates a passive observer for one of "responses", "chat_completions",
 // "anthropic", or "gemini".
 func New(protocol string) *Observer {
-	supported := false
-	switch protocol {
-	case protocolResponses, protocolChatCompletions, protocolAnthropic, protocolGemini:
-		supported = true
-	}
+	supported := protocol == protocolResponses ||
+		protocol == protocolChatCompletions ||
+		protocol == protocolAnthropic ||
+		protocol == protocolGemini
 	return &Observer{
 		state: observerState{
 			protocol:  protocol,
@@ -94,9 +68,7 @@ func (o *Observer) Feed(chunk []byte) {
 	if o == nil || !o.state.supported || len(chunk) == 0 {
 		return
 	}
-	o.sse.feed(chunk, o.state.handleEvent, func() {
-		o.state.oversized = true
-	})
+	o.sse.feed(chunk, o.state.handleEvent, o.state.handleOversized)
 }
 
 // JSON inspects a complete JSON response body without modifying or retaining body.
@@ -109,17 +81,16 @@ func (o *Observer) JSON(body []byte) {
 		return
 	}
 	if len(body) > maxJSONBytes {
-		o.state.setOutcome(telemetry.Incomplete, reasonBodyTooLarge)
+		o.state.verdict.raise(telemetry.Incomplete, reasonBodyTooLarge)
 		return
 	}
-	trimmed := bytes.TrimPrefix(body, utf8BOM)
-	trimmed = bytes.TrimSpace(trimmed)
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, utf8BOM))
 	if len(trimmed) == 0 {
-		o.state.setOutcome(telemetry.Incomplete, reasonEmptyBody)
+		o.state.verdict.raise(telemetry.Incomplete, reasonEmptyBody)
 		return
 	}
 	if trimmed[0] != '{' {
-		o.state.setOutcome(telemetry.Incomplete, reasonInvalidJSON)
+		o.state.verdict.raise(telemetry.Incomplete, reasonInvalidJSON)
 		return
 	}
 	o.state.handleJSON(trimmed)
@@ -127,52 +98,21 @@ func (o *Observer) JSON(body []byte) {
 
 // HasContent reports whether real generated output (text or tool) has been observed.
 func (o *Observer) HasContent() bool {
-	if o == nil {
-		return false
-	}
-	return o.state.hasContent
+	return o != nil && o.state.hasContent
 }
 
 // Result returns the final sanitized outcome and usage at EOF.
+// Per the SSE spec, any pending event missing a terminating blank line is discarded.
 func (o *Observer) Result() Result {
 	if o == nil || !o.state.supported {
-		return Result{
-			Outcome: telemetry.Incomplete,
-			Reason:  reasonUnsupportedProtocol,
-		}
+		return Result{Outcome: telemetry.Incomplete, Reason: reasonUnsupportedProtocol}
 	}
-	if o.state.jsonMode {
-		return o.state.finalize()
-	}
-	if !o.sse.hasPending() {
-		return o.state.finalize()
-	}
-	finalState := o.state
-	o.sse.flushEOF(finalState.handleEvent, func() {
-		finalState.oversized = true
-	})
-	return finalState.finalize()
+	return o.state.finalize(o.sse.eventTooLarge)
 }
 
-type observerState struct {
-	protocol   string
-	supported  bool
-	jsonMode   bool
-	outcome    string
-	reason     string
-	hasContent bool
-	oversized  bool
-	malformed  bool
-	usage      usageSnapshot
-
-	chatDone          bool
-	chatFinishOutcome string
-	chatFinishReason  string
-
-	anthropicStop        bool
-	anthropicStopOutcome string
-	anthropicStopReason  string
-	anthropicUsage       anthropicUsageState
+type verdict struct {
+	kind   string
+	reason string
 }
 
 func outcomeRank(outcome string) int {
@@ -190,32 +130,58 @@ func outcomeRank(outcome string) int {
 	}
 }
 
-func (s *observerState) setOutcome(outcome, reason string) {
-	if outcomeRank(outcome) > outcomeRank(s.outcome) {
-		s.outcome = outcome
-		s.reason = reason
+func (v *verdict) raise(kind, reason string) {
+	if outcomeRank(kind) > outcomeRank(v.kind) {
+		v.kind = kind
+		v.reason = reason
 	}
 }
 
-func (s *observerState) recordChatFinish(outcome, reason string) {
-	if outcome == telemetry.Failed {
-		s.setOutcome(telemetry.Failed, reason)
-		return
-	}
-	if outcomeRank(outcome) > outcomeRank(s.chatFinishOutcome) {
-		s.chatFinishOutcome = outcome
-		s.chatFinishReason = reason
-	}
+type geminiCandidateState struct {
+	seen    bool
+	verdict verdict
 }
 
-func (s *observerState) recordAnthropicStop(outcome, reason string) {
-	if outcome == telemetry.Failed {
-		s.setOutcome(telemetry.Failed, reason)
+type observerState struct {
+	protocol   string
+	supported  bool
+	jsonMode   bool
+	hasContent bool
+	oversized  bool
+	malformed  bool
+	sawDone    bool
+	verdict    verdict
+	pending    verdict
+	usage      usageSnapshot
+
+	anthropicUsage  anthropicUsageState
+	geminiCands     []geminiCandidateState
+	geminiUnbounded bool
+}
+
+func (s *observerState) recordPending(v verdict) {
+	if v.kind == telemetry.Failed {
+		s.verdict.raise(v.kind, v.reason)
 		return
 	}
-	if outcomeRank(outcome) > outcomeRank(s.anthropicStopOutcome) {
-		s.anthropicStopOutcome = outcome
-		s.anthropicStopReason = reason
+	s.pending.raise(v.kind, v.reason)
+}
+
+func (s *observerState) handleOversized(event string) {
+	s.oversized = true
+	if event == "error" {
+		s.verdict.raise(telemetry.Failed, reasonStreamError)
+		return
+	}
+	if s.protocol == protocolResponses {
+		switch event {
+		case "response.failed":
+			s.verdict.raise(telemetry.Failed, reasonResponseFailed)
+		case "response.cancelled":
+			s.verdict.raise(telemetry.Cancelled, reasonResponseCancelled)
+		case "response.incomplete":
+			s.verdict.raise(telemetry.Incomplete, reasonResponseIncomplete)
+		}
 	}
 }
 
@@ -245,65 +211,106 @@ func (s *observerState) handleJSON(body []byte) {
 	}
 }
 
-func (s *observerState) finalize() Result {
-	if s.jsonMode {
-		outcome := s.outcome
-		reason := s.reason
-		if outcome == "" {
-			outcome = telemetry.Incomplete
-			reason = reasonMissingTerminal
-		}
-		return Result{
-			Outcome: outcome,
-			Reason:  reason,
-			Usage:   s.usage.toTelemetry(),
-		}
-	}
-
-	switch s.protocol {
-	case protocolChatCompletions:
-		if s.outcome == telemetry.Failed {
-			return Result{Outcome: s.outcome, Reason: s.reason, Usage: s.usage.toTelemetry()}
-		}
-		if !s.chatDone {
-			return s.incompleteEOF()
-		}
-		if s.chatFinishOutcome != "" {
-			return Result{Outcome: s.chatFinishOutcome, Reason: s.chatFinishReason, Usage: s.usage.toTelemetry()}
-		}
-		return Result{Outcome: telemetry.Completed, Reason: reasonDone, Usage: s.usage.toTelemetry()}
-
-	case protocolAnthropic:
-		if s.outcome == telemetry.Failed {
-			return Result{Outcome: s.outcome, Reason: s.reason, Usage: s.usage.toTelemetry()}
-		}
-		if !s.anthropicStop {
-			return s.incompleteEOF()
-		}
-		if s.anthropicStopOutcome != "" {
-			return Result{Outcome: s.anthropicStopOutcome, Reason: s.anthropicStopReason, Usage: s.usage.toTelemetry()}
-		}
-		return Result{Outcome: telemetry.Completed, Reason: reasonMessageStop, Usage: s.usage.toTelemetry()}
-
-	default:
-		if s.outcome != "" {
-			return Result{Outcome: s.outcome, Reason: s.reason, Usage: s.usage.toTelemetry()}
-		}
-		return s.incompleteEOF()
+func (s *observerState) result(v verdict) Result {
+	return Result{
+		Outcome: v.kind,
+		Reason:  v.reason,
+		Usage:   s.usage.toTelemetry(),
 	}
 }
 
-func (s *observerState) incompleteEOF() Result {
+func (s *observerState) finalize(sseOversized bool) Result {
+	if s.protocol == protocolGemini {
+		return s.finalizeGemini(sseOversized)
+	}
+	if s.jsonMode {
+		if s.verdict.kind != "" {
+			return s.result(s.verdict)
+		}
+		return s.result(verdict{telemetry.Incomplete, reasonMissingTerminal})
+	}
+	switch s.protocol {
+	case protocolChatCompletions, protocolAnthropic:
+		if s.verdict.kind == telemetry.Failed {
+			return s.result(s.verdict)
+		}
+		if !s.sawDone {
+			return s.incompleteEOF(sseOversized)
+		}
+		if s.pending.kind != "" {
+			return s.result(s.pending)
+		}
+		if s.protocol == protocolChatCompletions {
+			return s.result(verdict{telemetry.Completed, reasonDone})
+		}
+		return s.result(verdict{telemetry.Completed, reasonMessageStop})
+	default:
+		if s.verdict.kind != "" {
+			return s.result(s.verdict)
+		}
+		return s.incompleteEOF(sseOversized)
+	}
+}
+
+func (s *observerState) finalizeGemini(sseOversized bool) Result {
+	if s.verdict.kind == telemetry.Failed {
+		return s.result(s.verdict)
+	}
+
+	var (
+		seenCount   int
+		unfinished  bool
+		candVerdict verdict
+	)
+	for _, c := range s.geminiCands {
+		if !c.seen {
+			continue
+		}
+		seenCount++
+		if c.verdict.kind == "" {
+			unfinished = true
+		} else {
+			candVerdict.raise(c.verdict.kind, c.verdict.reason)
+		}
+	}
+
+	combined := s.verdict
+	combined.raise(candVerdict.kind, candVerdict.reason)
+
+	if combined.kind == telemetry.Failed || combined.kind == telemetry.Incomplete {
+		return s.result(combined)
+	}
+	if s.geminiUnbounded {
+		if s.jsonMode {
+			return s.result(verdict{telemetry.Incomplete, reasonMissingTerminal})
+		}
+		return s.incompleteEOF(sseOversized)
+	}
+	if unfinished {
+		if s.jsonMode && candVerdict.kind == "" && s.hasContent {
+			return s.result(verdict{telemetry.Completed, reasonCompleted})
+		}
+		if s.jsonMode {
+			return s.result(verdict{telemetry.Incomplete, reasonMissingTerminal})
+		}
+		return s.incompleteEOF(sseOversized)
+	}
+	if seenCount > 0 && combined.kind != "" {
+		return s.result(combined)
+	}
+	if s.jsonMode {
+		return s.result(verdict{telemetry.Incomplete, reasonMissingTerminal})
+	}
+	return s.incompleteEOF(sseOversized)
+}
+
+func (s *observerState) incompleteEOF(sseOversized bool) Result {
 	reason := reasonMissingTerminal
 	switch {
-	case s.oversized:
+	case s.oversized || sseOversized:
 		reason = reasonEventTooLarge
 	case s.malformed:
 		reason = reasonInvalidJSON
 	}
-	return Result{
-		Outcome: telemetry.Incomplete,
-		Reason:  reason,
-		Usage:   s.usage.toTelemetry(),
-	}
+	return s.result(verdict{telemetry.Incomplete, reason})
 }
