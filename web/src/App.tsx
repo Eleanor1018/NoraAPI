@@ -12,6 +12,7 @@ import { WorkerDetailSheet } from '@/components/WorkerDetailSheet'
 import { WorkersSection } from '@/components/WorkersSection'
 import { AppSidebar, type ConsoleRoute } from '@/components/layout/app-sidebar'
 import { Main } from '@/components/layout/main'
+import { RequestsSection } from '@/components/requests/RequestsSection'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -30,6 +31,7 @@ const ROUTE_TITLES: Record<ConsoleRoute, string> = {
   workers: '工作实例',
   seats: '席位',
   keys: '密钥',
+  requests: '使用日志',
 }
 
 function parseRouteFromHash(hash: string): ConsoleRoute {
@@ -37,6 +39,7 @@ function parseRouteFromHash(hash: string): ConsoleRoute {
   if (cleaned === 'workers') return 'workers'
   if (cleaned === 'seats') return 'seats'
   if (cleaned === 'keys') return 'keys'
+  if (cleaned === 'requests') return 'requests'
   return 'overview'
 }
 
@@ -44,6 +47,7 @@ function routeToHash(route: ConsoleRoute): string {
   if (route === 'workers') return '#/workers'
   if (route === 'seats') return '#/seats'
   if (route === 'keys') return '#/keys'
+  if (route === 'requests') return '#/requests'
   return '#/'
 }
 
@@ -335,6 +339,14 @@ export function App() {
                 seats={status.seats}
                 onCreateKey={handleCreateKey}
                 onRevokeKey={handleRevokeKey}
+              />
+            ) : null}
+
+            {route === 'requests' ? (
+              <RequestsSection
+                status={status}
+                syncedAt={gateway.lastSyncedAt}
+                queryRequests={gateway.queryRequests}
               />
             ) : null}
           </Main>

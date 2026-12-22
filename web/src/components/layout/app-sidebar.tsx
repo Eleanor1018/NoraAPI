@@ -1,4 +1,4 @@
-import { Clock, KeyRound, Layers, LayoutDashboard, Server } from 'lucide-react'
+import { Clock, KeyRound, Layers, LayoutDashboard, ScrollText, Server } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import {
   Sidebar,
@@ -14,7 +14,7 @@ import {
 import { formatCount, formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export type ConsoleRoute = 'overview' | 'workers' | 'seats' | 'keys'
+export type ConsoleRoute = 'overview' | 'workers' | 'seats' | 'keys' | 'requests'
 
 interface AppSidebarProps {
   activeRoute: ConsoleRoute
@@ -74,6 +74,11 @@ export function AppSidebar({
       label: '密钥',
       icon: KeyRound,
       count: keyCount,
+    },
+    {
+      id: 'requests',
+      label: '使用日志',
+      icon: ScrollText,
     },
   ]
 
