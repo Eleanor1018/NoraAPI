@@ -104,3 +104,30 @@ test('sign-in layout stays usable in a narrow panel and on tablets', async ({ pa
     }
   }
 })
+
+test('compact dashboard navigation and sign-out', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.goto('/admin/')
+  await page.getByLabel('账号', { exact: true }).fill(username)
+  await page.getByLabel('密码', { exact: true }).fill(password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  const toggle = page.getByRole('button', { name: '切换侧栏' })
+  const logout = page.getByLabel('退出登录')
+  await toggle.click()
+  await expect(page.locator('[data-collapsible="icon"]')).toBeVisible()
+  await expect(logout).toBeInViewport()
+  await page.getByRole('button', { name: /^工作实例/ }).click()
+  await expect(page).toHaveURL(/workers/)
+  if (process.env.SNAPSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.SNAPSHOT_DIR}/collapsed.png`,
+      animations: 'disabled',
+    })
+  }
+  await toggle.click()
+  await expect(page.getByRole('button', { name: /^席位/ })).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect(logout).toBeInViewport({ ratio: 1 })
+  await logout.click()
+  await expect(page.getByLabel('账号', { exact: true })).toHaveValue('')
+})
