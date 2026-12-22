@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/observe"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -68,9 +69,9 @@ func (w *responseWriter) finish(err error) {
 	rec := &w.record
 	if w.observer != nil && rec.Status == http.StatusOK {
 		res := w.observer.Result()
-		rec.Usage, rec.Outcome, rec.Reason = res.Usage, res.Outcome, res.Reason
+		rec.Usage, rec.Outcome, rec.Reason = res.Usage.Normalized(rec.Protocol != backend.Gemini), res.Outcome, res.Reason
 		rec.Transport = "complete"
-		if rec.Stream && res.Outcome == telemetry.Incomplete {
+		if rec.Stream && res.Reason == "missing_terminal" {
 			rec.Transport = "eof"
 		}
 	} else if err == nil {
