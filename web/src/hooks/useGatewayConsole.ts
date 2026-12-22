@@ -5,7 +5,11 @@ import {
   createApiKey as createApiKeyRequest,
   createBackend as createBackendRequest,
   createSeat as createSeatRequest,
+  fetchAuthMode,
   fetchGatewayStatus,
+  signInAccount,
+  revokeSession,
+  type AuthMode,
   isAbortError,
   resumeSeat,
   revokeApiKey as revokeApiKeyRequest,
@@ -21,6 +25,7 @@ import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requ
 export type PollIntervalMs = 5000 | 10000 | 30000 | 0
 
 export interface GatewayConsoleState {
+  authMode: AuthMode | null
   authenticated: boolean
   status: GatewayStatus | null
   lastSyncedAt: Date | null
@@ -32,7 +37,7 @@ export interface GatewayConsoleState {
   pollIntervalMs: PollIntervalMs
   nowMs: number
   setPollIntervalMs: (interval: PollIntervalMs) => void
-  signIn: (rawToken: string) => Promise<boolean>
+  signIn: (account: string, password: string) => Promise<boolean>
   signOut: () => void
   clearSignInError: () => void
   refresh: () => Promise<void>
@@ -47,7 +52,8 @@ export interface GatewayConsoleState {
 }
 
 export function useGatewayConsole(): GatewayConsoleState {
-  // Operator bearer token lives strictly in React memory — never persisted to Web Storage or cookies.
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null)
+  // Bearer credentials live only in memory for this page.
   const [token, setToken] = useState<string | null>(null)
   const [status, setStatus] = useState<GatewayStatus | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null)
@@ -63,6 +69,28 @@ export function useGatewayConsole(): GatewayConsoleState {
   const authEpochRef = useRef<number>(0)
   const mutation = useRef<AbortController | null>(null)
   const activeFetchRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let retry: number | undefined
+    const load = async () => {
+      try {
+        const mode = await fetchAuthMode(controller.signal)
+        if (controller.signal.aborted) return
+        setAuthMode(mode)
+        setSignInError(null)
+      } catch {
+        if (controller.signal.aborted) return
+        setSignInError('暂时无法连接，正在重试…')
+        retry = window.setTimeout(load, 3000)
+      }
+    }
+    void load()
+    return () => {
+      controller.abort()
+      window.clearTimeout(retry)
+    }
+  }, [])
 
   const evictSession = useCallback((notice: string | null) => {
     authEpochRef.current += 1
@@ -80,19 +108,22 @@ export function useGatewayConsole(): GatewayConsoleState {
   }, [])
 
   const signOut = useCallback(() => {
+    const current = tokenRef.current
     evictSession(null)
-  }, [evictSession])
+    const epoch = authEpochRef.current
+    if (authMode === 'account' && current) {
+      void revokeSession(current).catch(() => {
+        if (authEpochRef.current === epoch) setSessionNotice('本机已退出，未能确认服务器会话撤销。')
+      })
+    }
+  }, [authMode, evictSession])
 
   const clearSignInError = useCallback(() => {
     setSignInError(null)
   }, [])
 
-  const signIn = useCallback(async (rawToken: string): Promise<boolean> => {
-    const trimmed = rawToken.trim()
-    if (!trimmed) {
-      setSignInError('请输入专用运维令牌后再继续。')
-      return false
-    }
+  const signIn = useCallback(async (account: string, password: string): Promise<boolean> => {
+    if (!authMode || !password || (authMode === 'account' && !account.trim())) return false
 
     activeFetchRef.current?.abort()
     const controller = new AbortController()
@@ -103,13 +134,19 @@ export function useGatewayConsole(): GatewayConsoleState {
     setSignInError(null)
     setSessionNotice(null)
 
+    let session: string | null = null
     try {
-      const snapshot = await fetchGatewayStatus(trimmed, controller.signal)
+      if (authMode === 'account') {
+        session = await signInAccount(account.trim(), password, controller.signal)
+      }
+      const bearer = session ?? password.trim()
+      const snapshot = await fetchGatewayStatus(bearer, controller.signal)
       if (authEpochRef.current !== epoch) {
         return false
       }
-      tokenRef.current = trimmed
-      setToken(trimmed)
+      tokenRef.current = bearer
+      setToken(bearer)
+      session = null
       setStatus(snapshot)
       setLastSyncedAt(new Date())
       setNowMs(Date.now())
@@ -122,10 +159,11 @@ export function useGatewayConsole(): GatewayConsoleState {
       if (error instanceof ApiError) {
         setSignInError(error.message)
       } else {
-        setSignInError('验证运维令牌时出现未知错误，请稍后重试。')
+        setSignInError('登录失败，请稍后重试。')
       }
       return false
     } finally {
+      if (session) void revokeSession(session).catch(() => {})
       if (activeFetchRef.current === controller) {
         activeFetchRef.current = null
         if (authEpochRef.current === epoch) {
@@ -133,7 +171,7 @@ export function useGatewayConsole(): GatewayConsoleState {
         }
       }
     }
-  }, [])
+  }, [authMode])
 
   const refresh = useCallback(async (): Promise<void> => {
     const activeToken = tokenRef.current
@@ -180,7 +218,7 @@ export function useGatewayConsole(): GatewayConsoleState {
     async <T,>(send: (key: string, signal: AbortSignal) => Promise<T>): Promise<T> => {
       const activeToken = tokenRef.current
       if (!activeToken) {
-        throw new ApiError('当前未登录，请重新输入运维令牌。', { kind: 'auth', status: 401 })
+        throw new ApiError('当前未登录，请重新登录。', { kind: 'auth', status: 401 })
       }
       const epoch = authEpochRef.current
 
@@ -292,7 +330,7 @@ export function useGatewayConsole(): GatewayConsoleState {
     async (view: RequestView, signal: AbortSignal): Promise<RequestPage> => {
       const activeToken = tokenRef.current
       if (!activeToken) {
-        throw new ApiError('当前未登录，请重新输入运维令牌。', { kind: 'auth', status: 401 })
+        throw new ApiError('当前未登录，请重新登录。', { kind: 'auth', status: 401 })
       }
       const epoch = authEpochRef.current
 
@@ -311,6 +349,7 @@ export function useGatewayConsole(): GatewayConsoleState {
   )
 
   return {
+    authMode,
     queryRequests,
     resume,
     authenticated: token !== null,

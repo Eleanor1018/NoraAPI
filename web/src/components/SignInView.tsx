@@ -1,35 +1,40 @@
 import { useState, type FormEvent } from 'react'
-import { AlertCircle, AlertTriangle, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import type { AuthMode } from '@/lib/api'
 
 interface SignInViewProps {
+  mode: AuthMode | null
   isSubmitting: boolean
   error: string | null
   sessionNotice: string | null
-  onSubmit: (token: string) => Promise<boolean>
+  onSubmit: (account: string, password: string) => Promise<boolean>
   onClearError: () => void
 }
 
 export function SignInView({
+  mode,
   isSubmitting,
   error,
   sessionNotice,
   onSubmit,
   onClearError,
 }: SignInViewProps) {
-  const [tokenInput, setTokenInput] = useState('')
-  const [showToken, setShowToken] = useState(false)
+  const [account, setAccount] = useState('')
+  const [secret, setSecret] = useState('')
+  const [visible, setVisible] = useState(false)
+  const isAccount = mode === 'account'
+  const secretLabel = isAccount ? '密码' : '运维令牌'
+  const ready = mode && !isSubmitting && (isAccount ? account.trim() && secret : secret.trim())
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isSubmitting) return
-    const ok = await onSubmit(tokenInput)
-    if (ok) {
-      setTokenInput('')
-    }
+    if (!ready) return
+    setVisible(false)
+    if (await onSubmit(account, secret)) setSecret('')
   }
 
   return (
@@ -40,76 +45,66 @@ export function SignInView({
             <BrandMark size="sm" />
             <CardTitle className="text-xl font-semibold tracking-tight">NoraAPI</CardTitle>
           </CardHeader>
-
           <CardContent className="space-y-4">
-            {sessionNotice ? (
-              <div
-                role="status"
-                className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
-              >
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                <span>{sessionNotice}</span>
-              </div>
-            ) : null}
-
-            <form onSubmit={handleSubmit} className="space-y-4" noValidate>
-              <div className="relative">
+            {sessionNotice && <p role="status">{sessionNotice}</p>}
+            <form onSubmit={handleSubmit} method="post" className="space-y-4" aria-busy={!mode || isSubmitting}>
+              {isAccount && (
                 <Input
-                  id="operator-token"
-                  name="operator-token"
-                  type={showToken ? 'text' : 'password'}
-                  value={tokenInput}
+                  name="account"
+                  type="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="账号"
+                  aria-label="账号"
+                  value={account}
+                  required
+                  disabled={isSubmitting}
                   onChange={(event) => {
-                    setTokenInput(event.target.value)
+                    setAccount(event.target.value)
                     if (error) onClearError()
                   }}
-                  placeholder="运维令牌"
-                  aria-label="运维令牌"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  autoFocus
-                  disabled={isSubmitting}
-                  aria-invalid={error ? true : undefined}
-                  className="pr-9 font-mono"
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setShowToken((prev) => !prev)}
-                  aria-label={showToken ? '隐藏令牌' : '显示令牌'}
-                  disabled={isSubmitting}
-                  className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  {showToken ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </Button>
-              </div>
-
-              {error ? (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                >
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                  <span>{error}</span>
+              )}
+              {mode && (
+                <div className="relative">
+                  <Input
+                    name={isAccount ? 'password' : 'operator-token'}
+                    type={visible ? 'text' : 'password'}
+                    autoComplete={isAccount ? 'current-password' : 'off'}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder={secretLabel}
+                    aria-label={secretLabel}
+                    value={secret}
+                    required
+                    disabled={isSubmitting}
+                    onChange={(event) => {
+                      setSecret(event.target.value)
+                      if (error) onClearError()
+                    }}
+                    className="pr-10"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setVisible((prev) => !prev)}
+                    aria-label={`${visible ? '隐藏' : '显示'}${isAccount ? '密码' : '令牌'}`}
+                    disabled={isSubmitting}
+                    className="absolute top-1/2 right-1 size-7 -translate-y-1/2 text-muted-foreground"
+                  >
+                    {visible ? <EyeOff /> : <Eye />}
+                  </Button>
                 </div>
-              ) : null}
-
-              <Button
-                type="submit"
-                disabled={isSubmitting || tokenInput.trim().length === 0}
-                className="w-full"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    连接中…
-                  </>
-                ) : (
-                  '连接控制台'
-                )}
+              )}
+              {error && (
+                <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
+                  <AlertCircle className="size-4" />{error}
+                </p>
+              )}
+              <Button type="submit" disabled={!ready} className="w-full">
+                {isSubmitting || !mode ? <Loader2 className="animate-spin" aria-label="连接中" /> : isAccount ? '登录' : '连接控制台'}
               </Button>
             </form>
           </CardContent>

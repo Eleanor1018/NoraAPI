@@ -212,6 +212,7 @@ export function App() {
   if (!gateway.authenticated || !status) {
     return (
       <SignInView
+        mode={gateway.authMode}
         isSubmitting={gateway.isSigningIn}
         error={gateway.signInError}
         sessionNotice={gateway.sessionNotice}
