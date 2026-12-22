@@ -55,6 +55,11 @@ func (s *Store) ReadRequests(ctx context.Context) ([]telemetry.Record, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A canceled pgx operation can discard the session holding the
+	// advisory lock. Check again after waiting for a concurrent write.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := s.ensureJournal(ctx); err != nil {
 		return nil, err
 	}
@@ -115,6 +120,9 @@ func (s *Store) AppendRequests(ctx context.Context, items []telemetry.Record) er
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.ensureJournal(ctx); err != nil {
 		return err
 	}

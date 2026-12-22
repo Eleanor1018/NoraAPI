@@ -195,6 +195,9 @@ func (s *Store) Save(ctx context.Context, data []byte) error {
 }
 
 func (s *Store) save(ctx context.Context, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	next := s.version + 1
 	blob := s.box.Seal(nil, nil, data, domain(next))
 	var result sql.Result
