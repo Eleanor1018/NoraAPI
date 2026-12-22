@@ -2,12 +2,12 @@ package backend
 
 import (
 	"errors"
-	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/Eleanor1018/NoraAPI/internal/backend/api"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 )
 
 // Direct sends native JSON without forwarding any client-selected headers,

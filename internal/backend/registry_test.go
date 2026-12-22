@@ -1,9 +1,10 @@
 package backend
 
 import (
-	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"net/http"
 	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 )
 
 func TestRoutingBoundary(t *testing.T) {

@@ -4,38 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"io"
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/observe"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-// Never append a second JSON error to an already started response.
-type responseWriter struct {
-	http.ResponseWriter
-	started bool
-}
-
-func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-func (w *responseWriter) WriteHeader(code int) {
-	w.started = true
-	w.ResponseWriter.WriteHeader(code)
-}
-func (w *responseWriter) Write(b []byte) (int, error) {
-	w.started = true
-	return w.ResponseWriter.Write(b)
-}
-
 func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		out := g.begin(w, r, seat, protocol)
+		w = out
+		rec := &out.record
+		if r.URL.Path == "/v1/messages/count_tokens" {
+			rec = nil
+		} else {
+			defer g.saveRequest(out)
+		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, responses.MaxBodyBytes))
 		if err != nil {
 			var limit *http.MaxBytesError
@@ -75,9 +66,11 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		route, ok := g.backends.Resolve(seat, model)
 		g.mu.RUnlock()
 		if !ok || route.Protocol != protocol {
+			out.record.Reason = "model_unavailable"
 			protocolError(w, r, turn.ErrModel)
 			return
 		}
+		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
 		if route.Kind == scheduler.API && !foreground(fields, protocol) {
 			protocolError(w, r, turn.ErrInvalid)
 			return
@@ -92,30 +85,43 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
-		out := &responseWriter{ResponseWriter: w}
-		err = g.pool.Run(r.Context(), seat, model, responses.SessionHint(r.Header), func(id string) error {
+		err = g.pool.RunObserved(r.Context(), seat, model, responses.SessionHint(r.Header), rec, func(id string) error {
 			g.mu.RLock()
 			authorized := g.keys[auth.Platform(r)] == seat
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
 			if !authorized {
+				out.record.Reason = "key_revoked"
 				publicError(out, r, 401)
 				return turn.ErrInvalid
 			}
-			return endpoint.Execute(out, r, body, &telemetry.Record{StartedAt: time.Now()})
+			if rec != nil && route.Kind == scheduler.API {
+				out.observer = observe.New(protocol)
+			}
+			execErr := endpoint.Execute(out, r, body, &out.record)
+			if r.Context().Err() != nil {
+				execErr = r.Context().Err()
+			} else if execErr == nil {
+				execErr = out.writeErr
+			}
+			out.finish(execErr)
+			return execErr
 		})
+		if err != nil && out.record.Backend == "" {
+			out.finish(err)
+		}
 		if errors.Is(err, turn.ErrQuota) && g.persistPause(seat) != nil {
 			log.Print("quota pause could not be persisted")
 		}
 		if err == nil || errors.Is(err, context.Canceled) {
 			return
 		}
-		if out.started && route.Kind == scheduler.API && !errors.Is(err, turn.ErrInvalid) {
+		if out.record.Status != 0 && route.Kind == scheduler.API && !errors.Is(err, turn.ErrInvalid) {
 			// The native stream has no synthetic error envelope. Reset the
 			// transport after releasing the lease instead of signaling success.
 			panic(http.ErrAbortHandler)
 		}
-		if !out.started {
+		if out.record.Status == 0 {
 			protocolError(w, r, err)
 		}
 	}
