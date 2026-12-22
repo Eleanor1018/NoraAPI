@@ -21,6 +21,7 @@ import (
 )
 
 type Store struct {
+	writer       requestWriter
 	mu           sync.Mutex
 	db           *sql.DB
 	conn         *sql.Conn
@@ -114,6 +115,7 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.writer.close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.conn != nil {

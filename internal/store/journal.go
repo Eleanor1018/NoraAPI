@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	journalLimit        = 4096
+	journalLimit        = telemetry.DefaultHistoryCapacity
 	journalBatchSize    = 256
 	defaultJournalTable = "nora_requests"
 )
