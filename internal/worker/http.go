@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -96,9 +97,7 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		rc := http.NewResponseController(w)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 		defer cancel()
-		err := withHeartbeat(ctx, 15*time.Second, func(emit turn.Emit) error {
-			return runner.Run(ctx, req, emit)
-		}, func(e turn.Event) error {
+		writeFrame := func(e turn.Event) error {
 			if err := enc.Encode(frame{Event: &e}); err != nil {
 				cancel()
 				return err
@@ -108,6 +107,11 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 				return err
 			}
 			return nil
+		}
+		err := withHeartbeat(ctx, 15*time.Second, func(emit turn.Emit) error {
+			return runner.Run(ctx, req, emit)
+		}, func(e turn.Event) error {
+			return forwardEvent(e, writeFrame)
 		})
 		_ = enc.Encode(frame{End: terminal(err)})
 	})
@@ -206,7 +210,7 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 			return turn.ErrUnavailable
 		}
 		if f.Event != nil {
-			if err := emit(*f.Event); err != nil {
+			if err := forwardEvent(*f.Event, emit); err != nil {
 				return err
 			}
 			continue
@@ -258,4 +262,47 @@ func withHeartbeat(ctx context.Context, interval time.Duration, run func(turn.Em
 	}()
 	defer func() { close(stop); <-done }()
 	return run(send)
+}
+
+func forwardEvent(ev turn.Event, emit turn.Emit) error {
+	if emit == nil {
+		return nil
+	}
+	usage := sanitizeUsage(ev.Usage)
+	ev.Usage = nil
+	if ev.KeepAlive || ev.Delta != "" || ev.Call != nil {
+		if err := emit(ev); err != nil {
+			return err
+		}
+	}
+	if usage != nil {
+		if err := emit(turn.Event{Usage: usage}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sanitizeUsage(raw *telemetry.Usage) *telemetry.Usage {
+	if raw == nil {
+		return nil
+	}
+	u := &telemetry.Usage{
+		Input:  nonNegInt64(raw.Input),
+		Output: nonNegInt64(raw.Output),
+		Total:  nonNegInt64(raw.Total),
+		Cached: nonNegInt64(raw.Cached),
+	}
+	if u.Input == nil && u.Output == nil && u.Total == nil && u.Cached == nil {
+		return nil
+	}
+	return u
+}
+
+func nonNegInt64(v *int64) *int64 {
+	if v == nil || *v < 0 {
+		return nil
+	}
+	n := *v
+	return &n
 }

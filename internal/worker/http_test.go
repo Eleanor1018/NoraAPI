@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -163,4 +164,150 @@ func TestProbeProvider(t *testing.T) {
 	if c.Healthy(t.Context()) {
 		t.Fatal("admitted wrong CLI provider")
 	}
+}
+
+func i64(v int64) *int64 { return &v }
+
+func sameInt64(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameUsage(a, b *telemetry.Usage) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameInt64(a.Input, b.Input) && sameInt64(a.Output, b.Output) &&
+		sameInt64(a.Total, b.Total) && sameInt64(a.Cached, b.Cached)
+}
+
+func TestUsageForwarding(t *testing.T) {
+	id := Identity{ID: "pod", Seat: "seat", Model: "m"}
+
+	t.Run("success_with_zero_cached", func(t *testing.T) {
+		want := &telemetry.Usage{Input: i64(100), Output: i64(25), Total: i64(125), Cached: i64(0)}
+		s := httptest.NewServer(Handler(id, "key", runFunc(func(ctx context.Context, req turn.Request, emit turn.Emit) error {
+			if err := emit(turn.Event{Delta: "a"}); err != nil {
+				return err
+			}
+			return emit(turn.Event{Usage: want})
+		})))
+		defer s.Close()
+		c := Client{Identity: id, URL: s.URL, Secret: "key"}
+		var events []turn.Event
+		if err := c.Run(t.Context(), turn.Request{Model: "m"}, func(e turn.Event) error {
+			events = append(events, e)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 2 || events[0].Delta != "a" || events[0].Usage != nil ||
+			events[1].Delta != "" || events[1].Call != nil || events[1].KeepAlive || !sameUsage(events[1].Usage, want) {
+			t.Fatalf("unexpected events: %+v", events)
+		}
+	})
+
+	t.Run("partial_usage_with_quota_error", func(t *testing.T) {
+		want := &telemetry.Usage{Input: i64(40)}
+		s := httptest.NewServer(Handler(id, "key", runFunc(func(ctx context.Context, req turn.Request, emit turn.Emit) error {
+			if err := emit(turn.Event{Delta: "a"}); err != nil {
+				return err
+			}
+			if err := emit(turn.Event{Usage: want}); err != nil {
+				return err
+			}
+			return turn.ErrQuota
+		})))
+		defer s.Close()
+		c := Client{Identity: id, URL: s.URL, Secret: "key"}
+		var out string
+		var got *telemetry.Usage
+		err := c.Run(t.Context(), turn.Request{Model: "m"}, func(e turn.Event) error {
+			if e.Usage != nil {
+				got = e.Usage
+			}
+			out += e.Delta
+			return nil
+		})
+		if err != turn.ErrQuota || out != "a" || !sameUsage(got, want) {
+			t.Fatalf("got out=%q usage=%+v err=%v", out, got, err)
+		}
+	})
+
+	t.Run("sanitize_and_split_wire_frames", func(t *testing.T) {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(
+				`{"event":{"usage":{}}}` + "\n" +
+					`{"event":{"usage":{"input_tokens":-5}}}` + "\n" +
+					`{"event":{"delta":"hi","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15,"cached_tokens":null}}}` + "\n" +
+					`{"end":"ok"}` + "\n",
+			))
+		}))
+		defer s.Close()
+		c := Client{URL: s.URL}
+		var events []turn.Event
+		if err := c.Run(t.Context(), turn.Request{}, func(e turn.Event) error {
+			events = append(events, e)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := &telemetry.Usage{Input: i64(10), Output: i64(5), Total: i64(15)}
+		if len(events) != 2 || events[0].Delta != "hi" || events[0].Usage != nil ||
+			events[1].Delta != "" || !sameUsage(events[1].Usage, want) {
+			t.Fatalf("unexpected events: %+v", events)
+		}
+	})
+
+	t.Run("truncated_stream_after_usage", func(t *testing.T) {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"event":{"usage":{"input_tokens":10}}}` + "\n"))
+		}))
+		defer s.Close()
+		c := Client{URL: s.URL}
+		var got *telemetry.Usage
+		err := c.Run(t.Context(), turn.Request{}, func(e turn.Event) error {
+			got = e.Usage
+			return nil
+		})
+		if err != turn.ErrUnavailable || !sameUsage(got, &telemetry.Usage{Input: i64(10)}) {
+			t.Fatalf("got usage=%+v err=%v", got, err)
+		}
+	})
+
+	t.Run("cancel_on_usage_event", func(t *testing.T) {
+		stopped := make(chan struct{})
+		s := httptest.NewServer(Handler(id, "key", runFunc(func(ctx context.Context, req turn.Request, emit turn.Emit) error {
+			defer close(stopped)
+			if err := emit(turn.Event{Delta: "x"}); err != nil {
+				return err
+			}
+			if err := emit(turn.Event{Usage: &telemetry.Usage{Input: i64(10)}}); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		})))
+		defer s.Close()
+		c := Client{Identity: id, URL: s.URL, Secret: "key"}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		err := c.Run(ctx, turn.Request{Model: "m"}, func(e turn.Event) error {
+			if e.Usage != nil {
+				cancel()
+				return ctx.Err()
+			}
+			return nil
+		})
+		if err != context.Canceled {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+		select {
+		case <-stopped:
+		case <-time.After(time.Second):
+			t.Fatal("runner did not stop")
+		}
+	})
 }

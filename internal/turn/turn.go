@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 )
 
 // Request carries a complete Responses conversation, normalized to input items.
@@ -20,12 +22,13 @@ type Request struct {
 	Effort       string            `json:"effort,omitempty"`
 }
 
-// Event is a text delta, a terminal client-side function request or a keepalive.
-// An error-free return from Execute signals completion.
+// Event is a text delta, a terminal client-side function request, a usage
+// snapshot or a keepalive. An error-free return from Execute signals completion.
 type Event struct {
-	KeepAlive bool   `json:"keep_alive,omitempty"`
-	Delta     string `json:"delta,omitempty"`
-	Call      *Call  `json:"call,omitempty"`
+	KeepAlive bool             `json:"keep_alive,omitempty"`
+	Delta     string           `json:"delta,omitempty"`
+	Call      *Call            `json:"call,omitempty"`
+	Usage     *telemetry.Usage `json:"usage,omitempty"`
 }
 
 type Call struct {
