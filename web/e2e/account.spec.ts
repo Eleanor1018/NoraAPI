@@ -52,6 +52,7 @@ for (const [width, height] of [
     }
 
     await expect(submit).toBeVisible()
+    expect((await page.locator('body').innerText()).replace(/\s/g, '')).toBe('NoraAPI账号密码登录')
     await expect(account).toHaveValue('')
     await expect(secret).toHaveValue('')
     await expect(secret).toHaveAttribute('type', 'password')

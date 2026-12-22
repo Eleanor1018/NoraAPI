@@ -215,6 +215,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   })
   expect((await clientAccess()).status()).toBe(200)
   if (process.env.SNAPSHOT_DIR) {
+    await expect(page.getByLabel('关闭提示')).toBeHidden()
     await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/keys.png`, animations: 'disabled' })
   }
   await expect(page.locator('body')).not.toContainText(issuedSecret)
