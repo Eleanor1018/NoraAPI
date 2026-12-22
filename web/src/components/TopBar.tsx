@@ -63,7 +63,7 @@ export function TopBar({
           <Badge
             variant="secondary"
             title={`存储：${formatStorageMode(storage)}`}
-            className="h-6 max-w-[82px] shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
+            className="h-6 max-w-[82px] max-[380px]:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
           >
             <Database className="hidden size-3 shrink-0 opacity-80 sm:inline" />
             <span className="truncate">{formatStorageMode(storage)}</span>
@@ -111,10 +111,10 @@ export function TopBar({
           <SelectTrigger
             size="sm"
             aria-label="自动刷新间隔"
-            className="h-8 w-[76px] rounded-full border-border/85 bg-card px-2.5 text-xs shadow-[0_1px_2px_rgba(67,33,120,0.03)] sm:w-[96px] sm:px-3"
+            className="h-8 min-w-[72px] gap-1 rounded-full border-border/85 bg-card px-2 text-xs sm:min-w-[104px] sm:px-3"
           >
-            <span className="flex items-center gap-1.5 truncate">
-              <Timer className="size-3.5 shrink-0 text-primary/75" />
+            <span className="flex items-center gap-1.5">
+              <Timer className="hidden size-3.5 shrink-0 text-primary/75 sm:block" />
               <SelectValue />
             </span>
           </SelectTrigger>
