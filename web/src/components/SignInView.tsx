@@ -40,6 +40,7 @@ export function SignInView({
 
   const accountId = useId()
   const secretId = useId()
+  const errorId = useId()
 
   const isAccount = mode === 'account'
   const isLoading = !mode || isSubmitting
@@ -97,7 +98,6 @@ export function SignInView({
             {isAccount && (
               <div
                 className="si-field"
-                data-filled={account.length > 0 || undefined}
                 data-invalid={Boolean(error) || undefined}
               >
                 <Input
@@ -110,6 +110,7 @@ export function SignInView({
                   placeholder="账号"
                   aria-label="账号"
                   aria-invalid={Boolean(error) || undefined}
+                  aria-describedby={error ? errorId : undefined}
                   value={account}
                   required
                   disabled={isSubmitting}
@@ -129,7 +130,6 @@ export function SignInView({
             {mode && (
               <div
                 className="si-field"
-                data-filled={secret.length > 0 || undefined}
                 data-invalid={Boolean(error) || undefined}
               >
                 <Input
@@ -142,6 +142,7 @@ export function SignInView({
                   placeholder={secretLabel}
                   aria-label={secretLabel}
                   aria-invalid={Boolean(error) || undefined}
+                  aria-describedby={error ? errorId : undefined}
                   value={secret}
                   required
                   disabled={isSubmitting}
@@ -174,7 +175,7 @@ export function SignInView({
             )}
 
             {error && (
-              <p role="alert" className="si-alert">
+              <p id={errorId} role="alert" className="si-alert">
                 <AlertCircle className="si-alert-icon" strokeWidth={1.9} aria-hidden="true" />
                 <span>{error}</span>
               </p>

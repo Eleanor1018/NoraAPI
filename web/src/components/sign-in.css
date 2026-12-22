@@ -1,11 +1,10 @@
 .si-page {
-  --si-surface: var(--background);
+  --si-ease: cubic-bezier(0.2, 0, 0, 1);
   --si-field-bg: #ffffff;
   --si-field-border: #dfd8ec;
   --si-field-border-hover: #c3b4e1;
   --si-field-icon: #7d7393;
   --si-label: #6d6382;
-  --si-label-filled: #6d6382;
   --si-primary-top: #7b4ad1;
   --si-primary-bottom: #6a39bf;
   --si-primary-disabled-top: #865bd2;
@@ -26,10 +25,8 @@
   background:
     radial-gradient(64% 52% at 100% 0%, rgba(232, 219, 255, 0.44) 0%, rgba(250, 248, 255, 0) 68%),
     radial-gradient(52% 46% at 82% 100%, rgba(239, 229, 255, 0.34) 0%, rgba(250, 248, 255, 0) 70%),
-    var(--si-surface);
+    var(--background);
   color: var(--foreground);
-  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
 }
 
 .dark .si-page {
@@ -38,7 +35,6 @@
   --si-field-border-hover: rgba(212, 187, 255, 0.34);
   --si-field-icon: rgba(226, 213, 255, 0.66);
   --si-label: rgba(226, 213, 255, 0.68);
-  --si-label-filled: rgba(226, 213, 255, 0.78);
   --si-primary-top: #d9c3ff;
   --si-primary-bottom: #c9abff;
   --si-primary-disabled-top: rgba(212, 187, 255, 0.42);
@@ -76,7 +72,7 @@
   box-shadow:
     0 20px 44px -20px rgba(57, 33, 134, 0.36),
     0 8px 18px -10px rgba(57, 33, 134, 0.2);
-  animation: si-art-enter 420ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: si-art-enter 420ms var(--si-ease) both;
 }
 
 .si-art-frame::after {
@@ -115,7 +111,7 @@
 .si-shell {
   width: 100%;
   max-width: 376px;
-  animation: si-form-enter 420ms cubic-bezier(0.2, 0, 0, 1) 40ms both;
+  animation: si-form-enter 420ms var(--si-ease) 40ms both;
 }
 
 /* Brand lockup */
@@ -134,7 +130,6 @@
 
 .si-brand-name {
   margin: 0;
-  font-family: var(--font-manrope), var(--font-inter), system-ui, sans-serif;
   font-size: 1.5625rem;
   line-height: 1.15;
   font-weight: 700;
@@ -143,11 +138,12 @@
 }
 
 /* Session status notice */
+.si-alert,
 .si-notice {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin: 0 0 18px;
+  margin: 0;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid var(--si-notice-border);
@@ -156,9 +152,20 @@
   font-size: 0.84375rem;
   line-height: 1.45;
   font-weight: 500;
-  animation: si-banner-enter 220ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: si-banner-enter 220ms var(--si-ease) both;
 }
 
+.si-notice {
+  margin-bottom: 18px;
+}
+
+.si-alert {
+  border-color: var(--si-alert-border);
+  background: var(--si-alert-bg);
+  color: var(--si-alert-fg);
+}
+
+.si-alert-icon,
 .si-notice-icon {
   width: 16px;
   height: 16px;
@@ -168,13 +175,7 @@
 }
 
 /* Form layout */
-.si-form {
-  display: flex;
-  flex-direction: column;
-  gap: 15px;
-}
-
-/* Loading skeleton before mode resolves */
+.si-form,
 .si-skeleton-stack {
   display: flex;
   flex-direction: column;
@@ -216,10 +217,8 @@
   font-weight: 450;
   letter-spacing: -0.005em;
   outline: none;
-  transition:
-    border-color 180ms cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 180ms cubic-bezier(0.2, 0, 0, 1),
-    background-color 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: 180ms var(--si-ease);
+  transition-property: border-color, box-shadow, background-color;
 }
 
 .si-input-secret {
@@ -235,8 +234,7 @@
   box-shadow: 0 2px 8px -2px rgba(64, 34, 128, 0.08);
 }
 
-.si-input:focus,
-.si-input:focus-visible {
+.si-input:focus {
   border-color: var(--primary);
   box-shadow:
     inset 0 0 0 0.75px var(--primary),
@@ -244,8 +242,7 @@
     0 8px 20px -10px rgba(113, 65, 198, 0.22);
 }
 
-.dark .si-input:focus,
-.dark .si-input:focus-visible {
+.dark .si-input:focus {
   box-shadow:
     inset 0 0 0 0.75px var(--primary),
     0 0 0 4px rgba(212, 187, 255, 0.18);
@@ -255,8 +252,7 @@
   border-color: rgba(179, 38, 30, 0.56);
 }
 
-.si-input[aria-invalid='true']:focus,
-.si-input[aria-invalid='true']:focus-visible {
+.si-input[aria-invalid='true']:focus {
   border-color: var(--destructive);
   box-shadow:
     inset 0 0 0 0.75px var(--destructive),
@@ -268,12 +264,9 @@
   cursor: not-allowed;
 }
 
-.si-input:-webkit-autofill,
-.si-input:-webkit-autofill:hover,
-.si-input:-webkit-autofill:focus {
+.si-input:-webkit-autofill {
   -webkit-box-shadow: 0 0 0 100px var(--si-field-bg) inset;
   -webkit-text-fill-color: var(--foreground);
-  transition: background-color 9999s ease-out;
 }
 
 .si-label {
@@ -289,16 +282,11 @@
   color: var(--si-label);
   pointer-events: none;
   user-select: none;
-  transition:
-    top 180ms cubic-bezier(0.2, 0, 0, 1),
-    transform 180ms cubic-bezier(0.2, 0, 0, 1),
-    font-size 180ms cubic-bezier(0.2, 0, 0, 1),
-    color 180ms cubic-bezier(0.2, 0, 0, 1),
-    letter-spacing 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: 180ms var(--si-ease);
+  transition-property: top, transform, font-size, color, letter-spacing;
 }
 
 .si-field:focus-within .si-label,
-.si-field[data-filled='true'] .si-label,
 .si-input:not(:placeholder-shown) + .si-label,
 .si-input:-webkit-autofill + .si-label {
   top: 10px;
@@ -306,7 +294,7 @@
   font-size: 0.71875rem;
   font-weight: 500;
   letter-spacing: 0.015em;
-  color: var(--si-label-filled);
+  color: var(--si-label);
 }
 
 .si-field:focus-within .si-label {
@@ -327,7 +315,7 @@
   transform: translateY(-50%);
   color: var(--si-field-icon);
   pointer-events: none;
-  transition: color 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: color 180ms var(--si-ease);
 }
 
 .si-field:focus-within .si-field-icon {
@@ -351,9 +339,9 @@
   color: var(--si-field-icon);
   background: transparent;
   transition:
-    background-color 160ms cubic-bezier(0.2, 0, 0, 1),
-    color 160ms cubic-bezier(0.2, 0, 0, 1),
-    transform 120ms cubic-bezier(0.2, 0, 0, 1);
+    background-color 160ms var(--si-ease),
+    color 160ms var(--si-ease),
+    transform 120ms var(--si-ease);
 }
 
 .si-eye-btn:hover:not(:disabled) {
@@ -377,30 +365,6 @@
     0 0 0 4px rgba(113, 65, 198, 0.45);
 }
 
-/* Error alert */
-.si-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--si-alert-border);
-  background: var(--si-alert-bg);
-  color: var(--si-alert-fg);
-  font-size: 0.84375rem;
-  line-height: 1.45;
-  font-weight: 500;
-  animation: si-banner-enter 220ms cubic-bezier(0.2, 0, 0, 1) both;
-}
-
-.si-alert-icon {
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  flex-shrink: 0;
-}
-
 /* MD3 pill primary submit button */
 .si-submit {
   width: 100%;
@@ -418,11 +382,8 @@
     0 12px 26px -10px rgba(113, 65, 198, 0.56),
     0 3px 8px -2px rgba(113, 65, 198, 0.26),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  transition:
-    transform 180ms cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 180ms cubic-bezier(0.2, 0, 0, 1),
-    background 200ms cubic-bezier(0.2, 0, 0, 1),
-    filter 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: 180ms var(--si-ease);
+  transition-property: transform, box-shadow;
 }
 
 .si-submit:hover:not(:disabled) {
@@ -448,7 +409,7 @@
 .si-submit:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 3px var(--si-surface),
+    0 0 0 3px var(--background),
     0 0 0 5.5px var(--primary),
     0 12px 26px -10px rgba(113, 65, 198, 0.46);
 }
@@ -466,7 +427,7 @@
 }
 
 .si-submit-arrow {
-  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+  transition: transform 180ms var(--si-ease);
 }
 
 .si-submit:hover:not(:disabled) .si-submit-arrow {
@@ -603,20 +564,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .si-art-frame,
-  .si-shell,
-  .si-notice,
-  .si-alert,
-  .si-skeleton-field {
+  .si-page * {
     animation: none;
-  }
-
-  .si-input,
-  .si-label,
-  .si-field-icon,
-  .si-eye-btn,
-  .si-submit,
-  .si-submit-arrow {
     transition: none;
   }
 }
