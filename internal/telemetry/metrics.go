@@ -42,6 +42,7 @@ type Metrics struct {
 	Capacity     int            `json:"capacity"`
 	Limited      bool           `json:"limited"`
 	Summary      Summary        `json:"summary"`
+	LastMinute   Summary        `json:"last_minute"`
 	ByModel      []ModelSummary `json:"by_model"`
 	Buckets      []MetricBucket `json:"buckets"`
 	Duration     Latency        `json:"duration"`
@@ -87,7 +88,8 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 	}
 	width := window / time.Duration(numBuckets)
 	bucketAccs := make([]bucketAcc, numBuckets)
-	var overall summaryAcc
+	minuteStart := until.Add(-time.Minute)
+	var overall, lastMinute summaryAcc
 	byModelAcc := make(modelAcc)
 	reasonCounts := make(map[string]int)
 
@@ -104,6 +106,9 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		}
 
 		overall.add(r)
+		if !r.StartedAt.Before(minuteStart) {
+			lastMinute.add(r)
+		}
 		byModelAcc.add(r)
 		durations = append(durations, r.DurationMS)
 		if r.FirstMS != nil {
@@ -172,6 +177,7 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		Capacity:     capacity,
 		Limited:      limited,
 		Summary:      overall.finish(),
+		LastMinute:   lastMinute.finish(),
 		ByModel:      byModelAcc.finish(),
 		Buckets:      buckets,
 		Duration:     computeLatency(durations),

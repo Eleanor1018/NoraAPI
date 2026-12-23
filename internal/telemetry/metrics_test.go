@@ -109,3 +109,17 @@ func TestMetricsRetentionIsWindowSpecific(t *testing.T) {
 		t.Fatal("retention should warn only when older completions may fall in the window")
 	}
 }
+
+func TestMetricsThroughputAcrossWindows(t *testing.T) {
+	end := time.Now()
+	h := NewHistory(10)
+	for _, age := range []time.Duration{time.Minute, time.Minute + 1, time.Second, 0} {
+		h.Add(Record{StartedAt: end.Add(-age), Outcome: Completed, Usage: Usage{Total: i64(10)}})
+	}
+	for _, span := range []time.Duration{15 * time.Minute, time.Hour, 24 * time.Hour} {
+		m := h.Metrics(end, span)
+		if m.Summary.Requests != 3 || m.LastMinute.Requests != 2 || m.LastMinute.TotalTokens != 20 {
+			t.Fatalf("incorrect last minute totals for %s", span)
+		}
+	}
+}

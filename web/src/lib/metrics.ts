@@ -30,6 +30,7 @@ export interface Metrics {
   limited: boolean
   dropped: number
   summary: RequestSummary
+  last_minute: RequestSummary
   by_model: ModelSummary[]
   buckets: MetricBucket[]
   duration: Latency
@@ -72,7 +73,7 @@ function isSummary(value: unknown): value is RequestSummary {
 function isMetrics(value: unknown, window: MetricsWindow): value is Metrics {
   return isRecord(value) && date(value.since) && date(value.until) &&
     typeof value.limited === 'boolean' && count(value.capacity) && count(value.dropped) &&
-    count(value.dispatched) && count(value.affinity_hits) && isSummary(value.summary) &&
+    count(value.dispatched) && count(value.affinity_hits) && isSummary(value.summary) && isSummary(value.last_minute) &&
     isLatency(value.duration) && isLatency(value.first) && isLatency(value.queue) &&
     Array.isArray(value.by_model) && value.by_model.every(m => typeof m?.model === 'string' && isSummary(m)) &&
     Array.isArray(value.reasons) && value.reasons.every(r => typeof r?.reason === 'string' && count(r.count)) &&

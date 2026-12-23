@@ -37,11 +37,12 @@ function timeRange(since: string, until: string) {
 export default memo(function Dashboard({ page, syncedAt, queryMetrics, range, setRange, ...props }: DashboardProps) {
   const { data, isLoading, isStale, error, reload } = useSyncedQuery(range, syncedAt, queryMetrics)
   const metrics = isStale ? null : data
+  const minute = metrics?.last_minute
   const Panel = page === 'operations' ? OperationsSection : OverviewSection
 
   return (
     <div className="space-y-4 sm:space-y-5" aria-busy={isLoading}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div role="group" aria-label="统计时段" className="inline-flex rounded-full border bg-card p-1 shadow-control">
           {ranges.map(([value, label]) => (
             <button
@@ -59,7 +60,15 @@ export default memo(function Dashboard({ page, syncedAt, queryMetrics, range, se
             </button>
           ))}
         </div>
-        {metrics && (
+        {page === 'operations' && minute ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+            <span className="text-muted-foreground">近 60 秒</span>
+            <span><strong>{formatCount(minute.requests)}</strong> RPM</span>
+            <span className="border-l pl-3" title={`已上报 ${minute.known_usage} / ${minute.requests}`}>
+              <strong>{minute.known_usage ? formatCount(minute.total_tokens) : '—'}</strong> TPM
+            </span>
+          </div>
+        ) : metrics && (
           <span className="hidden items-center gap-1.5 text-xs text-muted-foreground tabular-nums @xl/content:flex">
             <Clock3 className="size-3.5" />
             {timeRange(metrics.since, metrics.until)}
