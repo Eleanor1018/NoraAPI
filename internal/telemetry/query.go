@@ -99,7 +99,7 @@ func queryRecords(records []Record, f Filter) Page {
 	items := make([]Record, 0, capItems)
 
 	var overall summaryAcc
-	byModelAcc := make(map[string]*summaryAcc)
+	byModelAcc := make(modelAcc)
 
 	matched := 0
 	for i := len(records) - 1; i >= 0; i-- {
@@ -113,34 +113,15 @@ func queryRecords(records []Record, f Filter) Page {
 		matched++
 
 		overall.add(r)
-		mAcc := byModelAcc[r.Model]
-		if mAcc == nil {
-			mAcc = &summaryAcc{}
-			byModelAcc[r.Model] = mAcc
-		}
-		mAcc.add(r)
+		byModelAcc.add(r)
 	}
-
-	byModel := make([]ModelSummary, 0, len(byModelAcc))
-	for model, acc := range byModelAcc {
-		byModel = append(byModel, ModelSummary{
-			Model:   model,
-			Summary: acc.finish(),
-		})
-	}
-	slices.SortFunc(byModel, func(a, b ModelSummary) int {
-		if a.Requests != b.Requests {
-			return cmp.Compare(b.Requests, a.Requests)
-		}
-		return cmp.Compare(a.Model, b.Model)
-	})
 
 	summary := overall.finish()
 	return Page{
 		Items:   items,
 		Total:   summary.Requests,
 		Summary: summary,
-		ByModel: byModel,
+		ByModel: byModelAcc.finish(),
 	}
 }
 
@@ -276,4 +257,33 @@ func (s sum128) avg(n int) int64 {
 		return -int64(q)
 	}
 	return int64(q)
+}
+
+type modelAcc map[string]*summaryAcc
+
+func (a modelAcc) add(r *Record) {
+	acc := a[r.Model]
+	if acc == nil {
+		acc = &summaryAcc{}
+		a[r.Model] = acc
+	}
+	acc.add(r)
+}
+
+func (a modelAcc) finish() []ModelSummary {
+	byModel := make([]ModelSummary, 0, len(a))
+	for model, acc := range a {
+		byModel = append(byModel, ModelSummary{
+			Model:   model,
+			Summary: acc.finish(),
+		})
+	}
+	slices.SortFunc(byModel, func(a, b ModelSummary) int {
+		if a.Requests != b.Requests {
+			return cmp.Compare(b.Requests, a.Requests)
+		}
+		return cmp.Compare(a.Model, b.Model)
+	})
+
+	return byModel
 }
