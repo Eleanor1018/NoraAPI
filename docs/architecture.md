@@ -108,6 +108,14 @@ flowchart LR
 
 设计参考 New API 的 [流状态](https://github.com/QuantumNous/new-api/blob/712452ffe007248016bf678228210b73af3f1204/relay/common/stream_status.go)、[请求决策](https://github.com/QuantumNous/new-api/blob/712452ffe007248016bf678228210b73af3f1204/service/request_policy.go) 和 [用量日志](https://github.com/QuantumNous/new-api/tree/712452ffe007248016bf678228210b73af3f1204/web/src/features/usage-logs)。实现沿用本项目的 Go 标准库、现有协议和控制台组件。
 
+### 4.1　概览与运维监控
+
+两页共用管理员接口 `GET /admin/api/metrics?window=1h`。可选最近 15 分钟、1 小时、24 小时。按服务端时间和请求开始时间统计半开区间内已结束的生成请求。从同一份历史快照生成汇总、等宽趋势、模型分布与异常原因，不按日志页抽样。写入路径不做排序或网络调用。窗口达到保留上限时标识样本可能不全，持久化丢弃单列。此接口不返回原始记录、凭据或会话标识。
+
+- **概览**　看请求数、完成率、已知 Token、当前并发与模型流量。完成率为确认完成数除以全部已结束请求。Token 同时展示上报覆盖数，未知值不显示成零。
+- **运维监控**　看首个有效输出、请求耗时、排队的分位数，区分失败、拒绝、取消和未完成。首输出仅取有观测的样本，排队仅取获得租约的请求。使用最近秩分位数，无样本显示空值。
+- **即时状态**　沿用 `/admin/api/status` 的实例、席位和队列快照，与历史窗口分开。并发上限按席位计算，暂停只限制该席位的 Runner。重启后可恢复的请求历史与本进程计数分别展示，禁止相加。
+
 ## 5　CLI 路径的端到端验收
 
 以 Codex 为例，客户端期望模型级 Responses 协议。Runner 的 Codex CLI 提供的是 Agent 级执行结果。CLI 的 JSONL、App Server 或 ACP 可以用来控制远程程序，但都不能仅靠改名就变成完整的模型接口。[Codex 非交互模式](https://developers.openai.com/codex/noninteractive/) · [App Server](https://developers.openai.com/codex/app-server/) · [工具调用协议](https://developers.openai.com/api/docs/guides/function-calling)
