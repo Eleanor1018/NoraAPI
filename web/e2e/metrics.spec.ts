@@ -10,7 +10,7 @@ async function connect(page: Page) {
   await page.getByRole('button', { name: '连接控制台' }).click()
 }
 
-for (const width of [1440, 390, 320]) {
+for (const width of [1440, 768, 390, 320]) {
   test(`dashboard and operations at ${width}px`, async ({ page, request }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
@@ -84,6 +84,9 @@ for (const width of [1440, 390, 320]) {
     await expect(
       page.getByRole('group', { name: 'P95 延迟趋势' }).locator('svg.recharts-surface').first(),
     ).toBeVisible()
+    const title = page.getByRole('heading', { level: 1, name: '运维监控' })
+    await expect(title).toBeInViewport()
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     await snapshot('operations')
     await page.getByRole('button', { name: /demo-codex-0/ }).click()
     await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible()
@@ -113,4 +116,12 @@ test('unavailable snapshots retry without inventing values or crossing windows',
   await page.getByRole('button', { name: '24 小时' }).click()
   await expect(page.getByRole('alert')).toContainText('统计加载失败')
   await expect(page.getByText(/7 条记录未保存/)).toHaveCount(0)
+})
+
+test('expired metrics session returns to sign-in', async ({ page }) => {
+  await page.route('**/admin/api/metrics?*', (route) => route.fulfill({ status: 401 }))
+  await connect(page)
+  await expect(page.getByText('登录已过期')).toBeVisible()
+  await expect(page.getByPlaceholder('运维令牌')).toHaveValue('')
+  await expect(page.getByLabel('网关概览')).toHaveCount(0)
 })

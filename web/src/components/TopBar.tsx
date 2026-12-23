@@ -55,28 +55,28 @@ export function TopBar({
 
   return (
     <Header fixed className="border-b border-border/75 bg-background/85 backdrop-blur-md">
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-        <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground sm:text-lg">
+      <div className="flex min-w-0 flex-1 items-center gap-2 @2xl/content:gap-2.5">
+        <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground @2xl/content:text-lg">
           {title}
         </h1>
         {storage ? (
           <Badge
             variant="secondary"
             title={`存储：${formatStorageMode(storage)}`}
-            className="h-6 max-w-[82px] max-[420px]:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
+            className="h-6 max-w-[82px] @max-md/content:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 @2xl/content:max-w-none @2xl/content:px-2.5"
           >
-            <Database className="hidden size-3 shrink-0 opacity-80 sm:inline" />
+            <Database className="hidden size-3 shrink-0 opacity-80 @2xl/content:inline" />
             <span className="truncate">{formatStorageMode(storage)}</span>
           </Badge>
         ) : null}
       </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 @2xl/content:gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
             <div
               className={cn(
-                'hidden h-8 items-center gap-1.5 rounded-full border border-border/75 bg-card px-2.5 text-xs tabular-nums shadow-control md:inline-flex',
+                'hidden h-8 items-center gap-1.5 rounded-full border border-border/75 bg-card px-2.5 text-xs tabular-nums shadow-control @4xl/content:inline-flex',
                 hasError
                   ? 'border-destructive/30 bg-destructive/[0.06] text-destructive'
                   : 'text-muted-foreground',
@@ -111,10 +111,10 @@ export function TopBar({
           <SelectTrigger
             size="sm"
             aria-label="自动刷新间隔"
-            className="h-8 min-w-[72px] gap-1 rounded-full border-border/85 bg-card px-2 text-xs sm:min-w-[104px] sm:px-3"
+            className="h-8 min-w-[72px] gap-1 rounded-full border-border/85 bg-card px-2 text-xs @2xl/content:min-w-[104px] @2xl/content:px-3"
           >
             <span className="flex items-center gap-1.5">
-              <Timer className="hidden size-3.5 shrink-0 text-primary/75 sm:block" />
+              <Timer className="hidden size-3.5 shrink-0 text-primary/75 @2xl/content:block" />
               <SelectValue />
             </span>
           </SelectTrigger>
@@ -133,10 +133,10 @@ export function TopBar({
           onClick={onRefresh}
           disabled={isRefreshing}
           aria-label="刷新"
-          className="size-8 px-0 text-xs sm:h-8 sm:w-auto sm:px-3.5"
+          className="size-8 px-0 text-xs @2xl/content:h-8 @2xl/content:w-auto @2xl/content:px-3.5"
         >
           <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} />
-          <span className="hidden sm:inline">刷新</span>
+          <span className="hidden @2xl/content:inline">刷新</span>
         </Button>
 
         <Button
@@ -144,10 +144,10 @@ export function TopBar({
           size="sm"
           onClick={onSignOut}
           aria-label="退出登录"
-          className="size-8 px-0 text-xs text-muted-foreground hover:text-accent-foreground sm:h-8 sm:w-auto sm:px-3"
+          className="size-8 px-0 text-xs text-muted-foreground hover:text-accent-foreground @2xl/content:h-8 @2xl/content:w-auto @2xl/content:px-3"
         >
           <LogOut className="size-3.5" />
-          <span className="hidden sm:inline">退出登录</span>
+          <span className="hidden @2xl/content:inline">退出登录</span>
         </Button>
       </div>
     </Header>

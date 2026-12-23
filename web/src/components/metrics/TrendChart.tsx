@@ -91,7 +91,7 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
             {!metrics ? '—' : metrics.summary.requests ? '暂无 Token 上报' : '暂无请求'}
           </div>
         ) : (
-          <div className="absolute inset-0">
+          <div className="absolute inset-0 overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={points} margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
