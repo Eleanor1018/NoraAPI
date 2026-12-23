@@ -23,6 +23,7 @@ import type {
   GatewayStatus,
   WorkerStatus,
 } from '@/lib/api'
+import type { MetricsWindow } from '@/lib/metrics'
 import { cn } from '@/lib/utils'
 
 const Dashboard = lazy(() => import('@/components/metrics/Dashboard'))
@@ -62,6 +63,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   } = gateway
 
   const [route, setRoute] = useState<ConsoleRoute>(() => parseRouteFromHash(window.location.hash))
+  const [metricsRange, setMetricsRange] = useState<MetricsWindow>('1h')
+  const [logRange, setLogRange] = useState<MetricsWindow | 'all'>('all')
   const [resuming, setResuming] = useState(false)
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
@@ -83,12 +86,19 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   }, [])
 
   const navigate = useCallback((next: ConsoleRoute) => {
+    setLogRange('all')
     setRoute(next)
     const nextHash = routeToHash(next)
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash
     }
   }, [])
+
+  const fromDashboard = useCallback((next: ConsoleRoute) => {
+    navigate(next)
+    if (next === 'requests') setLogRange(metricsRange)
+    if (next === 'workers') setSelectedSeat('*')
+  }, [metricsRange, navigate])
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -293,10 +303,12 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               <Suspense fallback={<div role="status" aria-label="加载统计" className="h-36 animate-pulse rounded-3xl bg-muted" />}>
                 <Dashboard
                   page={route}
+                  range={metricsRange}
+                  setRange={setMetricsRange}
                   status={status}
                   syncedAt={gateway.lastSyncedAt}
                   queryMetrics={gateway.queryMetrics}
-                  onNavigate={navigate}
+                  onNavigate={fromDashboard}
                   onInspect={setInspectedWorkerId}
                 />
               </Suspense>
@@ -336,6 +348,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
 
             {route === 'requests' ? (
               <RequestsSection
+                initialRange={logRange}
                 status={status}
                 syncedAt={gateway.lastSyncedAt}
                 queryRequests={gateway.queryRequests}

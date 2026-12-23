@@ -28,6 +28,7 @@ import {
 import { cn } from '@/lib/utils'
 
 interface RequestsSectionProps {
+  initialRange: RequestFilters['range']
   status: GatewayStatus
   syncedAt: Date | null
   queryRequests: GatewayConsoleState['queryRequests']
@@ -74,9 +75,9 @@ function buildFilterOptions(
   }
 }
 
-export function RequestsSection({ status, syncedAt, queryRequests }: RequestsSectionProps) {
+export function RequestsSection({ initialRange, status, syncedAt, queryRequests }: RequestsSectionProps) {
   const [view, setView] = useState<RequestView>({
-    filters: EMPTY_REQUEST_FILTERS,
+    filters: { ...EMPTY_REQUEST_FILTERS, range: initialRange },
     page: 0,
     pageSize: 25,
   })

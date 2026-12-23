@@ -4,9 +4,11 @@ import type { WorkerStatus } from '@/lib/api'
 export function WorkerStatusBadges({
   worker,
   seatPaused = false,
+  loadOnly = false,
 }: {
   worker: WorkerStatus
   seatPaused?: boolean
+  loadOnly?: boolean
 }) {
   const paused = worker.kind === 'runner' && seatPaused
   const hasActive = worker.active > 0 || worker.busy
@@ -24,7 +26,7 @@ export function WorkerStatusBadges({
             : '执行中'
           : worker.active > 0
             ? '执行中'
-            : worker.kind === 'api'
+            : worker.kind === 'api' && !loadOnly
               ? '可调度'
               : '空闲'
   const color = !worker.healthy

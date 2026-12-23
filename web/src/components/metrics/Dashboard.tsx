@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo } from 'react'
 import { AlertCircle, Check, Clock3 } from 'lucide-react'
 import { OperationsSection } from '@/components/OperationsSection'
 import { OverviewSection } from '@/components/OverviewSection'
@@ -17,6 +17,8 @@ const ranges = [
 
 interface DashboardProps extends Pick<PanelProps, 'status' | 'onNavigate' | 'onInspect'> {
   page: 'overview' | 'operations'
+  range: MetricsWindow
+  setRange: (value: MetricsWindow) => void
   syncedAt: Date | null
   queryMetrics: GatewayConsoleState['queryMetrics']
 }
@@ -32,8 +34,7 @@ function timeRange(since: string, until: string) {
   return stamp(start) + ' – ' + stamp(end)
 }
 
-export default memo(function Dashboard({ page, syncedAt, queryMetrics, ...props }: DashboardProps) {
-  const [range, setRange] = useState<MetricsWindow>('1h')
+export default memo(function Dashboard({ page, syncedAt, queryMetrics, range, setRange, ...props }: DashboardProps) {
   const { data, isLoading, isStale, error, reload } = useSyncedQuery(range, syncedAt, queryMetrics)
   const metrics = isStale ? null : data
   const Panel = page === 'operations' ? OperationsSection : OverviewSection

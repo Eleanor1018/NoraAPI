@@ -153,7 +153,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
                 <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(1, load) * 100}%` }} />
               </div>
             </div>
-            <WorkerStatusBadges worker={worker} seatPaused={seats.get(worker.seat)?.paused} />
+            <WorkerStatusBadges loadOnly worker={worker} seatPaused={seats.get(worker.seat)?.paused} />
           </button>
         ))}
       </div>
