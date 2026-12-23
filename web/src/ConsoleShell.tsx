@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import { AddBackendDialog } from '@/components/AddBackendDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { KeysSection } from '@/components/KeysSection'
-import { OverviewSection } from '@/components/OverviewSection'
 import { SeatsSection } from '@/components/SeatsSection'
 import { StatusToast, type ToastNotice } from '@/components/StatusToast'
 import { TopBar } from '@/components/TopBar'
@@ -26,8 +25,11 @@ import type {
 } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
+const Dashboard = lazy(() => import('@/components/metrics/Dashboard'))
+
 const ROUTE_TITLES: Record<ConsoleRoute, string> = {
-  overview: '总览',
+  overview: '概览',
+  operations: '运维监控',
   workers: '工作实例',
   seats: '席位',
   keys: '密钥',
@@ -36,19 +38,11 @@ const ROUTE_TITLES: Record<ConsoleRoute, string> = {
 
 function parseRouteFromHash(hash: string): ConsoleRoute {
   const cleaned = hash.replace(/^#\/?/, '').split('?')[0]?.trim().toLowerCase()
-  if (cleaned === 'workers') return 'workers'
-  if (cleaned === 'seats') return 'seats'
-  if (cleaned === 'keys') return 'keys'
-  if (cleaned === 'requests') return 'requests'
-  return 'overview'
+  return Object.hasOwn(ROUTE_TITLES, cleaned) ? (cleaned as ConsoleRoute) : 'overview'
 }
 
 function routeToHash(route: ConsoleRoute): string {
-  if (route === 'workers') return '#/workers'
-  if (route === 'seats') return '#/seats'
-  if (route === 'keys') return '#/keys'
-  if (route === 'requests') return '#/requests'
-  return '#/'
+  return route === 'overview' ? '#/' : `#/${route}`
 }
 
 interface ConsoleShellProps {
@@ -295,8 +289,19 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               </div>
             ))}
 
-            {route === 'overview' && <OverviewSection status={status} />}
-            {(route === 'overview' || route === 'workers') && (
+            {(route === 'overview' || route === 'operations') && (
+              <Suspense fallback={<div role="status" aria-label="加载统计" className="h-36 animate-pulse rounded-3xl bg-muted" />}>
+                <Dashboard
+                  page={route}
+                  status={status}
+                  syncedAt={gateway.lastSyncedAt}
+                  queryMetrics={gateway.queryMetrics}
+                  onNavigate={navigate}
+                  onInspect={setInspectedWorkerId}
+                />
+              </Suspense>
+            )}
+            {route === 'workers' && (
               <WorkersSection
                 workers={status.workers}
                 seats={status.seats}

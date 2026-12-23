@@ -36,7 +36,7 @@ const POLL_OPTIONS: Array<{ value: string; label: string }> = [
 ]
 
 export function TopBar({
-  title = '总览',
+  title = '概览',
   storage,
   lastSyncedAt,
   nowMs,
@@ -63,7 +63,7 @@ export function TopBar({
           <Badge
             variant="secondary"
             title={`存储：${formatStorageMode(storage)}`}
-            className="h-6 max-w-[82px] max-[380px]:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
+            className="h-6 max-w-[82px] max-[420px]:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 sm:max-w-none sm:px-2.5"
           >
             <Database className="hidden size-3 shrink-0 opacity-80 sm:inline" />
             <span className="truncate">{formatStorageMode(storage)}</span>

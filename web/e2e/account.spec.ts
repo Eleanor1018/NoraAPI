@@ -17,7 +17,7 @@ for (const [width, height] of [
     const secret = page.getByLabel('密码', { exact: true })
     const eye = page.getByRole('button', { name: /密码/ })
     const submit = page.getByRole('button', { name: '登录', exact: true })
-    const search = page.getByLabel('搜索工作实例')
+    const overview = page.getByRole('heading', { level: 1, name: '概览', exact: true })
     const checkPage = async (view?: string) => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
@@ -41,7 +41,8 @@ for (const [width, height] of [
       expect(response.status()).toBe(200)
       const auth = (await response.request().headerValue('authorization')) ?? ''
       expect(/^Bearer \S+$/.test(auth)).toBe(true)
-      await expect(search).toBeVisible()
+      await expect(overview).toBeVisible()
+      await expect(page.getByLabel('搜索工作实例')).toHaveCount(0)
       await expect(account).toBeHidden()
       await expect(secret).toBeHidden()
       const text = await page.locator('body').innerText()
@@ -69,7 +70,7 @@ for (const [width, height] of [
     await expect(secret).toHaveAttribute('type', 'password')
     await submit.click()
     await expect(page.getByRole('alert')).toContainText('账号或密码错误')
-    await expect(search).toBeHidden()
+    await expect(overview).toBeHidden()
     await checkPage()
 
     const first = await login(true)
@@ -77,13 +78,13 @@ for (const [width, height] of [
     await page.reload()
     await expect(account).toBeVisible()
     await expect(secret).toHaveValue('')
-    await expect(search).toBeHidden()
+    await expect(overview).toBeHidden()
 
     const authorization = await login()
     expect(authorization === first).toBe(false)
     await page.getByLabel('退出登录').click()
     await expect(secret).toHaveValue('')
-    await expect(search).toBeHidden()
+    await expect(overview).toBeHidden()
     await checkPage()
     const replay = () => request.get(statusPath, { headers: { authorization } })
     await expect.poll(async () => (await replay()).status()).toBe(401)
@@ -119,6 +120,7 @@ test('compact dashboard navigation and sign-out', async ({ page }) => {
   await expect(logout).toBeInViewport()
   await page.getByRole('button', { name: /^工作实例/ }).click()
   await expect(page).toHaveURL(/workers/)
+  await expect(page.getByLabel('搜索工作实例')).toBeVisible()
   if (process.env.SNAPSHOT_DIR) {
     await page.screenshot({
       path: `${process.env.SNAPSHOT_DIR}/collapsed.png`,

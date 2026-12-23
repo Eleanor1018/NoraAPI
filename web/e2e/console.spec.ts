@@ -31,7 +31,8 @@ for (const [width, height] of [
     await input.fill(token!)
     await button('连接控制台').click()
     const search = page.getByLabel('搜索工作实例')
-    await expect(search).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '概览', exact: true })).toBeVisible()
+    await expect(search).toHaveCount(0)
     await snapshot('console')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
@@ -45,6 +46,8 @@ for (const [width, height] of [
     await snapshot('seats')
     await button('demo-seat').click()
     await expect(page).toHaveURL(/workers/)
+    await expect(search).toBeVisible()
+    await snapshot('workers')
     await search.fill('demo-codex-0')
     const mobile = width < 768
     await button(mobile ? '详情' : '查看 demo-codex-0').click()
@@ -66,7 +69,7 @@ test('activate pending API backend', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.setViewportSize({ width: 1440, height: 960 })
-  await page.goto('/admin/')
+  await page.goto('/admin/#/workers')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const input = page.getByPlaceholder('运维令牌')
   await input.fill(token!)
@@ -162,7 +165,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   const input = page.getByPlaceholder('运维令牌')
   await input.fill(token!)
   await button('连接控制台').click()
-  await expect(page.getByLabel('搜索工作实例')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '概览', exact: true })).toBeVisible()
 
   const suffix = 'personal'
   const seatId = `seat-${suffix}`
@@ -315,7 +318,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
 
 test('add native API backends on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/admin/')
+  await page.goto('/admin/#/workers')
   await page.getByPlaceholder('运维令牌').fill(token!)
   await page.getByRole('button', {name: '连接控制台'}).click()
   const dialog = page.getByRole('dialog')
