@@ -1,0 +1,101 @@
+package telemetry
+
+import (
+	"math"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMetricsBoundaries(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	for span, n := range map[time.Duration]int{15 * time.Minute: 30, time.Hour: 30, 24 * time.Hour: 24} {
+		start := end.Add(-span)
+		step := span / time.Duration(n)
+		h := NewHistory(8)
+		empty := h.Metrics(end, span)
+		if len(empty.Buckets) != n || empty.Summary.Requests != 0 || empty.ByModel == nil || empty.Reasons == nil || empty.Duration.P95MS != nil {
+			t.Fatal("empty series must have buckets and no latencies")
+		}
+		// Insertion order is completion order, which can differ from start order.
+		for _, ts := range []time.Time{end, end.Add(-1), start.Add(-1), start.Add(step), start, start.Add(step - 1)} {
+			h.Add(Record{StartedAt: ts, Outcome: Completed})
+		}
+		m := h.Metrics(end, span)
+		if m.Summary.Requests != 4 || m.Buckets[0].Completed != 2 || m.Buckets[1].Completed != 1 || !m.Buckets[1].Start.Equal(start.Add(step)) || m.Buckets[n-1].Completed != 1 {
+			t.Fatalf("wrong boundaries for %v", span)
+		}
+	}
+}
+
+func TestMetricsNearestRankAndCoverage(t *testing.T) {
+	end := time.Now()
+	h := NewHistory(201)
+	// Even the slowest calls count. A 100-row page would miss half the samples.
+	for i := 200; i > 0; i-- {
+		r := Record{StartedAt: end.Add(-time.Second), Backend: "b", Model: "m", DurationMS: int64(i), QueueMS: 0, Outcome: Completed, Affinity: i%2 == 0}
+		if i == 1 {
+			r.FirstMS = i64(0)
+			r.Usage.Total = i64(0)
+		}
+		h.Add(r)
+	}
+	m := h.Metrics(end, time.Hour)
+	if m.Limited || m.Dispatched != 200 || m.AffinityHits != 100 || m.Queue.Samples != 200 || m.Summary.KnownUsage != 1 {
+		t.Fatal("wrong coverage")
+	}
+	if !reflect.DeepEqual(m.Duration, Latency{200, i64(100), i64(190), i64(198)}) || !reflect.DeepEqual(m.First, Latency{1, i64(0), i64(0), i64(0)}) {
+		t.Fatal("wrong nearest rank or observed zero lost")
+	}
+	if *m.Buckets[29].P95MS != 190 || *m.Buckets[29].FirstP95MS != 0 || m.Buckets[28].P95MS != nil {
+		t.Fatal("wrong bucket latency")
+	}
+}
+
+func TestMetricsOverwriteAndConsistency(t *testing.T) {
+	end := time.Now()
+	h := NewHistory(5)
+	for _, r := range []Record{
+		{Model: "evicted", Outcome: Completed},
+		{Model: "a", Outcome: Completed, Backend: "b", Usage: Usage{Total: i64(math.MaxInt64)}},
+		{Outcome: Rejected, Reason: "queue_full", QueueMS: 999},
+		{Model: "b", Outcome: Cancelled, Reason: "cancelled"},
+		{Model: "b", Outcome: Incomplete, Reason: "missing_terminal", Backend: "b"},
+		{Model: "a", Outcome: Failed, Reason: "cancelled", Backend: "b", Usage: Usage{Total: i64(1)}},
+	} {
+		r.StartedAt = end.Add(-time.Second)
+		h.Add(r)
+	}
+	m := h.Metrics(end, time.Hour)
+	p := h.Query(Filter{Since: end.Add(-time.Hour), Until: end, Limit: 1})
+	if !reflect.DeepEqual(m.Summary, p.Summary) || !reflect.DeepEqual(m.ByModel, p.ByModel) || m.Buckets[29].TotalTokens != math.MaxInt64 {
+		t.Fatal("log and dashboard diverge")
+	}
+	if !m.Limited || m.Capacity != 5 || m.Queue.Samples != 3 || *m.Queue.P95MS != 0 || m.First.P95MS != nil {
+		t.Fatal("incorrect coverage after overwriting oldest record")
+	}
+	want := []ReasonCount{{"cancelled", 2}, {"missing_terminal", 1}, {"queue_full", 1}}
+	if !reflect.DeepEqual(m.Reasons, want) {
+		t.Errorf("reasons: %v", m.Reasons)
+	}
+}
+
+func TestMetricsConcurrentSnapshot(t *testing.T) {
+	end := time.Now()
+	h := NewHistory(64)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				h.Add(Record{StartedAt: end.Add(-time.Minute), Outcome: Completed, Backend: "b"})
+				m := h.Metrics(end, time.Hour)
+				if m.Dispatched != m.Summary.Requests || m.Dispatched != m.Buckets[29].Completed || m.Limited != (m.Dispatched == 64) {
+					t.Error("inconsistent snapshot")
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
