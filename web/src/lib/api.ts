@@ -427,39 +427,7 @@ export async function fetchGatewayStatus(
   token: string,
   signal?: AbortSignal,
 ): Promise<GatewayStatus> {
-  const response = await fetchWithTimeout(
-    STATUS_ENDPOINT,
-    {
-      method: 'GET',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    },
-    signal,
-  )
-
-  if (!response.ok) {
-    const serverMessage = await extractServerErrorMessage(response)
-    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-      status: response.status,
-      kind: response.status === 401 ? 'auth' : 'http',
-      serverMessage,
-    })
-  }
-
-  let data: unknown
-  try {
-    data = await response.json()
-  } catch {
-    throw new ApiError('状态数据无效', {
-      status: response.status,
-      kind: 'parse',
-    })
-  }
-
-  return parseGatewayStatus(data)
+  return parseGatewayStatus(await fetchAdminJson(token, STATUS_ENDPOINT, signal))
 }
 
 export async function fetchAdminJson(
@@ -467,36 +435,31 @@ export async function fetchAdminJson(
   url: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const response = await fetchWithTimeout(
-    url,
-    {
-      method: 'GET',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    },
-    signal,
-  )
-
-  if (!response.ok) {
-    const serverMessage = await extractServerErrorMessage(response)
-    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-      status: response.status,
-      kind: response.status === 401 ? 'auth' : 'http',
-      serverMessage,
-    })
-  }
-
+  // Keep cancellation active after headers arrive, including slow or stalled bodies.
+  const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const combined = signal ? AbortSignal.any([deadline, signal]) : deadline
   try {
+    const response = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      signal: combined,
+    })
+    if (!response.ok) {
+      const serverMessage = await extractServerErrorMessage(response)
+      throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
+        status: response.status,
+        kind: response.status === 401 ? 'auth' : 'http',
+        serverMessage,
+      })
+    }
     return await response.json()
   } catch (error) {
-    if (isAbortError(error)) throw error
-    throw new ApiError('响应数据无效', {
-      status: response.status,
-      kind: 'parse',
-    })
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (deadline.aborted) throw new ApiError('连接超时', { kind: 'timeout' })
+    if (error instanceof ApiError) throw error
+    if (error instanceof SyntaxError) throw new ApiError('响应数据无效', { kind: 'parse' })
+    throw new ApiError('无法连接到网关服务', { kind: 'network' })
   }
 }
 
