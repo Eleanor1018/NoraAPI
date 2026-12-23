@@ -1,209 +1,91 @@
-import { Activity, CheckCircle2, Layers, Server } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import type { GatewayStatus } from '@/lib/api'
 import {
-  computeSuccessRate,
-  formatCount,
-  formatRate,
-  getWorkerFreeSlots,
-  isWorkerSeatPaused,
-} from '@/lib/format'
+  Activity, BarChart3, CheckCircle2, ChevronRight, Gauge, KeyRound, Layers, Server, Sparkles,
+} from 'lucide-react'
+import { MetricTile, resources, share } from '@/components/metrics/MetricTile'
+import { TrendChart } from '@/components/metrics/TrendChart'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { formatCount } from '@/lib/format'
+import type { PanelProps } from '@/lib/metrics'
+import { getSummaryTokens } from '@/lib/request-format'
 import { cn } from '@/lib/utils'
 
-interface OverviewSectionProps {
-  status: GatewayStatus
-}
+const MODEL_BAR_TONES = ['bg-primary', 'bg-chart-2', 'bg-chart-4', 'bg-chart-3', 'bg-chart-5']
 
-export function OverviewSection({ status }: OverviewSectionProps) {
-  const totalWorkers = status.workers.length
-  const seatMap = new Map(status.seats.map((s) => [s.id, s]))
-  const freeBySeat = new Map<string, number>()
-  let unseatedFree = 0
-  let unseatedCapacity = 0
-  for (const w of status.workers) {
-    const seat = seatMap.get(w.seat)
-    const free = getWorkerFreeSlots(w, seat)
-    if (seat) {
-      freeBySeat.set(seat.id, (freeBySeat.get(seat.id) ?? 0) + free)
-    } else {
-      unseatedFree += free
-      unseatedCapacity += w.capacity
-    }
-  }
-
-  const schedulableCount =
-    status.seats.reduce(
-      (sum, s) => sum + Math.min(freeBySeat.get(s.id) ?? 0, Math.max(0, s.capacity - s.active)),
-      0,
-    ) + unseatedFree
-  const totalCapacity = status.seats.reduce((sum, s) => sum + s.capacity, 0) + unseatedCapacity
-  const activeCount = status.workers.reduce((sum, w) => sum + w.active, 0)
-  const availableCount = status.workers.filter(
-    (w) => w.healthy && !w.draining && !isWorkerSeatPaused(w, seatMap.get(w.seat)),
-  ).length
-  const runnerCount = status.workers.filter((w) => w.kind === 'runner').length
-  const apiCount = status.workers.filter((w) => w.kind === 'api').length
-  const drainingCount = status.workers.filter((w) => w.draining).length
-  const unhealthyCount = status.workers.filter((w) => !w.healthy).length
-  const pausedSeats = status.seats.filter((s) => s.paused).length
-
-  const queueLimit = status.queue_limit
-  const queuePercent =
-    queueLimit > 0 ? Math.round(Math.min(1, status.queued / queueLimit) * 100) : 0
-  const queueFull = queueLimit > 0 && status.queued >= queueLimit
-
-  const totalHandled = status.completed + status.failed
-  const successRate = computeSuccessRate(status.completed, status.failed)
-
-  const cardClass =
-    'gap-3 py-4 transition-all duration-200 hover:border-primary/20 hover:shadow-[0_2px_6px_rgba(67,33,120,0.05),0_12px_28px_-12px_rgba(113,65,198,0.14)] sm:py-5'
-  const iconBoxClass =
-    'flex size-8 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.08] sm:size-10 sm:rounded-[14px]'
-
+export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
+  const { active, capacity, paused, healthy } = resources(status)
+  const summary = metrics?.summary
+  const total = summary?.requests ?? 0
+  const models = metrics?.by_model.slice(0, 5) ?? []
+  const shortcuts = [
+    { route: 'workers', icon: Server, label: '工作实例', value: `${healthy} / ${status.workers.length} 健康`,
+      extra: status.pending.length ? `${status.pending.length} 待接入` : '' },
+    { route: 'seats', icon: Layers, label: '席位', value: formatCount(status.seats.length),
+      extra: paused ? `${paused} 暂停 Runner` : '' },
+    { route: 'keys', icon: KeyRound, label: '密钥',
+      value: `${formatCount(status.keys.filter(key => !key.revoked).length)} 有效`, extra: '' },
+  ] as const
   return (
-    <section aria-label="核心指标" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-      <Card className={cardClass}>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
-          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
-            请求队列
-          </CardTitle>
-          <span
-            aria-hidden="true"
-            className={cn(
-              iconBoxClass,
-              queueFull
-                ? 'bg-destructive/12 text-destructive'
-                : 'bg-[#efe7ff] text-[#6d3cc5] dark:bg-primary/20 dark:text-primary',
-            )}
-          >
-            <Layers className="size-4 sm:size-[19px]" />
-          </span>
-        </CardHeader>
-        <CardContent className="px-3.5 sm:px-5">
-          <div
-            className={cn(
-              'text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]',
-              queueFull && 'text-destructive',
-            )}
-          >
-            {formatCount(status.queued)}
-            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
-              {' '}
-              / {formatCount(queueLimit)}
-            </span>
+    <section aria-label="网关概览" className="space-y-4 sm:space-y-5">
+      <div className="grid grid-cols-2 gap-3 @3xl/content:grid-cols-4 @3xl/content:gap-4">
+        <MetricTile icon={Activity} label="请求总数" value={summary?.requests ?? null} primary
+          detail={summary ? `已完成 ${formatCount(summary.completed)}` : '—'} />
+        <MetricTile icon={CheckCircle2} label="完成率" color="teal"
+          value={summary ? share(summary.completed, summary.requests) : null}
+          detail={summary ? `失败 ${formatCount(summary.failed)} · 拒绝 ${formatCount(summary.rejected)}` : '—'} />
+        <MetricTile icon={Sparkles} label="Token 用量" color="rose"
+          value={summary ? getSummaryTokens(summary).total : null}
+          detail={summary ? `已上报 ${formatCount(summary.known_usage)} / ${formatCount(summary.requests)}` : '—'} />
+        <MetricTile icon={Gauge} label="当前并发" color="amber" value={active} limit={capacity}
+          detail={`排队 ${formatCount(status.queued)}`} />
+      </div>
+      <div className="grid items-stretch gap-4 @4xl/content:grid-cols-[minmax(0,1.7fr)_minmax(278px,1fr)]">
+        <TrendChart metrics={metrics} />
+        <Card className="min-w-0 gap-4 rounded-3xl p-4 sm:p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[15px] font-semibold">模型分布</h2>
+            <Button size="sm" variant="ghost" onClick={() => onNavigate('requests')} className="-mr-2 gap-1 text-xs text-primary">
+              查看日志 <ChevronRight className="size-3.5" />
+            </Button>
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
-            {queueLimit > 0 ? `占用 ${queuePercent}%` : '上限 0'}
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card className={cardClass}>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
-          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
-            可用并发
-          </CardTitle>
-          <span
-            aria-hidden="true"
-            className={cn(
-              iconBoxClass,
-              'bg-[#eaefff] text-[#4b56c6] dark:bg-indigo-500/20 dark:text-indigo-300',
-            )}
-          >
-            <Activity className="size-4 sm:size-[19px]" />
-          </span>
-        </CardHeader>
-        <CardContent className="px-3.5 sm:px-5">
-          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
-            {formatCount(schedulableCount)}
-            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
-              {' '}
-              / {formatCount(totalCapacity)}
-            </span>
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
-            执行中 {formatCount(activeCount)}
-            {pausedSeats > 0 ? (
-              <span className="text-amber-600 dark:text-amber-400">
-                {' '}
-                · 暂停席位 {formatCount(pausedSeats)}
-              </span>
-            ) : null}
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card className={cardClass}>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
-          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
-            可用后端
-          </CardTitle>
-          <span
-            aria-hidden="true"
-            className={cn(
-              iconBoxClass,
-              'bg-[#f6e8f9] text-[#943e8f] dark:bg-fuchsia-500/20 dark:text-fuchsia-300',
-            )}
-          >
-            <Server className="size-4 sm:size-[19px]" />
-          </span>
-        </CardHeader>
-        <CardContent className="px-3.5 sm:px-5">
-          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
-            {formatCount(availableCount)}
-            <span className="text-sm font-medium tracking-normal text-muted-foreground/75 sm:text-base">
-              {' '}
-              / {formatCount(totalWorkers)}
-            </span>
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
-            {apiCount > 0 ? (
-              <>
-                {runnerCount > 0 ? `Runner ${formatCount(runnerCount)} · ` : ''}
-                API {formatCount(apiCount)}
-                {drainingCount > 0 ? ` · 排空 ${formatCount(drainingCount)}` : ''}
-                {unhealthyCount > 0 ? (
-                  <span className="text-destructive"> · 异常 {formatCount(unhealthyCount)}</span>
-                ) : null}
-              </>
-            ) : (
-              <>
-                排空 {formatCount(drainingCount)} ·{' '}
-                <span className={cn(unhealthyCount > 0 && 'text-destructive')}>
-                  异常 {formatCount(unhealthyCount)}
-                </span>
-              </>
-            )}
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card className={cardClass}>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-3.5 pb-0 sm:px-5">
-          <CardTitle className="text-[13px] font-medium text-muted-foreground sm:text-sm">
-            已完成请求
-          </CardTitle>
-          <span
-            aria-hidden="true"
-            className={cn(
-              iconBoxClass,
-              'bg-[#e3f5ef] text-[#1d7a66] dark:bg-emerald-500/20 dark:text-emerald-300',
-            )}
-          >
-            <CheckCircle2 className="size-4 sm:size-[19px]" />
-          </span>
-        </CardHeader>
-        <CardContent className="px-3.5 sm:px-5">
-          <div className="text-2xl leading-none font-bold tracking-[-0.03em] text-foreground tabular-nums sm:text-[1.875rem]">
-            {formatCount(status.completed)}
-          </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground tabular-nums sm:mt-2.5 sm:text-xs">
-            <span className={cn(status.failed > 0 && 'text-destructive')}>
-              失败 {formatCount(status.failed)}
-            </span>
-            {totalHandled > 0 ? ` · 成功率 ${formatRate(successRate)}` : ''}
-          </p>
-        </CardContent>
+          {!models.length ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-xs text-muted-foreground">
+              <BarChart3 className="size-7 text-primary/50" strokeWidth={1.5} />
+              {metrics ? '暂无模型调用' : '—'}
+            </div>
+          ) : (
+            <ol className="space-y-4">
+              {models.map(({model, requests}, index) => (
+                <li key={model}>
+                  <div className="mb-2 flex items-baseline gap-3 text-[13px]">
+                    <span className="min-w-0 flex-1 truncate font-medium" title={model}>{model || '未匹配模型'}</span>
+                    <span className="tabular-nums">{formatCount(requests)}</span>
+                    <span className="w-12 text-right text-xs text-muted-foreground tabular-nums">{share(requests, total)}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-muted">
+                    <div className={cn('h-full rounded-full', MODEL_BAR_TONES[index])}
+                      style={{ width: `${100 * requests / total}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Card>
+      </div>
+      <Card className="grid gap-0 divide-y divide-border/70 overflow-hidden rounded-3xl py-0 @2xl/content:grid-cols-3 @2xl/content:divide-x @2xl/content:divide-y-0">
+        {shortcuts.map(({ route, icon: Icon, label, value, extra }) => (
+          <button type="button" key={route} onClick={() => onNavigate(route)} aria-label={`管理${label}`}
+            className="group flex min-w-0 items-center gap-3 p-4 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset sm:p-5">
+            <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-secondary/75 text-primary"><Icon className="size-[18px]" /></span>
+            <div className="min-w-0 flex-1">
+              <div className="mb-1 text-xs text-muted-foreground">{label}</div>
+              <div className="flex flex-wrap items-center gap-x-2 text-sm font-semibold tabular-nums">
+                {value}{extra && <span className="text-xs font-normal text-muted-foreground">{extra}</span>}
+              </div>
+            </div>
+            <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+          </button>
+        ))}
       </Card>
     </section>
   )
