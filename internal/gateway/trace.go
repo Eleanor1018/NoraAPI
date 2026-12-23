@@ -97,6 +97,7 @@ func (w *responseWriter) finish(err error) {
 }
 
 func (w *responseWriter) failure(err error) (transport, outcome, reason string) {
+	var limit *turn.RateLimit
 	switch {
 	case errors.Is(err, turn.ErrQuota):
 		return "error", telemetry.Failed, "quota_exhausted"
@@ -108,6 +109,8 @@ func (w *responseWriter) failure(err error) (transport, outcome, reason string) 
 		return "rejected", telemetry.Rejected, w.record.Reason
 	case errors.Is(err, turn.ErrInvalid):
 		return "rejected", telemetry.Rejected, "invalid_request"
+	case errors.As(err, &limit):
+		return "error", telemetry.Failed, "upstream_rate_limited"
 	case errors.Is(err, turn.ErrBusy):
 		return "error", telemetry.Failed, "upstream_busy"
 	case errors.Is(err, turn.ErrUnavailable):

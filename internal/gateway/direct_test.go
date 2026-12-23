@@ -110,6 +110,10 @@ func TestMixedBillingAndActivation(t *testing.T) {
 	if out := run("paid"); out.Code != 429 || strings.Contains(out.Body.String(), os.Getenv("UPSTREAM")) || hits.Load() != 1 || g.pool.Status().Seats[0].Paused {
 		t.Fatal("bad API rate limit handling")
 	}
+	page := requestLog(t, h, "?outcome=failed", os.Getenv("UPSTREAM"))
+	if len(page.Items) != 1 || page.Items[0].Reason != "upstream_rate_limited" {
+		t.Fatal("upstream rate limit lost in monitoring")
+	}
 	if call(h, "PUT", "/admin/api/workers/direct/drain", "ADMIN", `{"draining":true}`).Code != 204 || run("paid").Code != 503 || hits.Load() != 1 {
 		t.Fatal("drain failed")
 	}
