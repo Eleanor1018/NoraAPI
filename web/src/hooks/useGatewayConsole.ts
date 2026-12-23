@@ -20,6 +20,7 @@ import {
   type GatewayStatus,
   type IssuedApiKey,
 } from '@/lib/api'
+import { fetchMetrics, type MetricsWindow, type Metrics } from '@/lib/metrics'
 import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requests'
 
 export type PollIntervalMs = 5000 | 10000 | 30000 | 0
@@ -48,6 +49,7 @@ export interface GatewayConsoleState {
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   revokeKey: (id: string) => Promise<void>
   createBackend: (input: CreateBackendInput) => Promise<{ id: string }>
+  queryMetrics: (window: MetricsWindow, signal: AbortSignal) => Promise<Metrics>
   queryRequests: (view: RequestView, signal: AbortSignal) => Promise<RequestPage>
 }
 
@@ -326,8 +328,8 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
-  const queryRequests = useCallback(
-    async (view: RequestView, signal: AbortSignal): Promise<RequestPage> => {
+  const query = useCallback(
+    async <T,>(read: (token: string) => Promise<T>): Promise<T> => {
       const activeToken = tokenRef.current
       if (!activeToken) {
         throw new ApiError('当前未登录，请重新登录。', { kind: 'auth', status: 401 })
@@ -335,9 +337,9 @@ export function useGatewayConsole(): GatewayConsoleState {
       const epoch = authEpochRef.current
 
       try {
-        const page = await fetchRequestPage(activeToken, view, signal)
+        const data = await read(activeToken)
         if (authEpochRef.current !== epoch) throw new DOMException('Signed out', 'AbortError')
-        return page
+        return data
       } catch (error) {
         if (authEpochRef.current === epoch && error instanceof ApiError && error.kind === 'auth') {
           evictSession('登录已过期')
@@ -348,8 +350,18 @@ export function useGatewayConsole(): GatewayConsoleState {
     [evictSession],
   )
 
+  const queryRequests = useCallback(
+    (view: RequestView, signal: AbortSignal) => query(key => fetchRequestPage(key, view, signal)),
+    [query],
+  )
+  const queryMetrics = useCallback(
+    (window: MetricsWindow, signal: AbortSignal) => query(key => fetchMetrics(key, window, signal)),
+    [query],
+  )
+
   return {
     authMode,
+    queryMetrics,
     queryRequests,
     resume,
     authenticated: token !== null,
