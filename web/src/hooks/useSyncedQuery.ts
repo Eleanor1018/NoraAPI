@@ -1,24 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, isAbortError } from '@/lib/api'
-import type { RequestPage, RequestView } from '@/lib/requests'
 
-export type QueryRequests = (view: RequestView, signal: AbortSignal) => Promise<RequestPage>
-
-interface RequestLogState {
-  data: RequestPage | null
-  isStale: boolean
-  isLoading: boolean
-  error: string | null
-  reload: () => void
-}
-
-export function useRequestLog(
-  view: RequestView,
+export function useSyncedQuery<View, Data>(
+  view: View,
   syncedAt: Date | null,
-  queryRequests: QueryRequests,
-): RequestLogState {
-  const [result, setResult] = useState<{ view: RequestView; page: RequestPage } | null>(null)
-  const [failure, setFailure] = useState<{ view: RequestView; message: string } | null>(null)
+  query: (view: View, signal: AbortSignal) => Promise<Data>,
+) {
+  const [result, setResult] = useState<{ view: View; data: Data } | null>(null)
+  const [failure, setFailure] = useState<{ view: View; message: string } | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const activeRef = useRef<AbortController | null>(null)
   const handledSyncRef = useRef(syncedAt)
@@ -30,15 +19,15 @@ export function useRequestLog(
     setIsLoading(true)
 
     try {
-      const page = await queryRequests(view, controller.signal)
+      const data = await query(view, controller.signal)
       if (activeRef.current !== controller) return
-      setResult({ view, page })
+      setResult({ view, data })
       setFailure(null)
     } catch (error) {
       if (activeRef.current !== controller || isAbortError(error)) return
       setFailure({
         view,
-        message: error instanceof ApiError ? error.message : '加载使用日志失败，请稍后重试。',
+        message: error instanceof ApiError ? error.message : '加载失败，请稍后重试。',
       })
     } finally {
       if (activeRef.current === controller) {
@@ -46,7 +35,7 @@ export function useRequestLog(
         setIsLoading(false)
       }
     }
-  }, [queryRequests, view])
+  }, [query, view])
 
   useEffect(() => {
     void load()
@@ -66,7 +55,7 @@ export function useRequestLog(
 
   const isCurrent = result?.view === view
   const error = failure?.view === view ? failure.message : null
-  const data = result && (isCurrent || !error) ? result.page : null
+  const data = result && (isCurrent || !error) ? result.data : null
 
   return {
     data,

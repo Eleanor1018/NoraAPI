@@ -13,7 +13,8 @@ import { RequestStats } from '@/components/requests/RequestStats'
 import { RequestTable } from '@/components/requests/RequestTable'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useRequestLog, type QueryRequests } from '@/hooks/useRequestLog'
+import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
+import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import type { GatewayStatus } from '@/lib/api'
 import { formatCount } from '@/lib/format'
 import {
@@ -29,7 +30,7 @@ import { cn } from '@/lib/utils'
 interface RequestsSectionProps {
   status: GatewayStatus
   syncedAt: Date | null
-  queryRequests: QueryRequests
+  queryRequests: GatewayConsoleState['queryRequests']
 }
 
 type Panel = 'records' | 'models'
@@ -83,7 +84,7 @@ export function RequestsSection({ status, syncedAt, queryRequests }: RequestsSec
   const [inspected, setInspected] = useState<RequestRecord | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
-  const { data, isStale, isLoading, error, reload } = useRequestLog(view, syncedAt, queryRequests)
+  const { data, isStale, isLoading, error, reload } = useSyncedQuery(view, syncedAt, queryRequests)
   const { filters, page, pageSize } = view
 
   const patchFilters = useCallback((patch: Partial<RequestFilters>) => {
