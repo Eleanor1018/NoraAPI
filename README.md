@@ -6,9 +6,9 @@ NoraAPI 让本地编程助手通过一个平台 API Key 和 Base URL 访问已�
 
 [架构 RFC](docs/architecture.md) · [部署与运维](deploy/README.md) · [管理 API](docs/control-plane.md) · [管理台组件来源](web/THIRD_PARTY.md)
 
-![NoraAPI 控制台，使用本机模拟 Runner 和 API 后端](docs/images/console.png)
+![NoraAPI 概览，使用离线样本展示趋势](docs/images/console.png)
 
-[添加后端](docs/images/backend.png) · [签发密钥](docs/images/keys.png) · [移动端](docs/images/mobile.png) · [登录](docs/images/login.png) · [席位](docs/images/seats.png)
+[运维监控](docs/images/operations.png) · [添加后端](docs/images/backend.png) · [签发密钥](docs/images/keys.png) · [移动端](docs/images/mobile.png) · [登录](docs/images/login.png) · [席位](docs/images/seats.png)
 
 ## 选择部署方式
 
@@ -43,7 +43,7 @@ curl -N http://127.0.0.1:8181/v1/responses \
   -d '{"model":"demo","input":"hello","stream":true}'
 ```
 
-在管理台点“添加后端”，选择 `demo-api` 并确认。接着可以用同一个平台 Key 验证 Chat Completions 直连。
+在管理台打开“工作实例”，点“添加后端”，选择 `demo-api` 并确认。接着可以用同一个平台 Key 验证 Chat Completions 直连。
 
 ```sh
 curl -N http://127.0.0.1:8181/v1/chat/completions \
@@ -53,6 +53,8 @@ curl -N http://127.0.0.1:8181/v1/chat/completions \
 ```
 
 ## 使用日志
+
+在 **概览** 查看请求、完成率、已知 Token 和当前并发。在 **运维监控** 对照首输出、排队和总耗时的分位数，查看失败原因与实例负载。[指标口径](docs/control-plane.md#概览与运维监控)
 
 在管理台打开 **使用日志**，用客户端响应头中的 `X-Request-ID` 定位一次推理。可以按模型、席位、密钥和后端筛选，查看排队、首字、总耗时以及实际报告的用量。流式请求分别记录 HTTP 状态和模型终态。最近 4096 条脱敏记录支持[查询和跨重启恢复](docs/control-plane.md#使用日志)。
 
