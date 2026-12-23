@@ -25,8 +25,11 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusBadRequest)
 		return
 	}
+	// The history uses [since, until). Include already finished requests whose
+	// start shares this clock tick, even on platforms with coarse wall clocks.
+	until := time.Now().UTC().Add(time.Nanosecond)
 	respond(w, http.StatusOK, struct {
 		telemetry.Metrics
 		Dropped uint64 `json:"dropped"`
-	}{g.history.Metrics(time.Now().UTC(), window), g.db.DroppedRequests()})
+	}{g.history.Metrics(until, window), g.db.DroppedRequests()})
 }

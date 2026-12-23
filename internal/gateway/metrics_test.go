@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -58,4 +59,26 @@ func TestMetricsAccessAndWindows(t *testing.T) {
 			t.Errorf("bad empty window %q", suffix)
 		}
 	}
+}
+
+// Coarse wall clocks can timestamp a fast rejection and a dashboard refresh
+// at exactly the same instant. Freeze the clock to exercise that boundary.
+func TestMetricsSameClockTick(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		res := call(h, "POST", "/v1/responses", "KEY", `{"model":"missing","input":"x"}`)
+		if res.Code != 404 {
+			t.Fatal("expected rejection")
+		}
+		m := readMetrics(t, h, "")
+		if m.Summary.Rejected != 1 || m.LastMinute.Rejected != 1 || m.Buckets[len(m.Buckets)-1].Rejected != 1 {
+			t.Fatalf("same-tick rejection missing: now=%s until=%s count=%d", now, m.Until, m.Summary.Rejected)
+		}
+	})
 }
