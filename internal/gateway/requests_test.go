@@ -43,6 +43,10 @@ func TestRequestLogAfterRestart(t *testing.T) {
 			}
 			_, h = loadDB(t, path)
 		}
+		report := readMetrics(t, h, "", "secret-unregistered-model", "private-input", k.ID, k.Key)
+		if report.Summary.Rejected != i+1 || report.Dispatched != 0 || report.Queue.Samples != 0 {
+			t.Fatal("rejected requests lost after restart or counted as dispatched")
+		}
 		p := requestLog(t, h, "?request_id="+id, "secret-unregistered-model", "private-input", k.Key)
 		if len(p.Items) != 1 || p.Items[0].KeyID != k.ID || p.Summary.Rejected != 1 || p.Items[0].Backend != "" {
 			t.Fatal("lost rejection or key ID", i)

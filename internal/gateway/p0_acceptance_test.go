@@ -112,6 +112,12 @@ data: {"type":"response.failed","response":{"status":"failed","error":{"message"
 		t.Fatalf("scheduler completed=%d failed=%d active=%d", s.Completed, s.Failed, s.Seats[0].Active)
 	}
 	page := requestLog(t, h, "", "private-", issued.Key, fmt.Sprintf("%x", auth.Key(issued.Key)), os.Getenv("UPSTREAM"), up.URL, "org/model")
+	report := readMetrics(t, h, "?window=15m", "private-", issued.ID, issued.Key, os.Getenv("UPSTREAM"), up.URL, "org/model")
+	if report.Summary.Requests != 3 || report.Summary.Completed != 1 || report.Summary.Failed != 1 ||
+		report.Summary.Incomplete != 1 || report.Summary.KnownUsage != 1 || report.Summary.TotalTokens != 10 ||
+		report.Dispatched != 3 || report.First.Samples != 3 || report.Queue.Samples != 3 {
+		t.Errorf("metrics do not match HTTP 200 stream outcomes: %+v", report.Summary)
+	}
 	s := page.Summary
 	if len(page.Items) != 3 || s.Requests != 3 || s.Completed != 1 || s.Failed != 1 || s.Incomplete != 1 ||
 		s.KnownUsage != 1 || s.InputTokens != 10 || s.OutputTokens != 2 || s.CachedTokens != 1 || s.TotalTokens != 10 {

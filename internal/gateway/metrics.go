@@ -1,0 +1,32 @@
+package gateway
+
+import (
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+)
+
+// Fixed spans bound both the query cost and the size of the response.
+var metricWindows = map[string]time.Duration{
+	"15m": 15 * time.Minute,
+	"1h":  time.Hour,
+	"24h": 24 * time.Hour,
+}
+
+func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	window := time.Hour
+	if len(q) > 0 {
+		window = metricWindows[q.Get("window")]
+	}
+	if err != nil || window == 0 || len(q) > 1 || len(q["window"]) > 1 {
+		reject(w, http.StatusBadRequest)
+		return
+	}
+	respond(w, http.StatusOK, struct {
+		telemetry.Metrics
+		Dropped uint64 `json:"dropped"`
+	}{g.history.Metrics(time.Now().UTC(), window), g.db.DroppedRequests()})
+}

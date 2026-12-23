@@ -101,6 +101,7 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/api/status", g.status)
 	mux.HandleFunc("GET /admin/api/requests", g.listRequests)
+	mux.HandleFunc("GET /admin/api/metrics", g.metrics)
 	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
 	mux.HandleFunc("POST /admin/api/keys", g.issueKey)
 	mux.HandleFunc("DELETE /admin/api/keys/{id}", g.revokeKey)
