@@ -67,15 +67,24 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		records = h.snapshot()
 		capacity = len(h.buf) // immutable after construction
 	}
-	limited := capacity > 0 && len(records) == capacity
+
 	numBuckets := 30
 	if window == 24*time.Hour {
 		numBuckets = 24
 	}
 	if window <= 0 || window%time.Duration(numBuckets) != 0 {
-		return Metrics{Since: until, Until: until, Capacity: capacity, Limited: limited, ByModel: []ModelSummary{}, Buckets: []MetricBucket{}, Reasons: []ReasonCount{}}
+		return Metrics{Since: until, Until: until, Capacity: capacity, ByModel: []ModelSummary{}, Buckets: []MetricBucket{}, Reasons: []ReasonCount{}}
 	}
 	since := until.Add(-window)
+	// Records are journaled at completion, not sorted by StartedAt. If the
+	// oldest retained completion predates the window, earlier completions
+	// cannot belong to it, even when the ring has long been full.
+	limited := false
+	if capacity > 0 && len(records) == capacity {
+		first := records[0]
+		cutoff := first.StartedAt.Add(time.Duration(first.DurationMS)*time.Millisecond + time.Millisecond)
+		limited = cutoff.After(since)
+	}
 	width := window / time.Duration(numBuckets)
 	bucketAccs := make([]bucketAcc, numBuckets)
 	var overall summaryAcc
@@ -95,7 +104,6 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		}
 
 		overall.add(r)
-
 		byModelAcc.add(r)
 		durations = append(durations, r.DurationMS)
 		if r.FirstMS != nil {

@@ -99,3 +99,13 @@ func TestMetricsConcurrentSnapshot(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMetricsRetentionIsWindowSpecific(t *testing.T) {
+	now := time.Now()
+	h := NewHistory(2)
+	h.Add(Record{StartedAt: now.Add(-2 * time.Hour), Outcome: Completed})
+	h.Add(Record{StartedAt: now.Add(-time.Hour), Outcome: Completed})
+	if h.Metrics(now, 15*time.Minute).Limited || !h.Metrics(now, 24*time.Hour).Limited {
+		t.Fatal("retention should warn only when older completions may fall in the window")
+	}
+}
