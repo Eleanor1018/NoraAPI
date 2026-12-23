@@ -1,0 +1,116 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const token = process.env.NORA_DEMO_TOKEN
+test.skip(!token, 'Requires the loopback demo')
+
+const endpoint = '/admin/api/metrics'
+async function connect(page: Page) {
+  await page.goto('/admin/')
+  await page.getByPlaceholder('运维令牌').fill(token!)
+  await page.getByRole('button', { name: '连接控制台' }).click()
+}
+
+for (const width of [1440, 390, 320]) {
+  test(`dashboard and operations at ${width}px`, async ({ page, request }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const auth = { headers: { Authorization: `Bearer ${token}` } }
+    const key = await request.post('/admin/api/keys', {
+      ...auth,
+      data: { seat: 'demo-seat', name: 'metrics-test' },
+    })
+    expect(key.status()).toBe(201)
+    const client = await key.json()
+    try {
+      const headers = { Authorization: `Bearer ${client.key}` }
+      const status = await (await request.get('/admin/api/status', auth)).json()
+      if (status.pending?.some((item: { id: string }) => item.id === 'demo-api')) {
+        expect((await request.post('/admin/api/workers/demo-api/activate', auth)).status()).toBe(204)
+      }
+      const ok = await request.post('/v1/chat/completions', {
+        headers,
+        data: { model: 'demo-chat', messages: [{ role: 'user', content: 'private-metrics-input' }] },
+      })
+      expect(ok.status()).toBe(200)
+      const denied = await request.post('/v1/responses', {
+        headers,
+        data: { model: 'unknown', input: 'private-metrics-input' },
+      })
+      expect(denied.status()).toBe(404)
+    } finally {
+      await request.delete(`/admin/api/keys/${client.id}`, auth)
+    }
+    await page.setViewportSize({ width, height: 920 })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const snapshot = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      if (process.env.SNAPSHOT_DIR)
+        await page.screenshot({
+          path: `${process.env.SNAPSHOT_DIR}/${name}-${width}.png`,
+          fullPage: true,
+          animations: 'disabled',
+        })
+    }
+    const first = page.waitForResponse('**/admin/api/metrics?window=1h')
+    await connect(page)
+    const data = await (await first).json()
+    expect(data.summary.known_usage).toBeGreaterThan(0)
+    expect(data.summary.rejected).toBeGreaterThan(0)
+    expect(data.summary).toEqual(
+      (await (await request.get('/admin/api/requests?limit=1', auth)).json()).summary,
+    )
+    await expect(page.getByText('demo-chat', { exact: true })).toBeVisible()
+    await expect(
+      page.getByRole('group', { name: '用量趋势' }).locator('svg.recharts-surface').first(),
+    ).toBeVisible()
+    await snapshot('overview')
+    await button('Token').click()
+    await expect(page.getByText('已上报 Token')).toBeVisible()
+    for (const [label, range] of [
+      ['24 小时', '24h'],
+      ['15 分钟', '15m'],
+    ]) {
+      const ready = page.waitForResponse(`**${endpoint}?window=${range}`)
+      await button(label).click()
+      expect((await ready).ok()).toBe(true)
+      await expect(button(label)).toHaveAttribute('aria-pressed', 'true')
+    }
+    if (width < 768) await button('切换侧栏').click()
+    await button('运维监控').click()
+    await expect(page).toHaveURL(/#\/operations$/)
+    await expect(page.getByRole('table', { name: '延迟分布' })).toContainText('P99')
+    await expect(page.getByText('模型不可用', { exact: true })).toBeVisible()
+    await expect(button('15 分钟')).toHaveAttribute('aria-pressed', 'true')
+    await expect(
+      page.getByRole('group', { name: 'P95 延迟趋势' }).locator('svg.recharts-surface').first(),
+    ).toBeVisible()
+    await snapshot('operations')
+    await page.getByRole('button', { name: /demo-codex-0/ }).click()
+    await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await button('查看日志').click()
+    await expect(page.getByLabel('时间筛选')).toContainText('近 15 分钟')
+    await expect(page.locator('body')).not.toContainText('private-metrics-input')
+    expect(errors).toEqual([])
+  })
+}
+
+test('unavailable snapshots retry without inventing values or crossing windows', async ({ page }) => {
+  let fail = true
+  await page.route('**/admin/api/metrics?*', async (route) => {
+    if (fail) return route.fulfill({ status: 200, json: { summary: { requests: 1000 } } })
+    const res = await route.fetch()
+    await route.fulfill({ response: res, json: { ...(await res.json()), limited: true, dropped: 7 } })
+  })
+  await connect(page)
+  await expect(page.getByRole('alert')).toContainText('统计加载失败')
+  await expect(page.getByText('1,000', { exact: true })).toHaveCount(0)
+  fail = false
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(page.getByText(/7 条记录未保存/)).toBeVisible()
+  await expect(page.getByText(/最近 4,096 条/)).toBeVisible()
+  fail = true
+  await page.getByRole('button', { name: '24 小时' }).click()
+  await expect(page.getByRole('alert')).toContainText('统计加载失败')
+  await expect(page.getByText(/7 条记录未保存/)).toHaveCount(0)
+})

@@ -33,6 +33,7 @@ for (const [width, height] of [
     const search = page.getByLabel('搜索工作实例')
     await expect(page.getByRole('heading', { level: 1, name: '概览', exact: true })).toBeVisible()
     await expect(search).toHaveCount(0)
+    await expect(page.getByText('暂无请求', { exact: true })).toBeVisible()
     await snapshot('console')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,

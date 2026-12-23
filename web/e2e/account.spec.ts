@@ -74,6 +74,7 @@ for (const [width, height] of [
     await checkPage()
 
     const first = await login(true)
+    await expect(page.getByText('暂无请求', { exact: true })).toBeVisible()
     await checkPage('overview')
     await page.reload()
     await expect(account).toBeVisible()
