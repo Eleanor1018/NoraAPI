@@ -4,7 +4,7 @@
 
 NoraAPI 让本地编程助手通过一个平台 API Key 和 Base URL 访问已授权的模型。Gateway 可以直接连接模型 API，也可以把请求调度到运行官方 Codex、Claude Code 或 Gemini CLI 的独立 Runner。文件、工具执行和审批留在用户电脑上。
 
-[架构 RFC](docs/architecture.md) · [部署与运维](deploy/README.md) · [管理 API](docs/control-plane.md) · [管理台组件来源](web/THIRD_PARTY.md)
+[架构 RFC](docs/architecture.md) · [核心能力路线图](docs/core-roadmap.md) · [部署与运维](deploy/README.md) · [管理 API](docs/control-plane.md) · [管理台组件来源](web/THIRD_PARTY.md)
 
 ![NoraAPI 概览，使用离线样本展示趋势](docs/images/console.png)
 
@@ -51,6 +51,10 @@ curl -N http://127.0.0.1:8181/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"demo-chat","messages":[{"role":"user","content":"hello"}],"stream":true}'
 ```
+
+## 账号状态
+
+打开 **工作实例 → 实例详情** 查看 Codex 账号核验、配置模型是否列出和默认用量窗口。运行期间登录失效、账号不符或上游明确禁止普通用量时，调度器会跳过该实例。登录凭据仍由官方 CLI 保管。[状态与恢复](docs/control-plane.md#codex-账号状态)
 
 ## 使用日志
 

@@ -85,11 +85,26 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
 | --- | --- |
 | `kind` / `connection` | `runner` 使用 `http` 或 `reverse`，`api` 使用 `direct` |
 | `protocol` | `responses`、`chat_completions`、`anthropic` 或 `gemini`。客户端选择公开的 `model` |
-| `healthy` / `last_seen` | Runner 记录身份探测。API 在冷却期以外可调度，时间为最近一次成功转发，初始为空。网关不通过付费请求探活 |
+| `healthy` / `last_seen` | Runner 的 healthy 表示身份匹配且无已知账号阻断，last_seen 是最近一次身份探测成功时间。API 在冷却期以外可调度，时间为最近一次成功转发，初始为空。网关不通过付费请求探活 |
 | `busy` / `active` / `capacity` | 已满、运行中、后端上限。席位并发是另一层上限 |
 | `rpm` | API 令牌桶每分钟补充量。0 表示不额外限速。突发量取 rpm 和 capacity 的较小值 |
 | `pending` | 已配置但尚未启用的后端，字段同 workers。不会接收模型请求，也不接受反向注册 |
 | `paused` | 当前席位的 Runner 订阅已暂停。独立 API 路由仍可调度 |
+
+### Codex 账号状态
+
+在「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Runner 未上报账号信息时仍按身份探测调度。
+
+| 字段 | 含义 |
+| --- | --- |
+| `online` | Runner 私有通道可用且实例身份匹配。为假时省略。登录或额度异常时可同时有 `online=true` 和 `healthy=false` |
+| `account.login` | `verified` 表示官方 CLI 返回的账号与预期匹配。`login_required` 和 `mismatch` 分别表示需要登录和账号不符 |
+| `account.checked_at` | Runner 核验时间，Unix 秒。相对最近一次成功心跳超过 5 分钟或超前 1 分钟时，页面提示数据已过期。请保持两端时钟同步 |
+| `account.listed` | 配置模型是否出现在官方模型列表。未列出只作诊断。未收到完整列表时可为空 |
+| `account.allowed` / `limited` | 默认订阅普通用量的明确许可与本实例限制状态。未报告许可时保留原有限制。使用百分比和重置时间仅展示，不据此解禁 |
+| `account.primary` / `secondary` | 默认用量的两个可选窗口。各含 `used_percent`、可选的 `minutes` 和 `resets_at`（Unix 秒）。未知字段省略，0% 表示真实零值 |
+
+运行中的 Codex Runner 每两分钟空闲时核验，单次最多 10 秒。前台推理可中止探测。探测不发起模型生成。登录信息只由本地 CLI 读取，账号详情不入库，重启后重新探测。单个实例被限制时，其他同路由的就绪实例仍能接单。没有合适实例时可在请求日志中看到 `account_unavailable`。上游在实际推理中返回额度耗尽时，仍按原策略暂停整个席位的 CLI，须管理员核对后恢复。
 
 ## 运维操作
 
