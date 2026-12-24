@@ -35,7 +35,7 @@ type ReasonCount struct {
 	Count  int    `json:"count"`
 }
 
-// Metrics aggregates finished request telemetry over [until-window, until).
+// Metrics groups by start time, except LastMinute which tracks completions.
 type Metrics struct {
 	Since        time.Time      `json:"since"`
 	Until        time.Time      `json:"until"`
@@ -101,14 +101,17 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 
 	for i := range records {
 		r := &records[i]
+		// Throughput counts requests ending in [until-60s, until), even if
+		// they started before the historical window.
+		endedAt := r.StartedAt.Add(time.Duration(r.DurationMS) * time.Millisecond)
+		if !endedAt.Before(minuteStart) && endedAt.Before(until) {
+			lastMinute.add(r)
+		}
 		if r.StartedAt.Before(since) || !r.StartedAt.Before(until) {
 			continue
 		}
 
 		overall.add(r)
-		if !r.StartedAt.Before(minuteStart) {
-			lastMinute.add(r)
-		}
 		byModelAcc.add(r)
 		if r.Backend != "" {
 			queues = append(queues, r.QueueMS)

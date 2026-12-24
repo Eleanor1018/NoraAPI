@@ -149,3 +149,68 @@ func TestMetricsDispatchedLatency(t *testing.T) {
 		t.Fatal("latency filtering changed traffic or queue samples")
 	}
 }
+
+func TestMetricsLastMinuteLongStreamsAndTokenCoverage(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	h := NewHistory(128)
+	for i := range 60 {
+		r := Record{
+			StartedAt:  end.Add(-135*time.Second + time.Duration(i)*time.Second),
+			Stream:     true,
+			Backend:    "api",
+			DurationMS: 75_000,
+			Outcome:    Completed,
+		}
+		switch i % 3 {
+		case 0:
+			r.Usage = Usage{Input: i64(60), Output: i64(40), Cached: i64(10), Total: i64(100)}
+		case 1:
+			r.Usage = Usage{Total: i64(0)}
+		}
+		h.Add(r)
+	}
+
+	want := Summary{
+		Requests:      60,
+		Completed:     60,
+		KnownUsage:    40,
+		KnownInput:    20,
+		KnownOutput:   20,
+		KnownCached:   20,
+		InputTokens:   1200,
+		OutputTokens:  800,
+		CachedTokens:  200,
+		TotalTokens:   2000,
+		AvgDurationMS: 75_000,
+	}
+	for _, span := range []time.Duration{15 * time.Minute, time.Hour, 24 * time.Hour} {
+		m := h.Metrics(end, span)
+		if !reflect.DeepEqual(m.LastMinute, want) {
+			t.Fatalf("span %s: last_minute = %+v, want %+v", span, m.LastMinute, want)
+		}
+		if !reflect.DeepEqual(m.Summary, want) {
+			t.Fatalf("span %s: summary = %+v, want %+v", span, m.Summary, want)
+		}
+	}
+}
+
+func TestMetricsLastMinuteCrossesWindowAndCutoffs(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	h := NewHistory(16)
+	// Every stream began before the 15-minute dashboard window.
+	for i, age := range []time.Duration{time.Minute + 1, time.Minute, 1, 0, -1} {
+		h.Add(Record{
+			StartedAt: end.Add(-16*time.Minute - age), DurationMS: (16 * time.Minute).Milliseconds(),
+			Backend: "api", Stream: true, Outcome: Completed, Usage: Usage{Total: i64(1 << i)},
+		})
+	}
+	for _, span := range []time.Duration{15 * time.Minute, time.Hour, 24 * time.Hour} {
+		m := h.Metrics(end, span)
+		if m.LastMinute.Requests != 2 || m.LastMinute.TotalTokens != 6 {
+			t.Fatalf("wrong completion cutoffs for %s: %+v", span, m.LastMinute)
+		}
+		if span == 15*time.Minute && (m.Summary.Requests != 0 || m.Dispatched != 0 || len(m.ByModel) > 0) {
+			t.Fatal("throughput leaked into historical aggregates")
+		}
+	}
+}
