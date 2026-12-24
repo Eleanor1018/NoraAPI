@@ -4,7 +4,6 @@ package codex
 
 import (
 	"context"
-
 	"os/exec"
 	"syscall"
 	"time"

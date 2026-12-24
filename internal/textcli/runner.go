@@ -11,11 +11,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/clihome"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -25,34 +26,23 @@ type Runner struct {
 	Home, Account         string // Dedicated local profile and expected identity for subscription runs.
 }
 
-func (r Runner) Verify(ctx context.Context) error {
-	if r.Key == "" {
-		return errors.New("missing provider API key")
-	}
-	return r.session(ctx, "", nil, nil)
+type session struct {
+	dir       string
+	env, args []string
 }
 
-func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
-	if emit == nil || q.Effort != "" {
-		return turn.ErrInvalid
-	}
-	input, err := buildTranscript(q)
-	if err != nil {
-		return err
-	}
-	return r.session(ctx, q.Model, input, emit)
-}
-
-const settings = `{"telemetry":{"enabled":false},"privacy":{"usageStatisticsEnabled":false},"security":{"disableYoloMode":true,"auth":{"selectedType":"gemini-api-key"}},"general":{"enableAutoUpdate":false},"tools":{"core":[]},"hooksConfig":{"enabled":false},"skills":{"enabled":false},"admin":{"extensions":{"enabled":false},"mcp":{"enabled":false},"skills":{"enabled":false}},"advanced":{"ignoreLocalEnv":true}}`
-const denyTools = `[[rule]]
-toolName = "*"
-decision = "deny"
-priority = 999
-`
-
-func (r Runner) session(ctx context.Context, model string, input []byte, emit turn.Emit) error {
-	if !validKey(r.Key) || r.Binary == "" || (!filepath.IsAbs(r.Binary) && r.Binary != r.Provider) {
+// A status check and the turn it authorizes use the same private workspace.
+// A second runner cannot change the profile between them.
+func (r Runner) withSession(model string, f func(session) error) error {
+	if r.Binary == "" || (!filepath.IsAbs(r.Binary) && r.Binary != r.Provider) {
 		return turn.ErrUnavailable
+	}
+	if r.Home != "" {
+		lock, err := clihome.Lock(r.Home)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 	}
 	home, err := os.MkdirTemp("", "nora-text-")
 	if err != nil {
@@ -65,40 +55,98 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 	}
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8"}
 	args := []string{"--model", model, "--output-format", "stream-json"}
-	var auth string
 	switch r.Provider {
 	case "claude":
-		auth = "ANTHROPIC_API_KEY=" + r.Key
-		env = append(env, "CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-		args = append(args, "-p", "--bare", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--permission-mode", "dontAsk", "--no-session-persistence", "--verbose", "--include-partial-messages")
+		env, args, err = r.claudeConfig(home, env, args)
 	case "gemini":
-		config := filepath.Join(home, ".gemini")
-		policy := filepath.Join(home, "policy.toml")
-		if os.Mkdir(config, 0700) != nil || os.WriteFile(filepath.Join(config, "settings.json"), []byte(settings), 0600) != nil || os.WriteFile(policy, []byte(denyTools), 0600) != nil {
-			return turn.ErrUnavailable
-		}
-		auth = "GEMINI_API_KEY=" + r.Key
-		env = append(env, "GEMINI_CLI_HOME="+home, "GEMINI_CLI_TRUST_WORKSPACE=true", "GOOGLE_GENAI_API_VERSION=v1beta")
-		args = append(args, "--policy", policy, "-p", "Answer the last user message in the supplied JSON conversation. Do not use tools.")
+		env, args, err = r.geminiConfig(home, env, args)
 	default:
 		return turn.ErrInvalid
 	}
-	if emit == nil {
-		args = []string{"--version"}
-	} else {
-		env = append(env, auth)
+	if err != nil {
+		return err
 	}
-	child, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(child, r.Binary, args...)
-	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
-	isolate(cmd)
-	if emit == nil {
-		if cmd.Run() != nil {
+	return f(session{dir: dir, env: env, args: args})
+}
+
+func (r Runner) Verify(ctx context.Context) error {
+	return r.withSession("", func(s session) error {
+		_, _, _, err := r.output(ctx, s.dir, s.env, []string{"--version"})
+		if err != nil {
 			return errors.New("cannot run CLI --version")
 		}
 		return nil
+	})
+}
+
+func (r Runner) check(ctx context.Context, s session, model string) (account.Snapshot, error) {
+	if r.Home == "" {
+		return account.Snapshot{}, turn.ErrInvalid
 	}
+	if r.Provider == "claude" {
+		return r.claudeProbe(ctx, s.dir, s.env, model)
+	}
+	return r.geminiProbe(ctx, s.dir, s.env, model)
+}
+
+func (r Runner) Probe(ctx context.Context, model string, _ func(account.Snapshot)) (a account.Snapshot, err error) {
+	err = r.withSession(model, func(s session) error {
+		var e error
+		a, e = r.check(ctx, s, model)
+		return e
+	})
+	return a, err
+}
+
+func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
+	return r.RunObserved(ctx, q, emit, nil)
+}
+
+func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit, publish func(account.Snapshot)) error {
+	if emit == nil || q.Effort != "" {
+		return turn.ErrInvalid
+	}
+	input, err := buildTranscript(q)
+	if err != nil {
+		return err
+	}
+	return r.withSession(q.Model, func(s session) error {
+		var observe func([]byte) error
+		if r.Home != "" {
+			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			a, err := r.check(probeCtx, s, q.Model)
+			cancel()
+			if err != nil {
+				return err
+			}
+			if a.Login != account.Verified || !a.Valid() || a.Blocked() {
+				return turn.ErrUnavailable
+			}
+			if publish != nil {
+				publish(a)
+			}
+			signal := claudeSignal
+			if r.Provider == "gemini" {
+				signal = geminiSignal
+			}
+			observe = func(line []byte) error {
+				before := a
+				err := signal(line, &a)
+				if publish != nil && a != before {
+					a.CheckedAt = time.Now().Unix()
+					publish(a)
+				}
+				return err
+			}
+		}
+		return r.stream(ctx, s, input, emit, observe)
+	})
+}
+
+func (r Runner) stream(ctx context.Context, s session, input []byte, emit turn.Emit, observe func([]byte) error) error {
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := r.command(child, s.dir, s.env, s.args)
 	// Start stdin with a JSON object and escape file reference syntax. No
 	// untrusted content becomes an option, command line or shell expression.
 	cmd.Stdin = bytes.NewReader(input)
@@ -109,7 +157,7 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 	// A CLI may leave stdout open after its terminal event. Bound the
 	// shutdown phase independently of the generation deadline.
 	var grace *time.Timer
-	err = readEvents(out, r.Provider, emit, func() {
+	err = readStream(out, r.Provider, emit, observe, func() {
 		grace = time.AfterFunc(2*time.Second, func() { cancel(); _ = out.Close() })
 	})
 	if err != nil {
@@ -123,6 +171,9 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if r.Provider == "gemini" && r.Home != "" && cmd.ProcessState.ExitCode() == 41 {
+		return account.ErrLogin
+	}
 	if err != nil {
 		return err
 	}
@@ -133,6 +184,10 @@ func (r Runner) session(ctx context.Context, model string, input []byte, emit tu
 }
 
 func readEvents(out io.Reader, provider string, emit turn.Emit, finished func()) error {
+	return readStream(out, provider, emit, nil, finished)
+}
+
+func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]byte) error, finished func()) error {
 	limited := &io.LimitedReader{R: out, N: 32 << 20}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 32<<10), 4<<20)
@@ -149,6 +204,11 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 		}
 		if done || json.Unmarshal(scanner.Bytes(), &msg) != nil {
 			return turn.ErrUnavailable
+		}
+		if observe != nil && msg.Type != "stream_event" && msg.Type != "message" {
+			if err := observe(scanner.Bytes()); err != nil {
+				return err
+			}
 		}
 		var delta string
 		switch msg.Type {

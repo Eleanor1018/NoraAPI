@@ -5,7 +5,6 @@ package clihome
 import (
 	"errors"
 	"os"
-
 	"syscall"
 )
 

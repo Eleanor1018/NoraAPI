@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-
 	"os/exec"
 	"path/filepath"
 	"time"

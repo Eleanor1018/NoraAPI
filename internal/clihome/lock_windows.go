@@ -3,9 +3,7 @@ package clihome
 import (
 	"errors"
 	"os"
-
 	"path/filepath"
-
 	"unsafe"
 
 	"golang.org/x/sys/windows"
