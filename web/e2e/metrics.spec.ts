@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { formatRate } from '../src/lib/format'
 
 const token = process.env.NORA_DEMO_TOKEN
 test.skip(!token, 'Requires the loopback demo')
@@ -214,4 +215,15 @@ test('switching windows hides the previous snapshot and ignores late results', a
   await expect(latest).toHaveAttribute('aria-pressed', 'true')
   await expect(current).toBeVisible()
   await expect(page.getByText('24,242', { exact: true })).toHaveCount(0)
+})
+
+test('rounded proportions cannot claim a perfect or empty result', () => {
+  expect(formatRate(null)).toBe('—')
+  expect(formatRate(0)).toBe('0%')
+  expect(formatRate(100)).toBe('100%')
+  expect(formatRate(4095 / 4096 * 100)).toBe('>99.9%')
+  expect(formatRate(1 / 4096 * 100)).toBe('<0.1%')
+  expect(formatRate(99.9)).toBe('99.9%')
+  expect(formatRate(0.1)).toBe('0.1%')
+  expect(formatRate(58.43)).toBe('58.4%')
 })

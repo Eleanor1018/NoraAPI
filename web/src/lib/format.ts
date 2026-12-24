@@ -104,6 +104,8 @@ export function formatRate(rate: number | null): string {
   if (rate === null) return '—'
   if (rate === 100) return '100%'
   if (rate === 0) return '0%'
+  if (rate > 99.9 && rate < 100) return '>99.9%'
+  if (rate > 0 && rate < 0.1) return '<0.1%'
   return `${rate.toFixed(1)}%`
 }
 
