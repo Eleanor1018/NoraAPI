@@ -85,3 +85,18 @@ func TestBlockedReconnectRejectsQueue(t *testing.T) {
 		t.Fatal("blocked reconnect did not wake queued request")
 	}
 }
+
+func TestNewSubscriptionsNeedVerifiedIdentity(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 1}}, []Worker{{Provider: "gemini", AuthMode: account.Subscription, ID: "r", Seat: "s", Model: "m"}}, 1, time.Second)
+	for _, a := range []*account.Snapshot{nil, {Login: account.Unconfirmed, CheckedAt: 1}} {
+		p.ObserveRunner("r", a, true)
+		var rec telemetry.Record
+		if err := p.RunObserved(t.Context(), "s", "m", "", &rec, accept); err != turn.ErrUnavailable || rec.Reason != "account_unavailable" {
+			t.Fatal(err, rec.Reason)
+		}
+	}
+	p.ObserveRunner("r", &account.Snapshot{Login: account.Verified, CheckedAt: 2}, true)
+	if err := p.Run(t.Context(), "s", "m", "", accept); err != nil {
+		t.Fatal(err)
+	}
+}

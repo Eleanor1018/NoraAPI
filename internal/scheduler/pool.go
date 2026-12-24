@@ -274,7 +274,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
-		if w.Account.Blocked() && !w.Draining {
+		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
 			blocked = true
 			continue
 		}

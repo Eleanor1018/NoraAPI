@@ -123,11 +123,11 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 			if err != nil {
 				return err
 			}
-			if a.Login != account.Verified || !a.Valid() || a.Blocked() {
-				return turn.ErrUnavailable
-			}
 			if publish != nil {
 				publish(a)
+			}
+			if a.Login != account.Verified || !a.Valid() || a.Blocked() {
+				return turn.ErrUnavailable
 			}
 			signal := claudeSignal
 			if r.Provider == "gemini" {

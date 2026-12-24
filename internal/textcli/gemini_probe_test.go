@@ -24,12 +24,22 @@ set -eu
 if [ -n "$IDENTITY" ]; then
     printf '%s' "$IDENTITY" > "$GEMINI_CLI_HOME/.gemini/google_accounts.json"
 fi
+if [ "$CATALOG" = '[{"modelId":"switch"}]' ]; then
+    mv "$GOOGLE_APPLICATION_CREDENTIALS" "$PROFILE/old"
+    touch "$GOOGLE_APPLICATION_CREDENTIALS"
+fi
 printf '%s' "$CATALOG"
 printf '%s' "$STDERR" >&2
 exit "$EXIT"
 `
 	r := Runner{Home: t.TempDir(), Account: "Owner@example.org", Binary: filepath.Join(t.TempDir(), "gemini")}
 	if err := os.WriteFile(r.Binary, []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(r.Home, ".gemini"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Home, ".gemini", "oauth_creds.json"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	const catalog = `[{"modelId":"gemini-flash"},{"modelId":"gemini-pro"}]`
@@ -46,7 +56,8 @@ exit "$EXIT"
 		{"anonymous catalog", "", catalog, "", "0", "", turn.ErrUnavailable, false},
 		{"no active email", `{"active":null}`, catalog, "", "0", "", turn.ErrUnavailable, false},
 		{"broken catalog", owner, `[{"modelId":"gemini-pro"},{}]`, "", "0", "gemini-pro", turn.ErrUnavailable, false},
-		{"logout", "", catalog, fatal, "1", "", account.ErrLogin, false},
+		{"ambiguous", "", catalog, fatal, "1", "", nil, false},
+		{"switched", owner, `[{"modelId":"switch"}]`, "", "0", "", nil, false},
 		{"auth exit", "", catalog, "", "41", "", account.ErrLogin, false},
 		{"network error", owner, catalog, "connection lost", "1", "", turn.ErrUnavailable, false},
 	} {
@@ -61,6 +72,12 @@ exit "$EXIT"
 			s, err := r.geminiProbe(t.Context(), home, env, tc.model)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %+v %v", s, err)
+			}
+			if tc.name == "ambiguous" || tc.name == "switched" {
+				if !s.Valid() || s.Login != account.Unconfirmed || s.Listed != nil {
+					t.Fatal("ambiguous result", s)
+				}
+				return
 			}
 			if err == nil {
 				if !s.Valid() || s.Login != account.Verified || s.Listed == nil || *s.Listed != tc.listed ||

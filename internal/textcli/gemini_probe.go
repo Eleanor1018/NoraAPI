@@ -27,11 +27,26 @@ func (r Runner) geminiProbe(ctx context.Context, dir string, env []string, model
 	if _, err := os.Lstat(identity); !filepath.IsAbs(home) || home == r.Home || !os.IsNotExist(err) {
 		return account.Snapshot{}, turn.ErrUnavailable
 	}
+	// A CLI sign-in outside the Runner does not observe our directory
+	// lock. Reject profile replacement during the identity check.
+	login := filepath.Join(r.Home, ".gemini", "oauth_creds.json")
+	before, err := os.Lstat(login)
+	if os.IsNotExist(err) {
+		return account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.LoginRequired}, account.ErrLogin
+	}
+	if err != nil || !before.Mode().IsRegular() {
+		return account.Snapshot{}, turn.ErrUnavailable
+	}
 	out, stderr, exit, err := r.output(ctx, dir, env, []string{"models", "list", "--output-format", "json"})
 	if ctx.Err() != nil {
 		return account.Snapshot{}, ctx.Err()
 	}
-	if exit == 41 || (exit == 1 && bytes.Contains(stderr, []byte("Error: FatalAuthenticationError:"))) {
+	// The CLI can report manual authorization required on tokeninfo
+	// network failure even when a local login exists.
+	if exit == 1 && bytes.Contains(stderr, []byte("Error: FatalAuthenticationError:")) {
+		return account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.Unconfirmed}, nil
+	}
+	if exit == 41 {
 		return account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.LoginRequired}, account.ErrLogin
 	}
 	if err != nil || exit != 0 {
@@ -61,6 +76,11 @@ func (r Runner) geminiProbe(ctx context.Context, dir string, env []string, model
 			return account.Snapshot{}, turn.ErrUnavailable
 		}
 		listed = listed || entry.ModelID == model
+	}
+	after, err := os.Lstat(login)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		s.Login = account.Unconfirmed
+		return s, nil
 	}
 	s.Login = account.Verified
 	if model != "" {
