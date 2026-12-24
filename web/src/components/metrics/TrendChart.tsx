@@ -44,8 +44,15 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
       other: b.requests - b.completed,
       tokens: b.known_usage > 0 ? b.total_tokens : null,
     })) ?? []
-  const noTokens = !operations && mode === 'tokens' && !metrics?.summary.known_usage
-  const empty = !metrics?.summary.requests || noTokens
+  let emptyLabel = ''
+  if (!metrics) emptyLabel = '—'
+  else if (!metrics.summary.requests) emptyLabel = '暂无请求'
+  else if (operations && !metrics.duration.samples && !metrics.first.samples) {
+    emptyLabel = metrics.summary.rejected === metrics.summary.requests ? '仅有拒绝请求，无延迟样本' : '无延迟样本'
+  } else if (!operations && mode === 'tokens' && !metrics.summary.known_usage) {
+    emptyLabel = '暂无 Token 上报'
+  }
+
   const title = operations ? 'P95 延迟趋势' : '用量趋势'
   const step = metrics ? (Date.parse(metrics.until) - Date.parse(metrics.since)) / points.length : 0
   const interval = step === 30_000 ? '30 秒' : step === 120_000 ? '2 分钟' : '1 小时'
@@ -85,10 +92,10 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
         {metrics && <span className="ml-auto">每 {interval}</span>}
       </div>
       <div className="relative min-h-48 min-w-0 flex-1" role="group" aria-label={title}>
-        {empty ? (
+        {emptyLabel ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-2xl bg-muted/40 text-xs text-muted-foreground">
             <ChartNoAxesCombined className="size-7 text-primary/50" strokeWidth={1.5} />
-            {!metrics ? '—' : metrics.summary.requests ? '暂无 Token 上报' : '暂无请求'}
+            {emptyLabel}
           </div>
         ) : (
           <div className="absolute inset-0 overflow-hidden">

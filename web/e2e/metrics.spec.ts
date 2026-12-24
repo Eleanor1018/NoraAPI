@@ -275,3 +275,25 @@ test('operations and logs translate finish reasons and distinguish who rejected 
   expect(formatReason('invalid_request')).toBe('请求无效')
   expect(formatReason('future_reason')).toBe('future_reason')
 })
+
+test('rejections do not draw a zero-latency chart and throughput stays independent', async ({ page }) => {
+  await page.route(`**${endpoint}?*`, async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    Object.assign(json.summary, { requests: 1, rejected: 1, completed: 0, failed: 0, incomplete: 0, cancelled: 0 })
+    json.duration = json.first = json.queue = { samples: 0, p50_ms: null, p95_ms: null, p99_ms: null }
+    json.reasons = [{ reason: 'queue_full', count: 1 }]
+    json.dispatched = json.affinity_hits = 0
+    // Sixty longer streams began before this view and just ended.
+    Object.assign(json.last_minute, { requests: 60, known_usage: 60, total_tokens: 6000 })
+    await route.fulfill({ response, json })
+  })
+  await connect(page)
+  await page.getByRole('button', { name: '运维监控', exact: true }).click()
+  const trend = page.getByRole('group', { name: 'P95 延迟趋势' })
+  await expect(trend).toContainText('无延迟样本')
+  await expect(trend.locator('svg.recharts-surface')).toHaveCount(0)
+  await expect(page.getByText('队列已满', { exact: true })).toBeVisible()
+  await expect(page.getByText('60 RPM', { exact: true })).toBeVisible()
+  await expect(page.getByText('6,000 TPM', { exact: true })).toBeVisible()
+})
