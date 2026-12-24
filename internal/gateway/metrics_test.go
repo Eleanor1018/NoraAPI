@@ -3,7 +3,9 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -81,4 +83,59 @@ func TestMetricsSameClockTick(t *testing.T) {
 			t.Fatalf("same-tick rejection missing: now=%s until=%s count=%d", now, m.Until, m.Summary.Rejected)
 		}
 	})
+}
+
+func TestCustomMetricsRange(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	start := time.Date(2026, 12, 20, 23, 43, 0, 0, time.FixedZone("UTC+8", 8*60*60))
+	end := start.Add(4*24*time.Hour + 17*time.Minute + 5*time.Second)
+	for _, ts := range []time.Time{start.Add(-1), start, end.Add(-time.Minute), end.Add(-1), end} {
+		g.history.Add(telemetry.Record{StartedAt: ts, Model: "test", Outcome: telemetry.Completed})
+	}
+	query := "?" + url.Values{"since": {start.Format(time.RFC3339Nano)}, "until": {end.UTC().Format(time.RFC3339Nano)}}.Encode()
+	m := readMetrics(t, h, query)
+	if !m.Since.Equal(start) || !m.Until.Equal(end) || m.Since.Location() != time.UTC || len(m.Buckets) != 30 {
+		t.Fatalf("unexpected range %v %v (%d buckets)", m.Since, m.Until, len(m.Buckets))
+	}
+	if m.Summary.Completed != 3 || m.LastMinute.Completed != 2 || m.Buckets[0].Completed != 1 || m.Buckets[29].Completed != 2 {
+		t.Fatalf("incorrect bounds: %d completed, %d in last minute", m.Summary.Completed, m.LastMinute.Completed)
+	}
+	rows := requestLog(t, h, query)
+	if !reflect.DeepEqual(m.Summary, rows.Summary) || !reflect.DeepEqual(m.ByModel, rows.ByModel) {
+		t.Fatal("dashboard and request filters diverged")
+	}
+	day := readMetrics(t, h, "?since=2026-12-21T00:00:00Z&until=2026-12-22T00:00:00Z")
+	if len(day.Buckets) != 24 {
+		t.Fatalf("expected hourly buckets, got %d", len(day.Buckets))
+	}
+}
+
+func TestInvalidCustomMetricsRange(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	const start = "since=2026-12-20T00:00:00Z"
+	const end = "until=2026-12-21T00:00:00Z"
+	const custom = start + "&" + end
+	for _, query := range []string{
+		start, end, "since=&" + end, start + "&until=", start + "&until=not-a-date",
+		custom + "&window=1h", "window=15m&" + start, custom + "&limit=1", custom + "&" + start, custom + "&" + end,
+		start + "&until=2026-12-20T00:00:00Z", start + "&until=2026-12-19T13:00:00Z",
+		start + "&until=2026-12-20T00:00:00.000000029Z", start + "&until=2026-12-21T00:00:00.1234567891Z",
+		start + "&until=2026-12-23T00:00:00%2B24:00", start + "&until=2026-12-23T10:00:00-00:60",
+		start + "&until=2026-12-21T1:30:00Z", start + "&until=2026-12-32T12:00:00Z", start + "&until=2400-01-01T00:00:00Z",
+		"since=9999-12-31T23:00:00Z&until=9999-12-31T23:59:00-01:00",
+	} {
+		if got := call(h, "GET", "/admin/api/metrics?"+query, "ADMIN", "").Code; got != 400 {
+			t.Errorf("query %q returned HTTP %d, want 400", query, got)
+		}
+	}
 }
