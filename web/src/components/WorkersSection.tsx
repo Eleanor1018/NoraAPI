@@ -108,7 +108,8 @@ function FilterSelect({
   )
 }
 
-function KindBadge({ kind }: { kind: WorkerKind }) {
+function KindBadge({ worker }: { worker: WorkerStatus }) {
+  const { kind, auth_mode } = worker
   return (
     <Badge
       variant="outline"
@@ -119,6 +120,7 @@ function KindBadge({ kind }: { kind: WorkerKind }) {
       )}
     >
       {formatWorkerKind(kind)}
+      {kind === 'runner' && (auth_mode === 'subscription' ? ' · 订阅' : ' · 按量')}
     </Badge>
   )
 }
@@ -426,7 +428,7 @@ export function WorkersSection({
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
-                        <KindBadge kind={worker.kind} />
+                        <KindBadge worker={worker} />
                         <span className="text-xs text-muted-foreground">
                           {formatWorkerConnection(worker.connection)}
                         </span>
@@ -536,7 +538,7 @@ export function WorkersSection({
                     </button>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
-                      <KindBadge kind={worker.kind} />
+                      <KindBadge worker={worker} />
                     </div>
                   </div>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

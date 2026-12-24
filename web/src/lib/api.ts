@@ -84,6 +84,7 @@ export interface CreateRunnerBackendInput {
   model: string
   kind: 'runner'
   provider: RunnerProvider
+  auth_mode: RunnerAuthMode
   protocol: 'responses'
   connection: 'http' | 'reverse'
   url?: string
@@ -549,6 +550,7 @@ export function createBackend(
           seat: input.seat,
           model: input.model,
           kind: 'runner',
+          auth_mode: input.auth_mode,
           provider: input.provider,
           protocol: 'responses',
           connection: input.connection,

@@ -23,6 +23,7 @@ import {
   isAbortError,
   type ApiProtocol,
   type CreateBackendInput,
+  type RunnerAuthMode,
   type RunnerProvider,
   type SeatStatus,
   type WorkerKind,
@@ -39,6 +40,7 @@ import { cn } from '@/lib/utils'
 
 interface AddBackendDialogProps {
   open: boolean
+  defaultSubscription?: boolean
   pending: WorkerStatus[]
   seats: SeatStatus[]
   onClose: () => void
@@ -149,15 +151,15 @@ function extractApiOrigin(raw: string): string | null {
 
 export function AddBackendDialog({
   open,
+  defaultSubscription = false,
   pending,
   seats,
   onClose,
   onActivate,
   onCreate,
 }: AddBackendDialogProps) {
-  const [activeTab, setActiveTab] = useState<DialogTab>(() =>
-    pending.length > 0 ? 'pending' : 'create',
-  )
+  const initialTab = !defaultSubscription && pending.length ? 'pending' : 'create'
+  const [activeTab, setActiveTab] = useState<DialogTab>(initialTab)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const [kind, setKind] = useState<WorkerKind>('runner')
@@ -165,6 +167,10 @@ export function AddBackendDialog({
   const [seatId, setSeatId] = useState('')
   const [model, setModel] = useState('')
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
+  const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
+  const runnerAuth = runnerProvider === 'codex'
+    ? 'subscription'
+    : authChoice ?? (defaultSubscription ? 'subscription' : 'api_key')
   const [runnerConnection, setRunnerConnection] = useState<RunnerConnection>('reverse')
   const [runnerUrl, setRunnerUrl] = useState('')
   const [apiProvider, setApiProvider] = useState('')
@@ -200,12 +206,9 @@ export function AddBackendDialog({
   }, [])
 
   useEffect(() => {
-    if (!open) {
-      setActiveTab(pending.length > 0 ? 'pending' : 'create')
-    }
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true
-      setActiveTab(pending.length > 0 ? 'pending' : 'create')
+      setActiveTab(initialTab)
       setSeatId(seats[0]?.id ?? '')
       setSubmitError(null)
     } else if (!open && wasOpenRef.current) {
@@ -218,6 +221,7 @@ export function AddBackendDialog({
       setSeatId('')
       setModel('')
       setRunnerProvider('codex')
+      setAuthChoice(undefined)
       setRunnerConnection('reverse')
       setRunnerUrl('')
       setApiProvider('')
@@ -234,7 +238,7 @@ export function AddBackendDialog({
       setIsSubmitting(false)
       setSubmitError(null)
     }
-  }, [open, pending.length, seats])
+  }, [open, initialTab, seats])
 
   useEffect(() => {
     if (!open || seats.length === 0) return
@@ -389,6 +393,7 @@ export function AddBackendDialog({
         model: modelName,
         kind: 'runner',
         provider: runnerProvider,
+        auth_mode: runnerAuth,
         protocol: 'responses',
         connection: runnerConnection,
         ...(normalizedUrl ? { url: normalizedUrl } : {}),
@@ -685,6 +690,8 @@ export function AddBackendDialog({
                         </Badge>
                         <span className="font-mono text-foreground">{item.model || '—'}</span>
                         <span>·</span>
+                        <span>{item.auth_mode === 'subscription' ? '订阅登录' : '按量密钥'}</span>
+                        <span>·</span>
                         <span>{formatWorkerProtocol(item.protocol)}</span>
                         <span>·</span>
                         <span className="tabular-nums">并发 {formatCount(item.capacity)}</span>
@@ -884,7 +891,29 @@ export function AddBackendDialog({
 
             {kind === 'runner' ? (
               <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <label htmlFor="backend-auth" className="text-sm font-medium">
+                      认证方式
+                    </label>
+                    <Select
+                      value={runnerAuth}
+                      disabled={isSubmitting || runnerProvider === 'codex'}
+                      onValueChange={(value) => {
+                        setAuthChoice(value as RunnerAuthMode)
+                        setSubmitError(null)
+                      }}
+                    >
+                      <SelectTrigger id="backend-auth" aria-label="认证方式" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="subscription">订阅登录</SelectItem>
+                        {runnerProvider !== 'codex' && <SelectItem value="api_key">API Key</SelectItem>}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   <div className="space-y-1.5">
                     <label htmlFor="backend-connection" className="text-sm font-medium">
                       连接方式
