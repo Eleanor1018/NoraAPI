@@ -29,6 +29,7 @@ const (
 )
 
 type Worker struct {
+	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
 	consecutive      int
@@ -104,6 +105,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 		w := Worker{Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
 			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
 		if w.Kind == API {
+			w.AuthMode = account.APIKey
 			w.Capacity = max(1, spec.Capacity)
 			w.Healthy = true
 			if spec.RPM > 0 {
@@ -112,6 +114,10 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			}
 		} else {
 			w.Kind = Runner
+			if w.Provider == "" {
+				w.Provider = "codex"
+			}
+			w.AuthMode = account.Mode(w.Provider, spec.AuthMode)
 		}
 		p.workers[w.ID] = &w
 		if !w.Pending {
@@ -390,7 +396,7 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 	if w == nil {
 		return
 	}
-	if !online || w.Provider != "codex" || w.Kind != Runner {
+	if !online || w.AuthMode != account.Subscription || w.Kind != Runner {
 		a = nil
 	}
 	transition := w.Online != online || w.Account.Blocked() != a.Blocked()

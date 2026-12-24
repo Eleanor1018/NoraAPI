@@ -21,10 +21,21 @@ import (
 )
 
 type Identity struct {
+	AuthMode string `json:"auth_mode,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	ID       string `json:"id"`
 	Seat     string `json:"seat"`
 	Model    string `json:"model"`
+}
+
+// Legacy runners used Codex login or provider API keys. A distinct
+// subscription endpoint prevents an old or recently replaced HTTP runner
+// from silently accepting a turn under the wrong billing method.
+func (id Identity) runPath() string {
+	if id.AuthMode == account.Subscription && (id.Provider == "claude" || id.Provider == "gemini") {
+		return "/internal/subscriptions/" + id.Provider + "/run"
+	}
+	return "/internal/run"
 }
 
 type heartbeat struct {
@@ -64,12 +75,12 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 	mux.HandleFunc("GET /internal/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		h := heartbeat{Identity: identity}
-		if source, ok := runner.(interface{ AccountStatus() *account.Snapshot }); ok && identity.Provider == "codex" {
+		if source, ok := runner.(interface{ AccountStatus() *account.Snapshot }); ok && account.Mode(identity.Provider, identity.AuthMode) == account.Subscription {
 			h.Account = source.AccountStatus()
 		}
 		_ = json.NewEncoder(w).Encode(h)
 	})
-	mux.HandleFunc("POST /internal/run", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+identity.runPath(), func(w http.ResponseWriter, r *http.Request) {
 		// A stream reset can free the gateway lease just before the old CLI
 		// finishes teardown. Allow one successor to wait without replaying it.
 		select {
@@ -205,7 +216,9 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	if c.Provider == "" {
 		c.Provider = "codex"
 	}
-	if h.Identity != c.Identity || (h.Account != nil && (c.Provider != "codex" || !h.Account.Valid())) {
+	h.AuthMode = account.Mode(h.Provider, h.AuthMode)
+	c.AuthMode = account.Mode(c.Provider, c.AuthMode)
+	if c.AuthMode == "" || h.Identity != c.Identity || (h.Account != nil && (c.AuthMode != account.Subscription || !h.Account.Valid())) {
 		return nil, false
 	}
 	return h.Account, true
@@ -218,7 +231,7 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 	if err := enc.Encode(req); err != nil {
 		return turn.ErrInvalid
 	}
-	body, err := c.request(ctx, http.MethodPost, "/internal/run", &b)
+	body, err := c.request(ctx, http.MethodPost, c.runPath(), &b)
 	if err != nil {
 		return err
 	}

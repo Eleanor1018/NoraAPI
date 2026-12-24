@@ -22,7 +22,7 @@ const (
 // A public model on a seat has exactly one protocol and billing path.
 // Multiple replicas must agree on the provider and the physical model.
 type Route struct {
-	Kind, Protocol, Provider, UpstreamModel string
+	Kind, Protocol, Provider, UpstreamModel, AuthMode string
 }
 
 type key struct{ seat, model string }

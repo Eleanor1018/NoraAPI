@@ -344,7 +344,7 @@ func TestHeartbeatAccountBoundToRunner(t *testing.T) {
 }
 
 func TestInvalidSnapshotDoesNotReachGateway(t *testing.T) {
-	for _, a := range []string{`{"login":"private-email","checked_at":1}`, `{"login":"verified","checked_at":1,"primary":{"used_percent":-1}}`, `{"login":"verified","checked_at":1,"allowed":false,"limited":false}`} {
+	for _, a := range []string{`{"login":"verified","checked_at":1,"plan":"sensitive"}`, `{"login":"private-email","checked_at":1}`, `{"login":"verified","checked_at":1,"primary":{"used_percent":-1}}`, `{"login":"verified","checked_at":1,"allowed":false,"limited":false}`} {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Write([]byte(`{"id":"pod","seat":"s","model":"m","account":` + a + `}`))
 		}))
@@ -353,5 +353,31 @@ func TestInvalidSnapshotDoesNotReachGateway(t *testing.T) {
 			t.Fatal("untrusted account status")
 		}
 		s.Close()
+	}
+}
+
+func TestBillingModePinnedForHealthAndTurns(t *testing.T) {
+	for _, provider := range []string{"claude", "gemini"} {
+		for _, mode := range []string{"", account.Subscription} {
+			id := Identity{ID: "r", Provider: provider, AuthMode: mode, Seat: "s", Model: "m"}
+			a := &account.Snapshot{Login: account.Verified, CheckedAt: 100, Plan: "pro"}
+			s := httptest.NewServer(Handler(id, "key", reportingRunner{status: a}))
+			defer s.Close()
+			c := Client{Identity: id, URL: s.URL, Secret: "key"}
+			if got, ok := c.Probe(t.Context()); !ok || (got != nil) != (mode == account.Subscription) {
+				t.Fatal("status crossed billing mode", provider, mode, got)
+			}
+			if mode == "" {
+				c.AuthMode = account.Subscription
+			} else {
+				c.AuthMode = account.APIKey
+			}
+			if _, ok := c.Probe(t.Context()); ok {
+				t.Fatal("mode mismatch")
+			}
+			if err := c.Run(t.Context(), turn.Request{Model: "m"}, nil); err != turn.ErrUnavailable {
+				t.Fatal("mode changed after probe", err)
+			}
+		}
 	}
 }

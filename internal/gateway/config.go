@@ -42,6 +42,7 @@ type Config struct {
 }
 
 type BackendConfig struct {
+	AuthMode      string `json:"auth_mode,omitempty"`
 	BaseURL       string `json:"base_url"`
 	UpstreamModel string `json:"upstream_model"`
 	Capacity      int    `json:"capacity"`
@@ -170,6 +171,10 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 	var ep backend.Endpoint
 	switch b.Kind {
 	case scheduler.API:
+		if b.AuthMode != "" && b.AuthMode != account.APIKey {
+			return spec, errors.New("direct API requires api_key")
+		}
+		spec.AuthMode, route.AuthMode = account.APIKey, account.APIKey
 		if b.URL != "" || (b.Connection != "" && b.Connection != "direct") || b.Capacity < 1 || b.Capacity > 65536 || b.RPM < 0 || b.RPM > 10000000 {
 			return spec, errors.New("invalid direct API connection, capacity or rpm")
 		}
@@ -195,13 +200,15 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 		if b.BaseURL != "" || b.UpstreamModel != "" || b.RPM != 0 || b.Capacity < 0 || b.Capacity > 1 {
 			return spec, errors.New("unexpected API fields on a runner")
 		}
-		if b.Provider != "codex" && b.Provider != "claude" && b.Provider != "gemini" {
-			return spec, errors.New("unsupported CLI provider")
+		spec.AuthMode = account.Mode(b.Provider, b.AuthMode)
+		route.AuthMode = spec.AuthMode
+		if spec.AuthMode == "" {
+			return spec, errors.New("unsupported CLI provider or authentication mode")
 		}
 		if b.Protocol != backend.Responses {
 			return spec, errors.New("unsupported runner protocol")
 		}
-		c := worker.Client{Identity: worker.Identity{Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}, Secret: token, URL: b.URL}
+		c := worker.Client{Identity: worker.Identity{AuthMode: spec.AuthMode, Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}, Secret: token, URL: b.URL}
 		switch b.Connection {
 		case "http":
 			u, err := url.Parse(b.URL)
