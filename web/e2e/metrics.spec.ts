@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { formatRate } from '../src/lib/format'
+import { formatReason } from '../src/lib/request-format'
 
 const token = process.env.NORA_DEMO_TOKEN
 test.skip(!token, 'Requires the loopback demo')
@@ -253,4 +254,16 @@ test('a missing dashboard bundle leaves the console navigation and session intac
   await page.getByPlaceholder('运维令牌').fill(token!)
   await button('连接控制台').click()
   await expect(page.getByRole('table', { name: '延迟分布' })).toBeVisible()
+})
+
+test('operations and logs translate finish reasons and distinguish who rejected a request', () => {
+  for (const reason of [
+    'length', 'max_tokens', 'max_output_tokens', 'content_filter', 'prompt_blocked',
+    'malformed_function_call', 'pause_turn', 'invalid_json', 'unknown_finish_reason',
+  ]) {
+    expect(formatReason(reason)).toMatch(/[一-鿿]/)
+  }
+  expect(formatReason('upstream_invalid_request')).toContain('上游')
+  expect(formatReason('invalid_request')).toBe('请求无效')
+  expect(formatReason('future_reason')).toBe('future_reason')
 })
