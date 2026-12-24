@@ -241,12 +241,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           <TopBar
             title={ROUTE_TITLES[route]}
             storage={status.storage}
-            lastSyncedAt={gateway.lastSyncedAt}
-            nowMs={gateway.nowMs}
             isRefreshing={gateway.isRefreshing}
-            hasError={gateway.refreshError !== null}
-            pollIntervalMs={gateway.pollIntervalMs}
-            onPollIntervalChange={gateway.setPollIntervalMs}
             onRefresh={() => void gateway.refresh()}
             onSignOut={handleSignOut}
           />
@@ -331,7 +326,6 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 workers={status.workers}
                 seats={status.seats}
                 pendingCount={status.pending.length}
-                nowMs={gateway.nowMs}
                 selectedSeat={selectedSeat}
                 onSeatChange={setSelectedSeat}
                 onInspectWorker={setInspectedWorkerId}
@@ -384,7 +378,6 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           workerId={inspectedWorkerId}
           worker={inspectedWorker}
           seat={inspectedWorkerSeat}
-          nowMs={gateway.nowMs}
           onClose={() => setInspectedWorkerId(null)}
           onRequestDrainAction={handleRequestDrainAction}
         />

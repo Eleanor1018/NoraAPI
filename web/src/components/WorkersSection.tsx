@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowUpDown, ChevronRight, Plus, Search, X } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Badge } from '@/components/ui/badge'
@@ -34,7 +34,6 @@ interface WorkersSectionProps {
   workers: WorkerStatus[]
   seats: SeatStatus[]
   pendingCount: number
-  nowMs: number
   selectedSeat: string
   onSeatChange: (seat: string) => void
   onInspectWorker: (workerId: string) => void
@@ -96,7 +95,6 @@ export function WorkersSection({
   workers,
   seats,
   pendingCount,
-  nowMs,
   selectedSeat,
   onSeatChange,
   onInspectWorker,
@@ -108,6 +106,15 @@ export function WorkersSection({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('*')
   const [providerFilter, setProviderFilter] = useState('*')
   const [sortBy, setSortBy] = useState<SortKey>('priority')
+
+  // Only the instance list renders live relative heartbeat times.
+  const [nowMs, setNowMs] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const providerOptions = useMemo(
     () =>

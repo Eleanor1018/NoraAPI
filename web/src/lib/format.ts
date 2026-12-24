@@ -19,13 +19,6 @@ const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
-const clockFormatter = new Intl.DateTimeFormat('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: false,
-})
-
 export function formatCount(value: number): string {
   if (!Number.isFinite(value)) return '0'
   return numberFormatter.format(Math.max(0, Math.trunc(value)))
@@ -53,26 +46,11 @@ export function formatRelativeTime(iso: string | null, nowMs: number = Date.now(
   return `${diffDay} 天前`
 }
 
-export function formatSyncRelative(syncedAt: Date | null, nowMs: number): string {
-  if (!syncedAt) return '未同步'
-  const diffSec = Math.max(0, Math.floor((nowMs - syncedAt.getTime()) / 1000))
-  if (diffSec < 3) return '刚刚更新'
-  if (diffSec < 60) return `${diffSec} 秒前`
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin} 分钟前`
-  return clockFormatter.format(syncedAt)
-}
-
 export function formatExactTimestamp(iso: string | null): string {
   if (!iso) return '尚无记录'
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return dateTimeFormatter.format(date)
-}
-
-export function formatClockTime(date: Date | null): string {
-  if (!date) return '--:--:--'
-  return clockFormatter.format(date)
 }
 
 export function computeSuccessRate(completed: number, failed: number): number | null {

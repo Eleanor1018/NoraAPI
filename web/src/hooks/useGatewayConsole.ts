@@ -23,7 +23,7 @@ import {
 import { fetchMetrics, type MetricsWindow, type Metrics } from '@/lib/metrics'
 import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requests'
 
-export type PollIntervalMs = 5000 | 10000 | 30000 | 0
+const POLL_INTERVAL_MS = 5000
 
 export interface GatewayConsoleState {
   authMode: AuthMode | null
@@ -35,9 +35,6 @@ export interface GatewayConsoleState {
   sessionNotice: string | null
   isRefreshing: boolean
   refreshError: string | null
-  pollIntervalMs: PollIntervalMs
-  nowMs: number
-  setPollIntervalMs: (interval: PollIntervalMs) => void
   signIn: (account: string, password: string) => Promise<boolean>
   signOut: () => void
   clearSignInError: () => void
@@ -64,8 +61,6 @@ export function useGatewayConsole(): GatewayConsoleState {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
-  const [pollIntervalMs, setPollIntervalMs] = useState<PollIntervalMs>(5000)
-  const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   const tokenRef = useRef<string | null>(null)
   const authEpochRef = useRef<number>(0)
@@ -151,7 +146,6 @@ export function useGatewayConsole(): GatewayConsoleState {
       session = null
       setStatus(snapshot)
       setLastSyncedAt(new Date())
-      setNowMs(Date.now())
       setRefreshError(null)
       return true
     } catch (error) {
@@ -191,7 +185,6 @@ export function useGatewayConsole(): GatewayConsoleState {
       if (authEpochRef.current !== epoch) return
       setStatus(snapshot)
       setLastSyncedAt(new Date())
-      setNowMs(Date.now())
       setRefreshError(null)
     } catch (error) {
       if (isAbortError(error) || authEpochRef.current !== epoch) {
@@ -244,44 +237,23 @@ export function useGatewayConsole(): GatewayConsoleState {
     [evictSession, refresh],
   )
 
-  // Periodic background polling (paused while tab is hidden; immediately refreshes on return).
-  useEffect(() => {
-    if (!token || pollIntervalMs === 0) return
-
-    const timerId = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !activeFetchRef.current) {
-        void refresh()
-      }
-    }, pollIntervalMs)
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && !activeFetchRef.current) {
-        void refresh()
-      }
-    }
-
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
-    return () => {
-      window.clearInterval(timerId)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [token, pollIntervalMs, refresh])
-
-  // Lightweight 1-second UI clock for relative heartbeat & sync labels while visible.
+  // Only poll visible tabs and refresh immediately on return.
   useEffect(() => {
     if (!token) return
 
-    const clockId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        setNowMs(Date.now())
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible' && !activeFetchRef.current) {
+        void refresh()
       }
-    }, 1000)
-
-    return () => {
-      window.clearInterval(clockId)
     }
-  }, [token])
+
+    const timerId = window.setInterval(refreshIfVisible, POLL_INTERVAL_MS)
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    return () => {
+      window.clearInterval(timerId)
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+    }
+  }, [token, refresh])
 
   // Abort pending requests on unmount.
   useEffect(() => {
@@ -372,9 +344,6 @@ export function useGatewayConsole(): GatewayConsoleState {
     sessionNotice,
     isRefreshing,
     refreshError,
-    pollIntervalMs,
-    nowMs,
-    setPollIntervalMs,
     signIn,
     signOut,
     clearSignInError,

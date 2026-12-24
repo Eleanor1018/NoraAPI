@@ -28,7 +28,6 @@ interface Props {
   workerId: string | null
   worker: WorkerStatus | null
   seat?: SeatStatus
-  nowMs?: number
   onClose: () => void
   onRequestDrainAction: (worker: WorkerStatus, targetDraining: boolean) => void
 }
