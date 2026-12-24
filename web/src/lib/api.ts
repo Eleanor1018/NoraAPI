@@ -1,3 +1,5 @@
+import { parseAccount, type RunnerAccount } from './runner-account'
+
 export type WorkerKind = 'runner' | 'api'
 export type WorkerProtocol =
   | 'responses'
@@ -19,6 +21,8 @@ export interface WorkerStatus {
   model: string
   seat: string
   healthy: boolean
+  online: boolean
+  account?: RunnerAccount
   draining: boolean
   busy: boolean
   active: number
@@ -194,6 +198,8 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     model: toStringOrEmpty(raw.model),
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
+    online: Boolean(raw.online ?? raw.healthy),
+    account: kind === 'runner' && raw.provider === 'codex' ? parseAccount(raw.account) : undefined,
     draining: Boolean(raw.draining),
     busy,
     active,

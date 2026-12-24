@@ -61,6 +61,7 @@ const REASON_LABELS: Record<string, string> = {
   rate_limited: '网关限流',
   upstream_rate_limited: '上游限流',
   upstream_error: '上游错误',
+  account_unavailable: '账号不可用',
   seat_paused: '席位已暂停',
   no_healthy_backend: '无健康后端',
   key_revoked: '密钥已吊销',

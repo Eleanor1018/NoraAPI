@@ -1,3 +1,4 @@
+import { RunnerAccountCard } from './RunnerAccountCard'
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
@@ -102,6 +103,7 @@ export function WorkerDetailSheet({
               )}
               <WorkerStatusBadges worker={worker} seatPaused={Boolean(seat?.paused)} />
             </div>
+            <RunnerAccountCard worker={worker} />
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-4 py-3">

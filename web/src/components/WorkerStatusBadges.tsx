@@ -1,3 +1,4 @@
+import { accountIssue } from '@/lib/runner-account'
 import { Badge } from '@/components/ui/badge'
 import type { WorkerStatus } from '@/lib/api'
 
@@ -13,7 +14,7 @@ export function WorkerStatusBadges({
   const paused = worker.kind === 'runner' && seatPaused
   const hasActive = worker.active > 0 || worker.busy
   const state = !worker.healthy
-    ? '异常'
+    ? accountIssue(worker.account) ?? '异常'
     : worker.draining
       ? hasActive
         ? '排空中'
