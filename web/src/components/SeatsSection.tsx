@@ -40,10 +40,9 @@ interface SeatsSectionProps {
 }
 
 function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
-  const hasApi = linked.some((w) => w.kind === 'api')
   if (seat.paused) {
-    return hasApi
-      ? { label: 'Runner 已暂停', variant: 'secondary' as const }
+    return linked.some((w) => !isWorkerSeatPaused(w, seat))
+      ? { label: '部分暂停', variant: 'secondary' as const }
       : { label: '已暂停', variant: 'destructive' as const }
   }
   if (!linked.some((w) => w.healthy && !w.draining))

@@ -192,7 +192,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
                 />
               </div>
             </div>
-            <WorkerStatusBadges loadOnly worker={worker} seatPaused={seats.get(worker.seat)?.paused} />
+            <WorkerStatusBadges loadOnly worker={worker} seat={seats.get(worker.seat)} />
           </button>
         ))}
       </div>
@@ -232,7 +232,7 @@ export function OperationsSection({ status, metrics, onNavigate, onInspect }: Pa
         />
         <MetricTile
           icon={Pause}
-          label="暂停席位"
+          label="订阅暂停席位"
           color="rose"
           value={paused}
           limit={status.seats.length}

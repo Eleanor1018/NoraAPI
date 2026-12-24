@@ -102,7 +102,7 @@ export function WorkerDetailSheet({
                   {copied === worker.id ? <Check /> : <Copy />}
                 </Button>
               )}
-              <WorkerStatusBadges worker={worker} seatPaused={Boolean(seat?.paused)} />
+              <WorkerStatusBadges worker={worker} seat={seat} />
             </div>
             <RunnerAccountCard worker={worker} />
             <dl className="divide-y text-sm">

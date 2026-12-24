@@ -157,27 +157,19 @@ export function formatWorkerLastSeenExact(
   return formatExactTimestamp(worker.last_seen)
 }
 
-export function isWorkerSeatPaused(
-  worker: Pick<WorkerStatus, 'kind'>,
-  seat?: Pick<SeatStatus, 'paused'>,
-): boolean {
-  return worker.kind === 'runner' && Boolean(seat?.paused)
+export function isWorkerSeatPaused(worker: WorkerStatus, seat?: SeatStatus): boolean {
+  if (!seat?.paused || worker.kind !== 'runner') return false
+  // Old gateways paused every Runner in a seat.
+  if (!seat.paused_providers.length) return true
+  return worker.auth_mode === 'subscription' && seat.paused_providers.includes(worker.provider)
 }
 
-export function getWorkerFreeSlots(
-  worker: Pick<WorkerStatus, 'kind' | 'healthy' | 'draining' | 'busy' | 'active' | 'capacity'>,
-  seat?: Pick<SeatStatus, 'paused'>,
-): number {
+export function getWorkerFreeSlots(worker: WorkerStatus, seat?: SeatStatus): number {
   if (!worker.healthy || worker.draining || worker.busy) return 0
   if (isWorkerSeatPaused(worker, seat)) return 0
   return Math.max(0, worker.capacity - worker.active)
 }
 
-export function isWorkerSchedulable(
-  worker: Pick<WorkerStatus, 'kind' | 'healthy' | 'draining' | 'busy' | 'active' | 'capacity'>,
-  seat?: Pick<SeatStatus, 'paused' | 'active' | 'capacity'>,
-): boolean {
-  if (getWorkerFreeSlots(worker, seat) <= 0) return false
-  if (seat && seat.active >= seat.capacity) return false
-  return true
+export function isWorkerSchedulable(worker: WorkerStatus, seat?: SeatStatus): boolean {
+  return getWorkerFreeSlots(worker, seat) > 0 && (!seat || seat.active < seat.capacity)
 }

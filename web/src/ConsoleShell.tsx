@@ -25,6 +25,7 @@ import type {
   WorkerStatus,
 } from '@/lib/api'
 import type { MetricsWindow } from '@/lib/metrics'
+import { providerName } from '@/lib/runner-account'
 import { cn } from '@/lib/utils'
 
 const Dashboard = lazy(() => import('@/components/metrics/Dashboard'))
@@ -212,6 +213,14 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   }, [status, drainTarget])
 
   const pausedSeats = status.seats.filter((s) => s.paused)
+  const pauses = pausedSeats.flatMap((seat) => {
+    const providers = seat.paused_providers.length ? seat.paused_providers : [undefined]
+    return providers.map((provider) => ({
+      id: seat.id,
+      provider,
+      label: `席位 ${seat.id} · ${provider ? providerName(provider) : 'Runner'} 订阅`,
+    }))
+  })
   const activeKeyCount = status.keys.filter((k) => !k.revoked).length
 
   return (
@@ -264,15 +273,15 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               </div>
             ) : null}
 
-            {pausedSeats.map((seat) => (
+            {pauses.map(({ id, provider, label }) => (
               <div
-                key={seat.id}
+                key={`${id}/${provider}`}
                 role="alert"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.08] px-4 py-3 text-sm text-amber-900 shadow-[0_1px_2px_rgba(217,119,6,0.04)] dark:text-amber-200"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <AlertTriangle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span className="break-words">席位 {seat.id} Runner 订阅已暂停</span>
+                  <span className="break-all">{label}已暂停</span>
                 </div>
                 <Button
                   variant="outline"
@@ -280,13 +289,13 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                   disabled={resuming}
                   className="border-amber-500/35 bg-card text-amber-900 hover:bg-amber-500/15 dark:text-amber-200"
                   onClick={async () => {
-                    if (!window.confirm(`确认恢复席位 ${seat.id} 的调度？`)) {
+                    if (!window.confirm(`确认恢复${label}的调度？`)) {
                       return
                     }
                     try {
                       setResuming(true)
-                      await gateway.resume(seat.id)
-                      showToast(`已恢复席位 ${seat.id}`)
+                      await gateway.resume(id, provider)
+                      showToast(`已恢复${label}`)
                     } catch (error) {
                       if (!(error instanceof DOMException && error.name === 'AbortError'))
                         showToast('恢复失败，请重试', 'error')
@@ -295,7 +304,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                     }
                   }}
                 >
-                  恢复席位
+                  {provider ? '恢复订阅' : '恢复席位'}
                 </Button>
               </div>
             ))}

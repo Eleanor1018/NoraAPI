@@ -403,7 +403,6 @@ export function WorkersSection({
               </TableRow>
             ) : (
               filteredWorkers.map((worker) => {
-                const seatPaused = Boolean(seatMap.get(worker.seat)?.paused)
                 return (
                   <TableRow
                     key={worker.id}
@@ -452,7 +451,7 @@ export function WorkersSection({
                       {worker.seat || '—'}
                     </TableCell>
                     <TableCell>
-                      <WorkerStatusBadges worker={worker} seatPaused={seatPaused} />
+                      <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       <div
@@ -518,7 +517,6 @@ export function WorkersSection({
           </div>
         ) : (
           filteredWorkers.map((worker) => {
-            const seatPaused = Boolean(seatMap.get(worker.seat)?.paused)
             return (
               <div
                 key={worker.id}
@@ -537,7 +535,7 @@ export function WorkersSection({
                       {worker.id}
                     </button>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <WorkerStatusBadges worker={worker} seatPaused={seatPaused} />
+                      <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
                       <KindBadge kind={worker.kind} />
                     </div>
                   </div>

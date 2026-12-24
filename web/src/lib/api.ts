@@ -37,6 +37,7 @@ export interface WorkerStatus {
 
 export interface SeatStatus {
   paused: boolean
+  paused_providers: string[]
   id: string
   capacity: number
   active: number
@@ -236,6 +237,9 @@ function parseSeat(raw: unknown): SeatStatus | null {
   return {
     id,
     paused: raw.paused === true,
+    paused_providers: Array.isArray(raw.paused_providers)
+      ? raw.paused_providers.filter((p): p is string => typeof p === 'string' && p !== '')
+      : [],
     capacity: toNonNegativeInt(raw.capacity),
     active: toNonNegativeInt(raw.active),
   }
@@ -492,8 +496,9 @@ export function activateWorker(
   return adminRequest(token, url, { method: 'POST', signal }, discardBody)
 }
 
-export function resumeSeat(token: string, id: string, signal: AbortSignal) {
-  const url = `/admin/api/seats/${encodeURIComponent(id)}/resume`
+export function resumeSeat(token: string, id: string, signal: AbortSignal, provider?: string) {
+  const query = provider ? `?provider=${encodeURIComponent(provider)}` : ''
+  const url = `/admin/api/seats/${encodeURIComponent(id)}/resume${query}`
   return adminRequest(token, url, { method: 'POST', signal }, discardBody)
 }
 

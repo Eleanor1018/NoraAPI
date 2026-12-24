@@ -42,7 +42,7 @@ export interface GatewayConsoleState {
   signOut: () => void
   clearSignInError: () => void
   refresh: () => Promise<void>
-  resume: (id: string) => Promise<void>
+  resume: (id: string, provider?: string) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
   createSeat: (input: CreateSeatInput) => Promise<void>
@@ -324,7 +324,7 @@ export function useGatewayConsole(): GatewayConsoleState {
   )
 
   const resume = useCallback(
-    (id: string) => change((key, signal) => resumeSeat(key, id, signal)),
+    (id: string, provider?: string) => change((key, signal) => resumeSeat(key, id, signal, provider)),
     [change],
   )
 

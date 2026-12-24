@@ -1,17 +1,18 @@
 import { accountIssue } from '@/lib/runner-account'
 import { Badge } from '@/components/ui/badge'
-import type { WorkerStatus } from '@/lib/api'
+import { isWorkerSeatPaused } from '@/lib/format'
+import type { SeatStatus, WorkerStatus } from '@/lib/api'
 
 export function WorkerStatusBadges({
   worker,
-  seatPaused = false,
+  seat,
   loadOnly = false,
 }: {
   worker: WorkerStatus
-  seatPaused?: boolean
+  seat?: SeatStatus
   loadOnly?: boolean
 }) {
-  const paused = worker.kind === 'runner' && seatPaused
+  const paused = isWorkerSeatPaused(worker, seat)
   const hasActive = worker.active > 0 || worker.busy
   const state = !worker.healthy
     ? accountIssue(worker.account) ?? '异常'
@@ -20,7 +21,7 @@ export function WorkerStatusBadges({
         ? '排空中'
         : '已排空'
       : paused
-        ? '席位暂停'
+        ? '订阅暂停'
         : worker.busy
           ? worker.capacity > 1
             ? '已满'

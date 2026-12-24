@@ -38,7 +38,7 @@ export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
       icon: Layers,
       label: '席位',
       value: formatCount(status.seats.length),
-      extra: paused ? `${paused} 暂停 Runner` : '',
+      extra: paused ? `${paused} 个席位有暂停订阅` : '',
     },
     {
       route: 'keys',
