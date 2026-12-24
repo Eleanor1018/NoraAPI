@@ -103,15 +103,70 @@ GEMINI_CLI_HOME="$HOME/.local/share/noraapi/gemini-client" \
   GEMINI_API_KEY="$NORA_CLIENT_KEY" gemini --model gemini-2.5-flash -p 'Hello'
 ```
 
-**后端 CLI**　另一种部署方式是在工作实例中选择 Runner，提供方选 `claude` 或 `gemini`。分别安装 Claude Code 2.1.309 或 Gemini CLI 0.74.1。每个进程只注入该实例的 `NORA_WORKER_KEY`、`NORA_WORKER_ID`、`NORA_SEAT`、`NORA_MODEL` 以及对应的 `ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`。Docker 分别使用构建目标 `runner-claude` 和 `runner-gemini`。
+### 接入 Claude 和 Gemini 订阅
+
+先升级 Gateway。每个账号使用独立的 Runner、专用系统用户或容器，以及仅由该实例访问的私有目录。只为本人或有明确授权的席位部署。先核对[厂商授权范围](../docs/architecture.md#6订阅授权是独立的上线条件)。网页只登记实例，登录、重新授权和退出均在 Runner 主机完成。
+
+1. 在「账号与订阅 → 接入订阅」选择提供方、席位、实例 ID 和公开模型。选「订阅登录」和「反向连接」，生成独立 Runner Token，保存在该实例的 Secret 中。CLI 接收的模型名等于公开模型名。
+2. 在专用环境安装 Claude Code 2.1.309 或 Gemini CLI 0.74.1，编译 `go build -o bin/nora-runner ./cmd/runner`。将以下变量注入对应实例。以真实登录邮箱替换示例值，勿使用管理台的登录凭据。
+3. 只运行该实例对应的登录命令。以下示例适用于 Linux 和 macOS。容器中的登录与服务进程使用同一用户和挂载点，持久目录归 UID 1000 所有，权限 0700。不要挂载个人主目录或共享系统钥匙串。
 
 ```sh
-bin/nora-runner -provider claude -verify
-bin/nora-runner -provider claude -connect https://gateway.example.org
-# Gemini 实例选择 -provider gemini
+umask 077
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_APPLICATION_CREDENTIALS
+export NORA_AUTH_MODE=subscription NORA_SEAT=seat-a
+export NORA_ACCOUNT_EMAIL='owner@example.org'
+: "${NORA_WORKER_KEY:?supply this runner token}"
 ```
 
-这两个 Runner 通过 `/v1/responses` 接收文本对话。每次重建临时目录，禁用远端工具。当前不支持发送工具、图片或推理强度，未接入个人订阅登录。需要原生工具调用时选用前面的 API 路径。原生消息和令牌计数共用后端并发与速率限制。CLI 的 `-verify` 检查二进制与密钥配置，真实供应商权限需通过实际推理确认。
+**Claude Code**
+
+```sh
+export NORA_WORKER_ID=claude-0 NORA_MODEL=claude-sonnet-4-6
+export NORA_CLI_HOME="$HOME/.local/share/noraapi/claude-0"
+mkdir -p "$NORA_CLI_HOME" && chmod 700 "$NORA_CLI_HOME"
+CLAUDE_CONFIG_DIR="$NORA_CLI_HOME" claude auth login --claudeai
+bin/nora-runner -provider claude -verify
+bin/nora-runner -provider claude -connect http://127.0.0.1:8080
+```
+
+[Claude Code 登录检查](https://code.claude.com/docs/en/cli-reference)核对本机身份、登录方式、配置目录与可识别套餐。会话使用安全模式，禁用项目设置、工具、MCP 和历史持久化。登录检查无法证明当前模型权限或远端令牌仍有效。额度仅取实际任务明确返回的五小时和七日窗口，页面单独标注上报时间。请在厂商侧核实额外用量设置和账单。
+
+**Gemini CLI**
+
+```sh
+export NORA_WORKER_ID=gemini-0 NORA_MODEL=gemini-2.5-flash
+export NORA_CLI_HOME="$HOME/.local/share/noraapi/gemini-0"
+mkdir -p "$NORA_CLI_HOME" && chmod 700 "$NORA_CLI_HOME"
+GEMINI_CLI_HOME="$NORA_CLI_HOME" gemini
+# 选择 Login with Google，完成登录后退出交互界面
+bin/nora-runner -provider gemini -verify
+bin/nora-runner -provider gemini -connect http://127.0.0.1:8080
+```
+
+使用[个人 Google 登录](https://geminicli.com/docs/get-started/authentication/)的默认文件存储。专用目录下应有 `.gemini`。只将登录文件路径交给官方 CLI，Runner 在新临时目录中核对 CLI 返回的当前邮箱与模型列表，强制个人登录并禁用按量超额。临时目录在任务结束后清理。刷新由 CLI 完成，刷新结果只留在当次临时目录。长期凭据轮换时需重新登录。需要额外 Google Cloud 项目、加密存储或组织策略的环境尚未验收。模型列出不能证明付费套餐或[可用额度](https://geminicli.com/docs/resources/quota-and-pricing/)。
+
+**核验与恢复**
+
+异机回连使用 HTTPS 网关根地址。若使用 HTTP 直达，改用 `-listen` 并限制私网访问。Docker 构建目标分别为 `runner-claude` 和 `runner-gemini`。登录时用 `--entrypoint claude` 或 `--entrypoint gemini` 开交互终端，另设与服务一致的 `CLAUDE_CONFIG_DIR` 或 `GEMINI_CLI_HOME`。
+
+`-verify` 不发送推理。常驻服务在启动和空闲时检查，每次任务也会核对邮箱。账号异常会保留管理连接。先排空实例，等在途请求结束后停止该 Runner，在同一专用目录用官方 CLI 退出或重新登录，再运行 `-verify`，启动并确认身份正确后取消排空。若额度触发订阅暂停，核实实际额度后按厂商恢复。人工排空与额度暂停分别生效。
+
+用获授权的平台 Key 在客户端执行下面的真实对话检查，会消耗上游用量。每个厂商分别验证，检查 `response.completed` 和管理台使用日志中的实例 ID。对照官方用量界面确认计费来源。排空该实例再重试，确认没有切换到按量路由。
+
+```sh
+: "${NORA_CLIENT_KEY:?supply the platform key}"
+: "${NORA_MODEL:?supply the registered model name}"
+curl -fsSN http://127.0.0.1:8080/v1/responses \
+  -H "Authorization: Bearer $NORA_CLIENT_KEY" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"$NORA_MODEL\",\"input\":\"Reply OK\",\"stream\":true}"
+```
+
+### 后端 CLI 使用 API Key
+
+在「工作实例 → 添加后端」选择 Runner、`claude` 或 `gemini` 和「API Key」。设置 `NORA_AUTH_MODE=api_key`，按提供方注入 `ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`，不要设置 `NORA_CLI_HOME`。同时设置 `NORA_WORKER_KEY`、`NORA_WORKER_ID`、`NORA_SEAT` 和 `NORA_MODEL`，沿用对应的启动命令并跳过登录。`-verify` 仅检查 CLI 和密钥格式。旧版 Claude、Gemini 注册默认为此方式。变更计费方式需另建公开路由。
+
+Claude 和 Gemini 两类 Runner 通过 `/v1/responses` 接收文本对话，每次使用临时工作目录，禁用远端工具。当前不支持发送工具、图片或推理强度。完整原生工具调用请选用本节开头的直连 API。
 
 ## 仅使用 API
 
@@ -255,7 +310,7 @@ Runner 核对专用目录的访问控制和独占锁。它使用 [Windows Job Ob
 
 Kubernetes 管理每个 Pod 的节点放置。网关无需 Kubernetes API 权限。每增加一个实例，分别创建独立的 Deployment、Service、PVC 和 Worker 密钥，更新清单并重新启动网关。属于同一席位的多个实例必须指向同一 seat，使用各自独立登录的 CLI 环境。新增席位时分配独立的平台 Key。请勿增加 gateway 或单个 worker Deployment 的 replicas，当前没有跨网关的全局租约。Recreate 更新期间存在服务中断，先排空、等待在途任务完成再发布。
 
-本节的 Kubernetes 示例默认使用内存，管理台状态和额度暂停标记保存在进程内。重启后重新检查额度和排空策略。Runner 启动时和每次调用时核对登录账号，五秒一次的心跳同时带回最近一次[账号核验和额度窗口](../docs/control-plane.md#codex-账号状态)。首次启动仍要求预先登录。若运行时发现账号或订阅异常，管理连接保留，实例停止接新任务。CLI 未提供额度时显示未知。遇到登录失效，先排空实例，重建对应 Pod 后在 login 容器完成官方登录。上游明确返回额度耗尽时，该席位的 CLI 暂停派发，独立 API 不受影响，待额度实际恢复后在管理台恢复。
+本节的 Kubernetes 示例默认使用内存，管理台状态和额度暂停标记保存在进程内。重启后重新检查额度和排空策略。Runner 启动时和每次调用时核对登录账号，五秒一次的心跳同时带回最近一次[账号核验和额度窗口](../docs/control-plane.md#账号与订阅)。首次启动仍要求预先登录。若运行时发现账号或订阅异常，管理连接保留，实例停止接新任务。CLI 未提供额度时显示未知。遇到登录失效，先排空实例，重建对应 Pod 后在 login 容器完成官方登录。上游明确返回额度耗尽时，该席位的 Codex 订阅暂停派发，其他厂商和独立 API 不受影响，待额度实际恢复后在管理台恢复。
 
 ## 参考实现
 

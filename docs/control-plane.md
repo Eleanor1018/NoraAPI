@@ -38,10 +38,12 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 ```json
 {
   "id":"codex-0", "kind":"runner", "seat":"seat-a", "model":"gpt-6-sol",
-  "provider":"codex", "protocol":"responses", "connection":"reverse",
+  "provider":"codex", "auth_mode":"subscription", "protocol":"responses", "connection":"reverse",
   "secret":"<请替换为至少32字符的独立随机令牌>"
 }
 ```
+
+Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 仅接受 `subscription`。Claude Code 和 Gemini CLI 可显式选 `subscription`，省略时沿用 `api_key`。直连固定使用 `api_key`。同席位同公开模型的后端必须同认证方式。凭据类型冲突返回 400。接入订阅时只向网关提交 Runner Token，邮箱和官方登录目录只配置在 Runner 主机。详见[登录步骤](../deploy/README.md#接入-claude-和-gemini-订阅)。
 
 直连 API 后端在创建后立即可调度。网关只检查连接参数和路由一致性，真实调用才能验证供应商权限。管理接口只接收 `secret`，禁止从浏览器指定服务端环境变量。不要在反向代理、审计系统或调试工具记录请求体或签发响应。
 
@@ -67,7 +69,7 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
   "keys":[{"id":"k-example","seat":"seat-a","name":"MacBook Pro","created_at":"2026-01-01T10:00:00Z","revoked":false}],
   "workers": [
     {
-      "id": "api-0", "kind": "api", "provider": "openai",
+      "id": "api-0", "kind": "api", "provider": "openai", "auth_mode": "api_key",
       "protocol": "responses", "connection": "direct",
       "model": "paid-gpt", "seat": "seat-a",
       "healthy": true, "draining": false, "busy": false,
@@ -89,22 +91,25 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
 | `busy` / `active` / `capacity` | 已满、运行中、后端上限。席位并发是另一层上限 |
 | `rpm` | API 令牌桶每分钟补充量。0 表示不额外限速。突发量取 rpm 和 capacity 的较小值 |
 | `pending` | 已配置但尚未启用的后端，字段同 workers。不会接收模型请求，也不接受反向注册 |
-| `paused` | 当前席位的 Runner 订阅已暂停。独立 API 路由仍可调度 |
+| `paused` / `paused_providers` | 当前席位是否有暂停的订阅、暂停厂商列表。其他厂商和按量路由正常调度 |
 
-### Codex 账号状态
+### 账号与订阅
 
-在「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Runner 未上报账号信息时仍按身份探测调度。
+在「账号与订阅」或「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Codex Runner 未上报账号信息时仍按身份探测调度。Claude 和 Gemini 订阅只有明确核验通过方可派单。
 
 | 字段 | 含义 |
 | --- | --- |
 | `online` | Runner 私有通道可用且实例身份匹配。为假时省略。登录或额度异常时可同时有 `online=true` 和 `healthy=false` |
-| `account.login` | `verified` 表示账号匹配且成功读取默认额度快照。仅本地账号匹配、额度接口无有效响应时显示 `unconfirmed`，不解除已知阻断。`login_required` 和 `mismatch` 分别表示需要登录和账号不符 |
+| `account.login` | `verified` 表示通过对应厂商的身份检查。证据不足时显示 `unconfirmed`，不解除已知阻断。`login_required` 和 `mismatch` 分别表示需要登录和账号不符 |
+| `account.plan` | 厂商明确报告的已知套餐标识。缺失时省略，不由厂商名或模型推测 |
 | `account.checked_at` | Runner 核验时间，Unix 秒。相对最近一次成功心跳超过 5 分钟或超前 1 分钟时，页面提示数据已过期。请保持两端时钟同步 |
 | `account.listed` | 配置模型是否出现在官方模型列表。未列出只作诊断。未收到完整列表时可为空 |
 | `account.allowed` / `limited` | 默认订阅普通用量的明确许可与本实例限制状态。未报告许可时保留原有限制。使用百分比和重置时间仅展示，不据此解禁 |
-| `account.primary` / `secondary` | 默认用量的两个可选窗口。各含 `used_percent`、可选的 `minutes` 和 `resets_at`（Unix 秒）。未知字段省略，0% 表示真实零值 |
+| `account.primary` / `secondary` | 默认用量的两个可选窗口。各含 `used_percent`、可选的 `minutes` 和 `resets_at`（Unix 秒）。事件窗口用 `observed_at` 单独记录原始读数时间，登录探测不刷新读数。未知字段省略，0% 表示真实零值 |
 
-运行中的 Codex Runner 每两分钟空闲时核验，单次最多 10 秒。取得额度后即发布，模型列表最多再占用其中 2 秒。前台推理可中止探测。探测不发起模型生成。核验和推理遇到明确的认证拒绝时标记需要登录。普通网络错误和不含结构化状态的错误不据此判定失效。登录信息只由本地 CLI 读取，账号详情不入库，重启后重新探测。单个实例被限制时，其他同路由的就绪实例仍能接单。没有合适实例时可在请求日志中看到 `account_unavailable`。上游在实际推理中返回额度耗尽时，仍按原策略暂停整个席位的 CLI，须管理员核对后恢复。
+订阅 Runner 在启动时核验，之后每两分钟空闲时复查，单次最多 10 秒。前台可中止探测，心跳只读缓存。Codex 账号需匹配且读取到默认额度快照，模型列表最多再占其中 2 秒。Claude 读取本地登录和可识别套餐，只有实际推理事件能提供限额窗口。Gemini 强制 Google 登录，检查新生成的身份和模型列表，套餐及额度未知。所有探测都不生成内容，成功不保证模型可用。账号详情不入库，重启后重新探测。
+
+登录失效、账号不符或实例明确受限时调度其他就绪副本。无合适实例时日志可见 `account_unavailable`。实际请求返回明确的终止性额度拒绝时，按席位和厂商暂停该订阅的所有模型及副本，包括模型专属限额拒绝。不同授权请分席位配置。重置倒计时不解除暂停，升级前保存的席位暂停归属 Codex。实例排空、账号核验和订阅暂停互不解除。
 
 ## 运维操作
 
@@ -112,7 +117,8 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
 | --- | --- | --- |
 | 接入 | `POST /admin/api/workers/{id}/activate` | 激活清单内标记 pending 的后端。重复激活幂等。激活操作不能修改地址或引用新的环境变量 |
 | 排空或恢复 | `PUT /admin/api/workers/{id}/drain`，JSON 请求体为 `{"draining":true}` 或 `{"draining":false}` | 排空后停止新请求，等待在途任务自然结束 |
-| 恢复席位 | `POST /admin/api/seats/{id}/resume` | 解除 CLI 额度暂停。操作前先核对实际额度 |
+| 恢复指定订阅 | `POST /admin/api/seats/{id}/resume?provider=claude` | 仅解除该厂商暂停。支持 `codex`、`claude`、`gemini` |
+| 恢复席位 | `POST /admin/api/seats/{id}/resume` | 解除该席位所有厂商的 CLI 额度暂停。操作前先核对实际额度 |
 
 成功返回 204。身份错误返回 401，找不到资源返回 404，无效请求体返回 400。`storage` 为 `sqlite` 或 `postgres` 时，管理端新增的席位、后端、密钥摘要、吊销记录、激活、排空和席位暂停均可跨重启恢复。`memory` 模式下操作仅在当前进程有效。计数和队列始终只留在内存中。统计计入获准执行的请求，未获得容量的排队请求不计入完成或失败。
 

@@ -52,9 +52,9 @@ curl -N http://127.0.0.1:8181/v1/chat/completions \
   -d '{"model":"demo-chat","messages":[{"role":"user","content":"hello"}],"stream":true}'
 ```
 
-## 账号状态
+## 账号与订阅
 
-打开 **工作实例 → 实例详情** 查看 Codex 账号核验、配置模型是否列出和默认用量窗口。运行期间登录失效、账号不符或上游明确禁止普通用量时，调度器会跳过该实例。登录凭据仍由官方 CLI 保管。[状态与恢复](docs/control-plane.md#codex-账号状态)
+打开 **账号与订阅** 接入 Codex、Claude Code 或 Gemini CLI，按实例、厂商和状态筛选，查看登录、套餐、配置模型和额度窗口。厂商没有提供的字段显示未知。运行期间登录失效、账号不符或上游明确禁止普通用量时，调度器会跳过该实例。登录凭据仍由官方 CLI 保管。[状态与恢复](docs/control-plane.md#账号与订阅)
 
 ## 使用日志
 
@@ -86,11 +86,11 @@ flowchart LR
 | 会话 | 同一席位、模型和线程串行，缺少会话标识时独立调度。每次携带完整历史，网关不持久化聊天正文 |
 | CLI | Runner 用专用状态目录和每轮独立临时目录运行 Codex App Server。客户端执行获批的本地工具。支持 HTTP 直达与主动回连 |
 | API | 支持 Responses、Chat Completions、Anthropic Messages 和 Gemini generateContent。模型别名、同步流式响应、用量和工具事件透传 |
-| 管理 | React、Tailwind、Shadcn Admin。新建席位、Runner 和 API 后端，签发和吊销密钥，激活、排空和恢复实例 |
+| 管理 | React、Tailwind、Shadcn Admin。管理三家 CLI 订阅，新建席位、Runner 和 API 后端，签发和吊销密钥，激活、排空和恢复实例 |
 
 **持久化**　用 `-config deploy/control.json -db /path/to/nora.db` 启动，或改用 `NORA_DATABASE_URL` 连接 PostgreSQL。两者均需独立、固定的 `NORA_MASTER_KEY`。管理配置加密保存，平台 Key 只留摘要。未指定数据库时使用内存，重启丢失管理端变更。只运行一个活跃网关。
 
-**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持文本和每轮一个客户端工具调用。Claude、Gemini Runner 使用厂商 API Key，当前接受 Responses 文本对话。完整原生工具事件走对应的直连 API。暂不支持跨协议翻译、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
+**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持文本和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，当前接受 Responses 文本对话。完整原生工具事件走对应的直连 API。暂不支持跨协议翻译、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
 
 ## 验证
 
