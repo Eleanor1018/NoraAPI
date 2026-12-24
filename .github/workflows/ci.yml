@@ -85,6 +85,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund @anthropic-ai/claude-code@2.1.309 @google/gemini-cli@0.74.1
           export PATH="$RUNNER_TEMP/native/node_modules/.bin:$PATH"
           NORA_NATIVE_TEST=1 go test -race -count=1 -run TestOfflineNative -v ./internal/gateway
+          NORA_GEMINI_OFFLINE_CLI="$RUNNER_TEMP/native/node_modules/@google/gemini-cli/bundle/gemini.js" \
+            go test -race -count=1 -run '^TestGeminiOfflineCLI$' -v ./internal/textcli
   vendor-runner:
     runs-on: ubuntu-latest
     timeout-minutes: 12
