@@ -15,6 +15,12 @@ var metricWindows = map[string]time.Duration{
 	"24h": 24 * time.Hour,
 }
 
+// The history uses [since, until). Include already finished requests whose
+// start shares this clock tick, even on platforms with coarse wall clocks.
+func liveUntil() time.Time {
+	return time.Now().UTC().Add(time.Nanosecond)
+}
+
 func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	window := time.Hour
@@ -25,11 +31,8 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusBadRequest)
 		return
 	}
-	// The history uses [since, until). Include already finished requests whose
-	// start shares this clock tick, even on platforms with coarse wall clocks.
-	until := time.Now().UTC().Add(time.Nanosecond)
 	respond(w, http.StatusOK, struct {
 		telemetry.Metrics
 		Dropped uint64 `json:"dropped"`
-	}{g.history.Metrics(until, window), g.db.DroppedRequests()})
+	}{g.history.Metrics(liveUntil(), window), g.db.DroppedRequests()})
 }

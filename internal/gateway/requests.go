@@ -11,6 +11,17 @@ import (
 
 func requestFilter(q url.Values) (telemetry.Filter, bool) {
 	f := telemetry.Filter{Seat: q.Get("seat"), Model: q.Get("model"), Backend: q.Get("backend"), Protocol: q.Get("protocol"), Outcome: q.Get("outcome"), RequestID: q.Get("request_id"), KeyID: q.Get("key_id")}
+	if q.Has("window") {
+		span := metricWindows[q.Get("window")]
+		if q.Get("window") == "7d" {
+			span = 7 * 24 * time.Hour
+		}
+		if span == 0 || len(q["window"]) != 1 || q.Has("since") || q.Has("until") {
+			return f, false
+		}
+		f.Until = liveUntil()
+		f.Since = f.Until.Add(-span)
+	}
 	for k, dst := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
 		if q.Has(k) {
 			value, err := time.Parse(time.RFC3339Nano, q.Get(k))

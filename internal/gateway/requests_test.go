@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -172,4 +174,58 @@ func disconnectAfterEvent(t *testing.T, event, outcome string) telemetry.Record 
 		t.Fatal("wrong terminal accounting", s)
 	}
 	return p.Items[0]
+}
+
+func TestRequestWindow(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	for _, q := range []string{"window=", "window=30m", "window=1h&window=1h", "window=7d&since=", "window=15m&until=2026-01-01T00:00:00Z", "window=1h&limit=0"} {
+		if got := call(h, "GET", "/admin/api/requests?"+q, "ADMIN", "").Code; got != 400 {
+			t.Errorf("%s: got %d, want 400", q, got)
+		}
+	}
+	if call(h, "GET", "/admin/api/metrics?window=7d", "ADMIN", "").Code != 400 {
+		t.Fatal("metrics accepted log-only range")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		res := call(h, "POST", "/v1/responses", "KEY", `{"model":"missing","input":"x"}`)
+		if res.Code != 404 {
+			t.Fatalf("expected rejection, got %d", res.Code)
+		}
+		id := res.Header().Get("X-Request-ID")
+		check := func(window string, want int) {
+			t.Helper()
+			q := "?window=" + window
+			p := requestLog(t, h, q+"&limit=1&request_id="+id)
+			if p.Total != want || len(p.Items) != want {
+				t.Fatalf("window %s after %s: got %d, want %d", window, time.Since(start), p.Total, want)
+			}
+			if window != "7d" {
+				m := readMetrics(t, h, q)
+				if !reflect.DeepEqual(p.Summary, m.Summary) || !reflect.DeepEqual(p.ByModel, m.ByModel) {
+					t.Fatalf("log and dashboard diverged for %s", window)
+				}
+			}
+		}
+		check("15m", 1)
+		for _, tc := range []struct {
+			name string
+			span time.Duration
+		}{
+			{"15m", 15 * time.Minute}, {"1h", time.Hour}, {"24h", 24 * time.Hour}, {"7d", 7 * 24 * time.Hour},
+		} {
+			time.Sleep(time.Until(start.Add(tc.span)) - time.Nanosecond)
+			check(tc.name, 1)
+			time.Sleep(time.Nanosecond)
+			check(tc.name, 0)
+		}
+		if requestLog(t, h, "").Total != 1 || requestLog(t, h, "?since="+start.Format(time.RFC3339Nano)).Total != 1 {
+			t.Fatal("relative expiry affected absolute or unfiltered queries")
+		}
+	})
 }
