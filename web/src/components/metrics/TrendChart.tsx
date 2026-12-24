@@ -14,6 +14,20 @@ const seconds = new Intl.DateTimeFormat('zh-CN', {
   second: '2-digit',
   hourCycle: 'h23',
 })
+const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
+const fullDate = new Intl.DateTimeFormat('zh-CN')
+
+function formatStep(ms: number) {
+  const count = Math.round(ms / 1000)
+  const units = [
+    [Math.floor(count / 86400), '天'],
+    [Math.floor(count / 3600) % 24, '小时'],
+    [Math.floor(count / 60) % 60, '分钟'],
+    [count % 60, '秒'],
+  ] as const
+  return units.filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(' ')
+}
+
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const tick = { fill: 'var(--muted-foreground)', fontSize: 11 }
 const durationTick = (ms: number) => (ms >= 1000 ? compact.format(ms / 1000) + 's' : ms + 'ms')
@@ -55,8 +69,15 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
 
   const title = operations ? 'P95 延迟趋势' : '用量趋势'
   const step = metrics ? (Date.parse(metrics.until) - Date.parse(metrics.since)) / points.length : 0
-  const interval = step === 30_000 ? '30 秒' : step === 120_000 ? '2 分钟' : '1 小时'
-  const time = (value: string) => (step < 60_000 ? seconds : clock).format(Date.parse(value))
+  const start = new Date(metrics?.since ?? 0)
+  const end = new Date(metrics?.until ?? 0)
+  const date = start.getFullYear() === end.getFullYear() ? shortDate : fullDate
+  const crossesDay = start.toDateString() !== end.toDateString()
+  const stamp = (ms: number, detail = false) => {
+    const prefix = crossesDay ? date.format(ms) + ' ' : ''
+    if (!detail && step >= 86_400_000) return date.format(ms)
+    return prefix + (detail || step % 60_000 !== 0 ? seconds : clock).format(ms)
+  }
   return (
     <Card className="min-w-0 gap-4 rounded-3xl p-4 sm:p-5">
       <div className="flex min-h-8 items-center justify-between gap-2">
@@ -89,7 +110,7 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
             {line.label}
           </span>
         ))}
-        {metrics && <span className="ml-auto">每 {interval}</span>}
+        {metrics && <span className="ml-auto">每 {formatStep(step)}</span>}
       </div>
       <div className="relative min-h-48 min-w-0 flex-1" role="group" aria-label={title}>
         {emptyLabel ? (
@@ -109,7 +130,7 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
                   tick={tick}
                   tickMargin={10}
                   minTickGap={22}
-                  tickFormatter={time}
+                  tickFormatter={(value) => stamp(Date.parse(value))}
                 />
                 <YAxis
                   width={operations ? 52 : 36}
@@ -131,7 +152,7 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
                   }}
                   labelFormatter={(label) => {
                     const start = Date.parse(String(label))
-                    return seconds.format(start) + ' – ' + seconds.format(start + step)
+                    return stamp(start, true) + ' – ' + stamp(start + step, true)
                   }}
                   filterNull={false}
                   formatter={(value) =>

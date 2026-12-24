@@ -17,6 +17,7 @@ import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
 import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import type { GatewayStatus } from '@/lib/api'
 import { formatCount } from '@/lib/format'
+import type { MetricsWindow } from '@/lib/metrics'
 import {
   EMPTY_REQUEST_FILTERS,
   hasRequestFilters,
@@ -28,7 +29,7 @@ import {
 import { cn } from '@/lib/utils'
 
 interface RequestsSectionProps {
-  initialRange: RequestFilters['range']
+  initialRange: MetricsWindow | 'all'
   status: GatewayStatus
   syncedAt: Date | null
   queryRequests: GatewayConsoleState['queryRequests']
@@ -77,7 +78,10 @@ function buildFilterOptions(
 
 export function RequestsSection({ initialRange, status, syncedAt, queryRequests }: RequestsSectionProps) {
   const [view, setView] = useState<RequestView>({
-    filters: { ...EMPTY_REQUEST_FILTERS, range: initialRange },
+    filters: {
+      ...EMPTY_REQUEST_FILTERS,
+      ...(typeof initialRange === 'string' ? { range: initialRange } : { range: 'custom', ...initialRange }),
+    },
     page: 0,
     pageSize: 25,
   })

@@ -1,7 +1,14 @@
 import { ApiError, fetchAdminJson, isRecord, type GatewayStatus } from '@/lib/api'
 import type { RequestSummary, ModelSummary } from '@/lib/requests'
 
-export type MetricsWindow = '15m' | '1h' | '24h'
+export const windowMinutes = { '15m': 15, '1h': 60, '24h': 1440 }
+export type RelativeWindow = keyof typeof windowMinutes
+// Local minutes, shared with the request log's datetime-local inputs.
+export interface FixedRange {
+  since: string
+  until: string
+}
+export type MetricsWindow = RelativeWindow | FixedRange
 
 export interface Latency {
   samples: number
@@ -52,7 +59,7 @@ export interface PanelProps {
 
 const count = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0
 const optional = (value: unknown) => value === null || count(value)
-const date = (value: unknown) => typeof value === 'string' && Number.isFinite(Date.parse(value))
+const date = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value))
 
 function isLatency(value: unknown): value is Latency {
   return (
@@ -94,10 +101,15 @@ function isSummary(value: unknown): value is RequestSummary {
 
 // Reject partial snapshots instead of turning missing measurements into healthy zeroes.
 function isMetrics(value: unknown, window: MetricsWindow): value is Metrics {
+  if (!isRecord(value) || !date(value.since) || !date(value.until)) return false
+  const since = Date.parse(value.since)
+  const until = Date.parse(value.until)
+  if (typeof window === 'string') {
+    if (until - since !== windowMinutes[window] * 60_000) return false
+  } else if (since !== Date.parse(window.since) || until !== Date.parse(window.until)) {
+    return false
+  }
   return (
-    isRecord(value) &&
-    date(value.since) &&
-    date(value.until) &&
     typeof value.limited === 'boolean' &&
     count(value.capacity) &&
     count(value.dropped) &&
@@ -113,7 +125,7 @@ function isMetrics(value: unknown, window: MetricsWindow): value is Metrics {
     Array.isArray(value.reasons) &&
     value.reasons.every((r) => typeof r?.reason === 'string' && count(r.count)) &&
     Array.isArray(value.buckets) &&
-    value.buckets.length === (window === '24h' ? 24 : 30) &&
+    value.buckets.length === (until - since === 86_400_000 ? 24 : 30) &&
     value.buckets.every(
       (b) => isRecord(b) && date(b.start) && hasCounts(b) && optional(b.p95_ms) && optional(b.first_p95_ms),
     )
@@ -121,7 +133,12 @@ function isMetrics(value: unknown, window: MetricsWindow): value is Metrics {
 }
 
 export async function fetchMetrics(token: string, window: MetricsWindow, signal: AbortSignal) {
-  const data = await fetchAdminJson(token, `/admin/api/metrics?window=${window}`, signal)
+  const params = new URLSearchParams(
+    typeof window === 'string'
+      ? { window }
+      : { since: new Date(window.since).toISOString(), until: new Date(window.until).toISOString() },
+  )
+  const data = await fetchAdminJson(token, `/admin/api/metrics?${params}`, signal)
   if (!isMetrics(data, window)) throw new ApiError('统计数据无效', { kind: 'parse' })
   return data
 }
