@@ -24,7 +24,6 @@ const REASON_LABELS: Record<string, string> = {
   length: '达到长度上限',
   max_tokens: '达到 Token 上限',
   max_output_tokens: '达到输出 Token 上限',
-  model_context_window_exceeded: '超出上下文窗口',
   content_filter: '内容被过滤',
   safety: '安全策略拦截',
   recitation: '引用内容拦截',
