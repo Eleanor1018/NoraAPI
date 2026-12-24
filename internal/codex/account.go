@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
-	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 var (
@@ -19,8 +18,8 @@ func (s *rpc) verifyAccount(expected string) error {
 		Account          *struct{ Type, Email string }
 		WorkspaceRouting struct{ ChatGPTAccountID string }
 	}
-	if s.call("account/read", object{"refreshToken": false}, &auth) != nil {
-		return turn.ErrUnavailable
+	if err := s.call("account/read", object{"refreshToken": false}, &auth); err != nil {
+		return err
 	}
 	if auth.Account == nil || auth.Account.Type != "chatgpt" {
 		return errLogin
@@ -48,21 +47,31 @@ func (w rateWindow) sanitized() *account.Window {
 // Only consume the account-wide, backwards-compatible window pair. Other
 // buckets, reset credits, and sparse notifications cannot establish recovery.
 func (s *rpc) inspect(model string) account.Snapshot {
-	out := account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.Verified}
+	out := account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.Unconfirmed}
 	var limits struct {
 		AccountID            string
 		OrdinaryUsageAllowed *bool
-		RateLimits           struct{ Primary, Secondary rateWindow }
+		RateLimits           *struct{ Primary, Secondary rateWindow }
 	}
-	if s.call("account/rateLimits/read", object{"excludeResetCreditDetails": true}, &limits) == nil {
+	err := s.call("account/rateLimits/read", object{"excludeResetCreditDetails": true}, &limits)
+	if errors.Is(err, errLogin) {
+		out.Login = account.LoginRequired
+		return out
+	}
+	if err == nil {
 		if s.accountID != "" && limits.AccountID != "" && s.accountID != limits.AccountID {
 			out.Login = account.Mismatch
 			return out
 		}
 		out.Allowed = limits.OrdinaryUsageAllowed
 		out.Limited = out.Allowed != nil && !*out.Allowed
-		out.Primary = limits.RateLimits.Primary.sanitized()
-		out.Secondary = limits.RateLimits.Secondary.sanitized()
+		if limits.RateLimits != nil {
+			out.Login = account.Verified
+			out.Primary = limits.RateLimits.Primary.sanitized()
+			out.Secondary = limits.RateLimits.Secondary.sanitized()
+		} else if !out.Limited {
+			out.Allowed = nil
+		}
 	}
 	out.Listed = s.listed(model)
 	return out

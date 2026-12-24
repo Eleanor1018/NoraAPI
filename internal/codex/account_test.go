@@ -54,3 +54,54 @@ func TestAccountUnknownAndDenied(t *testing.T) {
 		t.Fatal(a)
 	}
 }
+
+func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
+	m := new(Monitored)
+	for _, raw := range []string{
+		`{"id":1,"error":{"code":401}}`,
+		`{"id":1,"error":{"code":-32603,"data":{"codexErrorInfo":"unauthorized"}}}`,
+		`{"id":1,"error":{"code":-32603,"data":{"httpStatusCode":401}}}`,
+	} {
+		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
+		a := s.inspect("test")
+		if a.Login != account.LoginRequired {
+			t.Fatal(a)
+		}
+		m.publish(a, nil)
+	}
+	// Cached identity plus a failed usage request is not authenticated recovery.
+	for _, raw := range []string{`{"id":1,"error":{"message":"unauthorized 401"}}`, `{"id":1,"result":{}}`} {
+		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
+		a := s.inspect("test")
+		if a.Login != account.Unconfirmed || a.Blocked() {
+			t.Fatal("ambiguous probe classified as an auth decision")
+		}
+		m.publish(a, nil)
+		if !m.AccountStatus().Blocked() {
+			t.Fatal("lost auth block")
+		}
+	}
+	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"rateLimits":{}}}`))
+	m.publish(s.inspect("test"), nil)
+	if m.AccountStatus().Blocked() {
+		t.Fatal("authenticated recovery not accepted")
+	}
+}
+
+func TestTurnAuthDenial(t *testing.T) {
+	for _, raw := range []string{
+		`{"method":"turn/completed","params":{"threadId":"t","turn":{"status":"failed","error":{"codexErrorInfo":"unauthorized"}}}}`,
+		`{"method":"turn/completed","params":{"threadId":"t","turn":{"status":"failed","error":{"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":401}}}}}}`,
+		`{"method":"error","params":{"threadId":"t","willRetry":false,"error":{"codexErrorInfo":"unauthorized"}}}`,
+	} {
+		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
+		if err := s.stream("t", nil, nil); err != errLogin {
+			t.Fatal(err)
+		}
+	}
+	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"method":"error","params":{"threadId":"t","willRetry":true,"error":{"codexErrorInfo":"unauthorized"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"status":"completed"}}}`))
+	if err := s.stream("t", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}

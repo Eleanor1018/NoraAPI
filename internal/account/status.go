@@ -3,6 +3,7 @@
 package account
 
 const (
+	Unconfirmed   = "unconfirmed"
 	Verified      = "verified"
 	LoginRequired = "login_required"
 	Mismatch      = "mismatch"
@@ -31,10 +32,10 @@ func (w *Window) Valid() bool {
 
 func (s *Snapshot) Valid() bool {
 	return s != nil && s.CheckedAt > 0 && s.CheckedAt <= 253402300799 &&
-		(s.Login == Verified || s.Login == LoginRequired || s.Login == Mismatch) &&
+		(s.Login == Unconfirmed || s.Login == Verified || s.Login == LoginRequired || s.Login == Mismatch) &&
 		s.Primary.Valid() && s.Secondary.Valid() && (s.Allowed == nil || s.Limited != *s.Allowed)
 }
 
 func (s *Snapshot) Blocked() bool {
-	return s != nil && (s.Login != Verified || s.Limited)
+	return s != nil && (s.Login == LoginRequired || s.Login == Mismatch || s.Limited)
 }

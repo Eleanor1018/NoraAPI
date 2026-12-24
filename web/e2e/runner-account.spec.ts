@@ -21,7 +21,7 @@ for (const width of [1440, 390]) {
           secondary: { used_percent: 92, minutes: 10080 },
         },
         { login: 'login_required', checked_at: now - 360 },
-        { login: 'verified', checked_at: now, primary: { used_percent: -1 } },
+        { login: 'unconfirmed', checked_at: now, primary: { used_percent: -1 } },
       ].map((account, i) => ({
         kind: 'runner',
         protocol: 'responses',
@@ -68,6 +68,7 @@ for (const width of [1440, 390]) {
     await expect(card).not.toContainText('已用')
     await page.keyboard.press('Escape')
     await open(2)
+    await expect(card).toContainText('待核验')
     await expect(card).toContainText('未知')
     await expect(card).not.toContainText('已用')
   })

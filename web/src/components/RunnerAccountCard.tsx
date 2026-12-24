@@ -22,7 +22,8 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
   const age = a ? seen - a.checkedAt * 1000 : NaN
   const stale = !Number.isFinite(age) || age > 300_000 || age < -60_000
   const issue = accountIssue(a)
-  const login = a?.login === 'verified' ? '已核验' : (issue ?? '未知')
+  const login =
+    a?.login === 'unconfirmed' ? '待核验' : a?.login === 'verified' ? '已核验' : (issue ?? '未知')
   return (
     <section aria-label="Codex 账号" className="rounded-2xl bg-primary/5 p-4 text-sm">
       <div className="flex items-center justify-between">
@@ -37,7 +38,7 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
             {dateTime.format(a.checkedAt * 1000)} 核验
             {stale && <span className="ml-2 text-amber-700 dark:text-amber-400">数据已过期</span>}
           </div>
-          {a.login === 'verified' && (
+          {(a.login === 'verified' || a.login === 'unconfirmed') && (
             <>
               <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <dt className="text-muted-foreground">配置模型</dt>

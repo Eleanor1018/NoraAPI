@@ -59,6 +59,9 @@ func (m *Monitored) publish(a account.Snapshot, err error) {
 		return // Keep the last observation and its original timestamp.
 	}
 	if prev := m.latest.Load(); prev != nil && a.Allowed == nil {
+		if a.Login == account.Unconfirmed && (prev.Login == account.LoginRequired || prev.Login == account.Mismatch) {
+			return
+		}
 		a.Limited = prev.Limited
 	}
 	m.latest.Store(&a)
@@ -76,7 +79,7 @@ func (m *Monitored) refresh(parent context.Context, check func(context.Context) 
 
 	a, err := check(ctx)
 	m.mu.Lock()
-	if ctx.Err() == nil || a.Blocked() {
+	if ctx.Err() == nil || a.Blocked() || errors.Is(err, errLogin) || errors.Is(err, errMismatch) {
 		m.publish(a, err)
 	}
 	cancel()

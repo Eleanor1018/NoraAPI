@@ -128,7 +128,10 @@ func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, e
 		"baseInstructions": req.Instructions, "developerInstructions": "",
 		"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
 	}, &start)
-	if err != nil || start.Thread.ID == "" {
+	if err != nil {
+		return err
+	}
+	if start.Thread.ID == "" {
 		return turn.ErrUnavailable
 	}
 	id := start.Thread.ID
@@ -200,6 +203,9 @@ func (s *rpc) call(method string, params object, result any) error {
 			return turn.ErrUnavailable
 		}
 		if m.Error != nil {
+			if rpcUnauthorized(m.Error) {
+				return errLogin
+			}
 			if method == "thread/inject_items" || method == "turn/start" {
 				return turn.ErrInvalid
 			}
@@ -233,6 +239,16 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != thread {
 				return turn.ErrUnavailable
 			}
+		case "error":
+			var event struct {
+				ThreadID  string
+				WillRetry *bool
+				Error     struct{ CodexErrorInfo json.RawMessage }
+			}
+			if json.Unmarshal(m.Params, &event) == nil && event.ThreadID == thread && event.WillRetry != nil && !*event.WillRetry && unauthorized(event.Error.CodexErrorInfo) {
+				return errLogin
+			}
+			continue
 		case "thread/tokenUsage/updated":
 			var u struct {
 				ThreadID   string `json:"threadId"`
@@ -272,6 +288,9 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 		case "turn/completed":
 			if p.Turn.Status == "completed" {
 				return nil
+			}
+			if unauthorized(p.Turn.Error.CodexErrorInfo) {
+				return errLogin
 			}
 			switch string(p.Turn.Error.CodexErrorInfo) {
 			case `"usageLimitExceeded"`, `"organizationSpendLimitExceeded"`, `"projectSpendLimitExceeded"`:

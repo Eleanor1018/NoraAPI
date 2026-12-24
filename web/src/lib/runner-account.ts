@@ -5,7 +5,7 @@ interface UsageWindow {
 }
 
 export interface RunnerAccount {
-  login: 'verified' | 'login_required' | 'mismatch'
+  login: 'unconfirmed' | 'verified' | 'login_required' | 'mismatch'
   checkedAt: number
   listed?: boolean
   allowed?: boolean
@@ -36,7 +36,13 @@ export function parseAccount(raw: unknown): RunnerAccount | undefined {
   const data = raw as Record<string, unknown>
   const { login } = data
   const checkedAt = positive(data.checked_at, 253402300799)
-  if (!checkedAt || (login !== 'verified' && login !== 'login_required' && login !== 'mismatch'))
+  if (
+    !checkedAt ||
+    (login !== 'unconfirmed' &&
+      login !== 'verified' &&
+      login !== 'login_required' &&
+      login !== 'mismatch')
+  )
     return
   return {
     login,
