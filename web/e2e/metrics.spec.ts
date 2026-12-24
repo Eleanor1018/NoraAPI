@@ -297,3 +297,31 @@ test('rejections do not draw a zero-latency chart and throughput stays independe
   await expect(page.getByText('60 RPM', { exact: true })).toBeVisible()
   await expect(page.getByText('6,000 TPM', { exact: true })).toBeVisible()
 })
+
+test('a stalled write releases the mutation lock and a subsequent 401 ends the session', async ({ page }) => {
+  await connect(page)
+  await page.getByRole('button', { name: /^工作实例/ }).first().click()
+  await page.getByLabel('搜索工作实例').fill('demo-codex-0')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('排空').click()
+
+  await page.evaluate(() => {
+    const original = window.fetch
+    let attempt = 0
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith('/drain')) return original(input, init)
+      const signal = init!.signal!
+      const body = new ReadableStream({
+        start(controller) {
+          signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+        },
+      })
+      return new Response(body, { status: ++attempt === 1 ? 502 : 401 })
+    }
+  })
+  await button('确认排空').click()
+  await expect(page.getByRole('alert')).toContainText('连接超时', { timeout: 17_000 })
+  await button('确认排空').click()
+  await expect(page.getByText('登录已过期')).toBeVisible()
+  await expect(page.getByPlaceholder('运维令牌')).toHaveValue('')
+})

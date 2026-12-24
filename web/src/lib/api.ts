@@ -332,7 +332,7 @@ async function checkAdminResponse(response: Response): Promise<void> {
   const { status } = response
   // An expired session must not wait for a proxy to finish its error body.
   if (status === 401) {
-    void response.body?.cancel().catch(() => {})
+    discardBody(response)
     throw new ApiError(formatHttpErrorMessage(status, null), { status, kind: 'auth' })
   }
   const serverMessage = await extractServerErrorMessage(response)
@@ -343,126 +343,18 @@ async function checkAdminResponse(response: Response): Promise<void> {
   })
 }
 
-async function fetchWithTimeout(
+// Keep the deadline and external cancellation active until the response is consumed.
+async function fetchWithTimeout<T>(
   url: string,
   init: RequestInit,
-  externalSignal?: AbortSignal,
-): Promise<Response> {
-  const controller = new AbortController()
-  let timedOut = false
-
-  const onExternalAbort = () => {
-    controller.abort()
-  }
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort()
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-    }
-  }
-
-  const timerId = window.setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, REQUEST_TIMEOUT_MS)
-
-  try {
-    return await fetch(url, {
-      ...init,
-      credentials: 'omit',
-      signal: controller.signal,
-    })
-  } catch (error) {
-    if (timedOut) {
-      throw new ApiError('连接超时', {
-        kind: 'timeout',
-      })
-    }
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw error
-    }
-    throw new ApiError('无法连接到网关服务，请确认服务已启动且网络可达。', {
-      kind: 'network',
-    })
-  } finally {
-    window.clearTimeout(timerId)
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort)
-    }
-  }
-}
-
-export type AuthMode = 'token' | 'account'
-
-export async function fetchAuthMode(signal: AbortSignal): Promise<AuthMode> {
-  const response = await fetchWithTimeout('/admin/api/auth', { cache: 'no-store' }, signal)
-  if (!response.ok) throw new ApiError('无法获取登录方式', { kind: 'http' })
-  const data: unknown = await response.json()
-  if (!isRecord(data) || (data.mode !== 'account' && data.mode !== 'token')) {
-    throw new ApiError('登录方式无效', { kind: 'parse' })
-  }
-  return data.mode
-}
-
-export async function signInAccount(account: string, password: string, signal: AbortSignal) {
-  const response = await fetchWithTimeout(
-    '/admin/api/login',
-    {
-      method: 'POST',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ account, password }),
-    },
-    signal,
-  )
-  if (!response.ok) {
-    const message = response.status === 401 ? '账号或密码错误' : formatHttpErrorMessage(response.status, null)
-    throw new ApiError(message, { kind: 'http', status: response.status })
-  }
-  const data: unknown = await response.json()
-  if (!isRecord(data) || typeof data.token !== 'string' || !data.token) {
-    throw new ApiError('无法建立登录会话', { kind: 'parse' })
-  }
-  return data.token
-}
-
-export async function revokeSession(token: string) {
-  const res = await fetchWithTimeout('/admin/api/logout', {
-    method: 'POST',
-    keepalive: true,
-    redirect: 'error',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok && res.status !== 401) throw new ApiError('退出登录失败', { kind: 'http' })
-}
-
-export async function fetchGatewayStatus(
-  token: string,
-  signal?: AbortSignal,
-): Promise<GatewayStatus> {
-  return parseGatewayStatus(await fetchAdminJson(token, STATUS_ENDPOINT, signal))
-}
-
-export async function fetchAdminJson(
-  token: string,
-  url: string,
-  signal?: AbortSignal,
-): Promise<unknown> {
-  // Keep cancellation active after headers arrive, including slow or stalled bodies.
+  signal: AbortSignal | undefined,
+  read: (response: Response) => T | Promise<T>,
+): Promise<T> {
   const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   const combined = signal ? AbortSignal.any([deadline, signal]) : deadline
   try {
-    const response = await fetch(url, {
-      cache: 'no-store',
-      credentials: 'omit',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-      signal: combined,
-    })
-    await checkAdminResponse(response)
-    return await response.json()
+    const response = await fetch(url, { ...init, credentials: 'omit', signal: combined })
+    return await read(response)
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     if (error instanceof ApiError && error.kind === 'auth') throw error
@@ -473,169 +365,160 @@ export async function fetchAdminJson(
   }
 }
 
-export async function setWorkerDrain(
+export type AuthMode = 'token' | 'account'
+
+export function fetchAuthMode(signal: AbortSignal): Promise<AuthMode> {
+  return fetchWithTimeout('/admin/api/auth', { cache: 'no-store' }, signal, async (response) => {
+    if (!response.ok) throw new ApiError('无法获取登录方式', { kind: 'http' })
+    const data: unknown = await response.json()
+    if (!isRecord(data) || (data.mode !== 'account' && data.mode !== 'token')) {
+      throw new ApiError('登录方式无效', { kind: 'parse' })
+    }
+    return data.mode
+  })
+}
+
+export function signInAccount(account: string, password: string, signal: AbortSignal) {
+  return fetchWithTimeout(
+    '/admin/api/login',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account, password }),
+    },
+    signal,
+    async (response) => {
+      if (!response.ok) {
+        const message = response.status === 401 ? '账号或密码错误' : formatHttpErrorMessage(response.status, null)
+        throw new ApiError(message, { kind: 'http', status: response.status })
+      }
+      const data: unknown = await response.json()
+      if (!isRecord(data) || typeof data.token !== 'string' || !data.token) {
+        throw new ApiError('无法建立登录会话', { kind: 'parse' })
+      }
+      return data.token
+    },
+  )
+}
+
+export function revokeSession(token: string) {
+  return fetchWithTimeout(
+    '/admin/api/logout',
+    {
+      method: 'POST',
+      keepalive: true,
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    undefined,
+    (response) => {
+      if (!response.ok && response.status !== 401) throw new ApiError('退出登录失败', { kind: 'http' })
+    },
+  )
+}
+
+export async function fetchGatewayStatus(
+  token: string,
+  signal?: AbortSignal,
+): Promise<GatewayStatus> {
+  return parseGatewayStatus(await fetchAdminJson(token, STATUS_ENDPOINT, signal))
+}
+
+interface AdminRequest {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  signal?: AbortSignal
+  body?: unknown
+}
+
+function adminRequest<T>(
+  token: string,
+  url: string,
+  { method, signal, body }: AdminRequest,
+  read: (response: Response) => T | Promise<T>,
+): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json', Authorization: `Bearer ${token}` })
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
+  return fetchWithTimeout(
+    url,
+    { method, cache: 'no-store', headers, body: JSON.stringify(body) },
+    signal,
+    async (response) => {
+      await checkAdminResponse(response)
+      return read(response)
+    },
+  )
+}
+
+function discardBody(response: Response) {
+  void response.body?.cancel().catch(() => {})
+}
+
+export function fetchAdminJson(token: string, url: string, signal?: AbortSignal): Promise<unknown> {
+  return adminRequest(token, url, { method: 'GET', signal }, (response) => response.json())
+}
+
+export function setWorkerDrain(
   token: string,
   workerId: string,
   draining: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
-  const endpoint = `/admin/api/workers/${encodeURIComponent(workerId)}/drain`
-
-  const response = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'PUT',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ draining }),
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
+  const url = `/admin/api/workers/${encodeURIComponent(workerId)}/drain`
+  return adminRequest(token, url, { method: 'PUT', body: { draining }, signal }, discardBody)
 }
 
-export async function activateWorker(
+export function activateWorker(
   token: string,
   workerId: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const endpoint = `/admin/api/workers/${encodeURIComponent(workerId)}/activate`
-
-  const response = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
+  const url = `/admin/api/workers/${encodeURIComponent(workerId)}/activate`
+  return adminRequest(token, url, { method: 'POST', signal }, discardBody)
 }
 
-export async function resumeSeat(token: string, id: string, signal: AbortSignal) {
-  const response = await fetchWithTimeout(
-    `/admin/api/seats/${encodeURIComponent(id)}/resume`,
-    {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    },
-    signal,
-  )
-  await checkAdminResponse(response)
+export function resumeSeat(token: string, id: string, signal: AbortSignal) {
+  const url = `/admin/api/seats/${encodeURIComponent(id)}/resume`
+  return adminRequest(token, url, { method: 'POST', signal }, discardBody)
 }
 
-export async function createSeat(
+export function createSeat(
   token: string,
   input: CreateSeatInput,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetchWithTimeout(
-    '/admin/api/seats',
-    {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        id: input.id,
-        capacity: input.capacity,
-      }),
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
+  const body = { id: input.id, capacity: input.capacity }
+  return adminRequest(token, '/admin/api/seats', { method: 'POST', body, signal }, discardBody)
 }
 
-export async function createApiKey(
+export function createApiKey(
   token: string,
   input: CreateKeyInput,
   signal?: AbortSignal,
 ): Promise<IssuedApiKey> {
-  const response = await fetchWithTimeout(
-    '/admin/api/keys',
-    {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        name: input.name,
-        seat: input.seat,
-      }),
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
-
-  let data: unknown
-  try {
-    data = await response.json()
-  } catch {
-    throw new ApiError('密钥响应无效', {
-      status: response.status,
-      kind: 'parse',
-    })
-  }
-
-  const meta = parseApiKey(data)
-  const rawKey = isRecord(data) ? toStringOrEmpty(data.key).trim() : ''
-  if (!meta || !rawKey) {
-    throw new ApiError('密钥响应不完整', {
-      status: response.status,
-      kind: 'parse',
-    })
-  }
-
-  return {
-    ...meta,
-    key: rawKey,
-  }
+  const body = { name: input.name, seat: input.seat }
+  return adminRequest(token, '/admin/api/keys', { method: 'POST', body, signal }, async (response) => {
+    const data: unknown = await response.json()
+    const meta = parseApiKey(data)
+    const rawKey = isRecord(data) ? toStringOrEmpty(data.key).trim() : ''
+    if (!meta || !rawKey) {
+      throw new ApiError('密钥响应不完整', { status: response.status, kind: 'parse' })
+    }
+    return { ...meta, key: rawKey }
+  })
 }
 
-export async function revokeApiKey(
+export function revokeApiKey(
   token: string,
   id: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await fetchWithTimeout(
-    `/admin/api/keys/${encodeURIComponent(id)}`,
-    {
-      method: 'DELETE',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
+  const url = `/admin/api/keys/${encodeURIComponent(id)}`
+  return adminRequest(token, url, { method: 'DELETE', signal }, discardBody)
 }
 
-export async function createBackend(
+export function createBackend(
   token: string,
   input: CreateBackendInput,
   signal?: AbortSignal,
@@ -668,34 +551,14 @@ export async function createBackend(
           ...(input.rpm !== undefined ? { rpm: input.rpm } : {}),
         }
 
-  const response = await fetchWithTimeout(
-    '/admin/api/backends',
-    {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(payload),
-    },
-    signal,
-  )
-
-  await checkAdminResponse(response)
-
-  try {
-    const data: unknown = await response.json()
-    if (isRecord(data)) {
-      const createdId = toStringOrEmpty(data.id).trim()
-      if (createdId) return { id: createdId }
-    }
-  } catch {
-    // Allow empty body on 201/204 if backend omits JSON.
-  }
-
-  return { id: input.id }
+  const options = { method: 'POST', body: payload, signal } as const
+  return adminRequest(token, '/admin/api/backends', options, async (response) => {
+    // A successful 201/204 may omit the body. Never swallow a read timeout.
+    const text = await response.text()
+    const data: unknown = text.trim() ? JSON.parse(text) : null
+    const id = isRecord(data) ? toStringOrEmpty(data.id).trim() : ''
+    return { id: id || input.id }
+  })
 }
 
 export function isAbortError(error: unknown): boolean {
