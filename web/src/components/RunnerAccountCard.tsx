@@ -1,5 +1,5 @@
 import type { WorkerStatus } from '@/lib/api'
-import { accountIssue } from '@/lib/runner-account'
+import { accountIssue, isAccountStale, loginLabel, providerName } from '@/lib/runner-account'
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -16,31 +16,29 @@ function duration(minutes: number) {
 }
 
 export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
-  if (worker.kind !== 'runner' || worker.provider !== 'codex') return null
+  if (worker.auth_mode !== 'subscription') return null
+  const title = providerName(worker.provider) + ' 账号'
   const a = worker.account
-  const seen = Date.parse(worker.last_seen ?? '')
-  const age = a ? seen - a.checkedAt * 1000 : NaN
-  const stale = !Number.isFinite(age) || age > 300_000 || age < -60_000
   const issue = accountIssue(a)
-  const login =
-    a?.login === 'unconfirmed' ? '待核验' : a?.login === 'verified' ? '已核验' : (issue ?? '未知')
   return (
-    <section aria-label="Codex 账号" className="rounded-2xl bg-primary/5 p-4 text-sm">
+    <section aria-label={title} className="rounded-2xl bg-primary/5 p-4 text-sm">
       <div className="flex items-center justify-between">
-        <h3 className="font-medium">Codex 账号</h3>
+        <h3 className="font-medium">{title}</h3>
         <span className="text-xs text-muted-foreground">
-          {worker.online ? '在线' : '离线'} · {login}
+          {worker.online ? '在线' : '离线'} · {loginLabel(a)}
         </span>
       </div>
       {a && (
         <>
           <div className="mt-1 text-xs text-muted-foreground">
             {dateTime.format(a.checkedAt * 1000)} 核验
-            {stale && <span className="ml-2 text-amber-700 dark:text-amber-400">数据已过期</span>}
+            {isAccountStale(worker) && <span className="ml-2 text-amber-700 dark:text-amber-400">数据已过期</span>}
           </div>
           {(a.login === 'verified' || a.login === 'unconfirmed') && (
             <>
               <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                <dt className="text-muted-foreground">套餐</dt>
+                <dd className="text-right">{a.plan ?? '未知'}</dd>
                 <dt className="text-muted-foreground">配置模型</dt>
                 <dd className="text-right">
                   {a.listed == null ? '未知' : a.listed ? '已列出' : '未列出'}

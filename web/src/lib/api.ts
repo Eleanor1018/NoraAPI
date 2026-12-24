@@ -1,5 +1,6 @@
 import { parseAccount, type RunnerAccount } from './runner-account'
 
+export type RunnerAuthMode = 'subscription' | 'api_key'
 export type WorkerKind = 'runner' | 'api'
 export type WorkerProtocol =
   | 'responses'
@@ -15,6 +16,7 @@ export type ApiProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemi
 export interface WorkerStatus {
   id: string
   kind: WorkerKind
+  auth_mode: RunnerAuthMode
   protocol: WorkerProtocol
   connection: WorkerConnection
   provider: string
@@ -172,6 +174,11 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   if (!id) return null
 
   const kind = parseKind(raw.kind)
+  const provider = toStringOrEmpty(raw.provider)
+  const subscription =
+    kind === 'runner' &&
+    (provider === 'codex' || provider === 'claude' || provider === 'gemini') &&
+    (raw.auth_mode === 'subscription' || (provider === 'codex' && !raw.auth_mode))
   const protocol = parseProtocol(raw.protocol)
   const connection = parseConnection(raw.connection, kind)
 
@@ -194,12 +201,13 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     kind,
     protocol,
     connection,
-    provider: toStringOrEmpty(raw.provider),
+    provider,
+    auth_mode: subscription ? 'subscription' : 'api_key',
     model: toStringOrEmpty(raw.model),
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
     online: Boolean(raw.online ?? raw.healthy),
-    account: kind === 'runner' && raw.provider === 'codex' ? parseAccount(raw.account) : undefined,
+    account: subscription ? parseAccount(raw.account) : undefined,
     draining: Boolean(raw.draining),
     busy,
     active,

@@ -46,6 +46,7 @@ export function WorkerDetailSheet({
     ? [
         ['类型', formatWorkerKind(worker.kind)],
         ['连接', formatWorkerConnection(worker.connection)],
+        ['认证方式', worker.auth_mode === 'subscription' ? '订阅登录' : 'API Key'],
         ['协议', formatWorkerProtocol(worker.protocol)],
         ['模型', worker.model || '—'],
         ['提供方', worker.provider || '—'],

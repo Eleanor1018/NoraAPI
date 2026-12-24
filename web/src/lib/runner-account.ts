@@ -1,3 +1,41 @@
+import type { RunnerProvider, WorkerStatus } from './api'
+
+export const providerNames = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  gemini: 'Gemini CLI',
+} satisfies Record<RunnerProvider, string>
+
+export function providerName(id: string) {
+  return Object.hasOwn(providerNames, id) ? providerNames[id as RunnerProvider] : id
+}
+
+const plans = new Map([
+  ['free', 'Free'],
+  ['go', 'Go'],
+  ['plus', 'Plus'],
+  ['pro', 'Pro'],
+  ['prolite', 'Pro Lite'],
+  ['promax', 'Pro Max'],
+  ['max', 'Max'],
+  ['team', 'Team'],
+  ['business', 'Business'],
+  ['enterprise', 'Enterprise'],
+  ['edu', 'Edu'],
+  ['edu_plus', 'Edu Plus'],
+  ['edu_pro', 'Edu Pro'],
+  ['self_serve_business_prolite', 'Business Pro Lite'],
+  ['self_serve_business_usage_based', 'Business 按量'],
+  ['ent26', 'ENT26'],
+  ['hc_consumption', 'HC Consumption'],
+  ['law', 'Law'],
+  ['finserv', 'FinServ'],
+  ['enterprise_cbp_automation', 'Enterprise CBP Automation'],
+  ['enterprise_cbp_usage_based', 'Enterprise CBP 按量'],
+  ['sci', 'Sci'],
+  ['sci_plus', 'Sci Plus'],
+])
+
 interface UsageWindow {
   used: number
   minutes?: number
@@ -6,6 +44,7 @@ interface UsageWindow {
 
 export interface RunnerAccount {
   login: 'unconfirmed' | 'verified' | 'login_required' | 'mismatch'
+  plan?: string
   checkedAt: number
   listed?: boolean
   allowed?: boolean
@@ -46,6 +85,7 @@ export function parseAccount(raw: unknown): RunnerAccount | undefined {
     return
   return {
     login,
+    plan: typeof data.plan === 'string' ? plans.get(data.plan) : undefined,
     checkedAt,
     listed: typeof data.listed === 'boolean' ? data.listed : undefined,
     allowed: typeof data.allowed === 'boolean' ? data.allowed : undefined,
@@ -60,4 +100,17 @@ export function accountIssue(account?: RunnerAccount) {
   if (account?.login === 'mismatch') return '账号不符'
   if (account?.limited) return account.allowed === false ? '额度受限' : '额度待复核'
   return null
+}
+
+export function loginLabel(account?: RunnerAccount) {
+  if (account?.login === 'verified') return '已核验'
+  if (account?.login === 'unconfirmed') return '待核验'
+  return accountIssue(account) ?? '未知'
+}
+
+// Both timestamps come from the deployment, independent of the browser clock.
+export function isAccountStale(worker: WorkerStatus) {
+  if (!worker.account) return false
+  const age = Date.parse(worker.last_seen ?? '') - worker.account.checkedAt * 1000
+  return !Number.isFinite(age) || age > 300_000 || age < -60_000
 }
