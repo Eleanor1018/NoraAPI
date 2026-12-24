@@ -14,6 +14,9 @@ import (
 
 func TestMain(m *testing.M) {
 	clijob.EnterJob()
+	if len(os.Args) == 2 && os.Args[1] == "login-fixture" {
+		os.Exit(41)
+	}
 	// The fixture is a copy of this test binary named codex.exe.
 	if len(os.Args) == 2 && os.Args[1] == "job-fixture" {
 		fmt.Println(os.Getpid())
@@ -39,6 +42,10 @@ func TestWindowsJobCancellation(t *testing.T) {
 	t.Setenv("PATH", dir)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
+	login := (Runner{Binary: "codex"}).command(ctx, t.TempDir(), "login-fixture")
+	if err := login.Run(); err == nil || login.ProcessState == nil || login.ProcessState.ExitCode() != 41 {
+		t.Fatal("lost CLI exit code", err)
+	}
 	cmd := (Runner{Binary: "codex"}).command(ctx, t.TempDir(), "job-fixture")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

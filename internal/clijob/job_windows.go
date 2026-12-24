@@ -61,7 +61,10 @@ func EnterJob() {
 	}
 	child := exec.Command(binary, args...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if child.Run() != nil {
+	if err := child.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			os.Exit(exit.ExitCode())
+		}
 		os.Exit(1)
 	}
 	os.Exit(0)
