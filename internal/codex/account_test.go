@@ -107,3 +107,14 @@ func TestTurnAuthDenial(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConnectionAuthErrors(t *testing.T) {
+	for _, kind := range []string{"httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"} {
+		for _, code := range []int{401, 429, 503} {
+			info, _ := json.Marshal(object{kind: object{"httpStatusCode": code}})
+			if unauthorized(info) != (code == 401) {
+				t.Fatalf("%s status %d", kind, code)
+			}
+		}
+	}
+}

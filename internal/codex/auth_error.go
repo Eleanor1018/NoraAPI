@@ -12,8 +12,16 @@ func unauthorized(info json.RawMessage) bool {
 	var failure struct {
 		HTTPConnectionFailed           status
 		ResponseStreamConnectionFailed status
+		ResponseStreamDisconnected     status
+		ResponseTooManyFailedAttempts  status
 	}
-	return json.Unmarshal(info, &failure) == nil && (failure.HTTPConnectionFailed.HTTPStatusCode == 401 || failure.ResponseStreamConnectionFailed.HTTPStatusCode == 401)
+	if json.Unmarshal(info, &failure) != nil {
+		return false
+	}
+	return failure.HTTPConnectionFailed.HTTPStatusCode == 401 ||
+		failure.ResponseStreamConnectionFailed.HTTPStatusCode == 401 ||
+		failure.ResponseStreamDisconnected.HTTPStatusCode == 401 ||
+		failure.ResponseTooManyFailedAttempts.HTTPStatusCode == 401
 }
 
 func rpcUnauthorized(raw json.RawMessage) bool {
