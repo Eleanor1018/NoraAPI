@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
+import { AccountsSection } from '@/components/AccountsSection'
 import { AddBackendDialog } from '@/components/AddBackendDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { KeysSection } from '@/components/KeysSection'
@@ -34,6 +35,7 @@ const ROUTE_TITLES: Record<ConsoleRoute, string> = {
   overview: '概览',
   operations: '运维监控',
   workers: '工作实例',
+  accounts: '账号与订阅',
   seats: '席位',
   keys: '密钥',
   requests: '使用日志',
@@ -71,7 +73,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
-  const [addBackendOpen, setAddBackendOpen] = useState(false)
+  const [addBackend, setAddBackend] = useState<'all' | 'subscription' | null>(null)
   const [toastNotice, setToastNotice] = useState<ToastNotice | null>(null)
 
   const toastTimerRef = useRef<number | null>(null)
@@ -335,7 +337,17 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 onSeatChange={setSelectedSeat}
                 onInspectWorker={setInspectedWorkerId}
                 onRequestDrainAction={handleRequestDrainAction}
-                onOpenAddBackend={() => setAddBackendOpen(true)}
+                onOpenAddBackend={() => setAddBackend('all')}
+              />
+            )}
+
+            {route === 'accounts' && (
+              <AccountsSection
+                workers={status.workers}
+                seats={status.seats}
+                onInspect={setInspectedWorkerId}
+                onDrain={handleRequestDrainAction}
+                onAdd={() => setAddBackend('subscription')}
               />
             )}
 
@@ -386,10 +398,13 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
         />
 
         <AddBackendDialog
-          open={addBackendOpen}
-          pending={status.pending}
+          open={addBackend !== null}
+          defaultSubscription={addBackend === 'subscription'}
+          pending={addBackend === 'subscription'
+            ? status.pending.filter((worker) => worker.auth_mode === 'subscription')
+            : status.pending}
           seats={status.seats}
-          onClose={() => setAddBackendOpen(false)}
+          onClose={() => setAddBackend(null)}
           onActivate={handleActivateBackend}
           onCreate={handleCreateBackend}
         />
