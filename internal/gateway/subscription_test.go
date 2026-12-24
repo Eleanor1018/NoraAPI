@@ -87,8 +87,18 @@ func TestSubscriptionRegistrationAndScopedRecovery(t *testing.T) {
 
 func TestLegacyPauseRestoresOnlyCodex(t *testing.T) {
 	tokens(t)
-	g, err := LoadState(strings.NewReader(config), nil, []byte(`{"Paused":{"s":true}}`))
+	g, err := LoadState(strings.NewReader(config), nil, []byte(`{"Paused":{"s":true,"removed":true}}`))
 	if err != nil || !slices.Equal(g.pool.PausedProviders("s"), []string{"codex"}) {
 		t.Fatal("legacy pause", err)
+	}
+}
+
+func TestLegacyWorkerRejectsAmbiguousBilling(t *testing.T) {
+	tokens(t)
+	for _, field := range []string{`"auth_mode":"api_key"`, `"provider":"claude"`} {
+		raw := strings.Replace(config, `"id":"pod"`, `"id":"pod",`+field, 1)
+		if _, err := Load(strings.NewReader(raw)); err == nil {
+			t.Fatal(field)
+		}
 	}
 }

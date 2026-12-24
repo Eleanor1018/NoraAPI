@@ -114,6 +114,9 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	}
 	s.Paused = nil
 	for id, providers := range s.PausedProviders {
+		if !owners[id] {
+			continue
+		} // A previously paused static seat may no longer be deployed.
 		for _, provider := range providers {
 			if account.Mode(provider, account.Subscription) == "" || !g.pool.SetPaused(id, provider, true) {
 				return errors.New("invalid stored subscription pause")

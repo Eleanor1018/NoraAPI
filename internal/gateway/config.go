@@ -127,6 +127,9 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	}
 	// v0.3 workers were exclusively Codex HTTP runners.
 	for _, w := range cfg.Workers {
+		if (w.Provider != "" && w.Provider != "codex") || account.Mode("codex", w.AuthMode) != account.Subscription {
+			return nil, errors.New("legacy workers require Codex subscriptions")
+		}
 		cfg.Backends = append(cfg.Backends, BackendConfig{ID: w.ID, Seat: w.Seat, Model: w.Model, Kind: scheduler.Runner, Provider: "codex", Protocol: backend.Responses, Connection: "http", URL: w.URL, SecretEnv: w.SecretEnv})
 	}
 	for _, b := range cfg.Backends {
