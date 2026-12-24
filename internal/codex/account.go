@@ -46,7 +46,7 @@ func (w rateWindow) sanitized() *account.Window {
 
 // Only consume the account-wide, backwards-compatible window pair. Other
 // buckets, reset credits, and sparse notifications cannot establish recovery.
-func (s *rpc) inspect(model string) account.Snapshot {
+func (s *rpc) limits() account.Snapshot {
 	out := account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.Unconfirmed}
 	var limits struct {
 		AccountID            string
@@ -73,7 +73,6 @@ func (s *rpc) inspect(model string) account.Snapshot {
 			out.Allowed = nil
 		}
 	}
-	out.Listed = s.listed(model)
 	return out
 }
 

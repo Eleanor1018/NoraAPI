@@ -25,8 +25,17 @@ type Monitored struct {
 func (r Runner) Monitor(ctx context.Context, model string) *Monitored {
 	m := &Monitored{runner: r}
 	check := func(ctx context.Context) (a account.Snapshot, err error) {
-		err = r.withServer(ctx, func(s *rpc) error {
-			a = s.inspect(model)
+		cliCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		err = r.withServer(cliCtx, func(s *rpc) error {
+			a = s.limits()
+			if ctx.Err() == nil && a.Login == account.Verified {
+				// Publish the authoritative observation before optional discovery.
+				m.publish(a, nil)
+				timer := time.AfterFunc(2*time.Second, stop)
+				a.Listed = s.listed(model)
+				timer.Stop()
+			}
 			return nil
 		})
 		return a, err

@@ -21,7 +21,8 @@ func TestAccountSnapshot(t *testing.T) {
 	if err := s.verifyAccount("only@runner.invalid"); err != nil {
 		t.Fatal(err)
 	}
-	a := s.inspect("target")
+	a := s.limits()
+	a.Listed = s.listed("target")
 	if !a.Valid() || !a.Blocked() || a.Listed == nil || !*a.Listed || *a.Primary.Used != 0 || a.Primary.Minutes != 300 || a.Primary.Reset != 1900000000 || *a.Secondary.Used != 86 {
 		t.Fatal(a)
 	}
@@ -43,14 +44,15 @@ func TestAccountUnknownAndDenied(t *testing.T) {
 	}
 	for _, input := range []string{`{"id":1,"error":{}}`, `{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":-1},"secondary":{"usedPercent":110}}}}`} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(input+"\n"+`{"id":2,"result":{"data":[]}}`))
-		a := s.inspect("target")
+		a := s.limits()
+		a.Listed = s.listed("target")
 		if a.Blocked() || a.Primary != nil || a.Secondary != nil || a.Allowed != nil || a.Listed == nil || *a.Listed {
 			t.Fatal(a)
 		}
 	}
 	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"accountId":"unexpected","ordinaryUsageAllowed":true}}`))
 	s.accountID = "expected"
-	if a := s.inspect("target"); a.Login != account.Mismatch || a.Allowed != nil || !a.Blocked() {
+	if a := s.limits(); a.Login != account.Mismatch || a.Allowed != nil || !a.Blocked() {
 		t.Fatal(a)
 	}
 }
@@ -63,7 +65,7 @@ func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
 		`{"id":1,"error":{"code":-32603,"data":{"httpStatusCode":401}}}`,
 	} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
-		a := s.inspect("test")
+		a := s.limits()
 		if a.Login != account.LoginRequired {
 			t.Fatal(a)
 		}
@@ -72,7 +74,7 @@ func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
 	// Cached identity plus a failed usage request is not authenticated recovery.
 	for _, raw := range []string{`{"id":1,"error":{"message":"unauthorized 401"}}`, `{"id":1,"result":{}}`} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
-		a := s.inspect("test")
+		a := s.limits()
 		if a.Login != account.Unconfirmed || a.Blocked() {
 			t.Fatal("ambiguous probe classified as an auth decision")
 		}
@@ -82,7 +84,7 @@ func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
 		}
 	}
 	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"rateLimits":{}}}`))
-	m.publish(s.inspect("test"), nil)
+	m.publish(s.limits(), nil)
 	if m.AccountStatus().Blocked() {
 		t.Fatal("authenticated recovery not accepted")
 	}
