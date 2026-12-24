@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -24,6 +25,11 @@ type Identity struct {
 	ID       string `json:"id"`
 	Seat     string `json:"seat"`
 	Model    string `json:"model"`
+}
+
+type heartbeat struct {
+	Identity
+	Account *account.Snapshot `json:"account,omitempty"`
 }
 
 type Runner interface {
@@ -57,7 +63,11 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /internal/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(identity)
+		h := heartbeat{Identity: identity}
+		if source, ok := runner.(interface{ AccountStatus() *account.Snapshot }); ok && identity.Provider == "codex" {
+			h.Account = source.AccountStatus()
+		}
+		_ = json.NewEncoder(w).Encode(h)
 	})
 	mux.HandleFunc("POST /internal/run", func(w http.ResponseWriter, r *http.Request) {
 		// A stream reset can free the gateway lease just before the old CLI
@@ -170,25 +180,35 @@ func (c Client) request(ctx context.Context, method, path string, body io.Reader
 }
 
 func (c Client) Healthy(ctx context.Context) bool {
+	_, ok := c.Probe(ctx)
+	return ok
+}
+
+// Probe reports authenticated connectivity independently of account readiness.
+func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	body, err := c.request(ctx, http.MethodGet, "/internal/health", nil)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer body.Close()
-	var id Identity
-	if json.NewDecoder(io.LimitReader(body, 4096)).Decode(&id) != nil {
-		return false
+	var h heartbeat
+	raw, err := io.ReadAll(io.LimitReader(body, 4097))
+	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &h) != nil {
+		return nil, false
 	}
 	// Pre-v0.5 runners could only run Codex.
-	if id.Provider == "" {
-		id.Provider = "codex"
+	if h.Provider == "" {
+		h.Provider = "codex"
 	}
 	if c.Provider == "" {
 		c.Provider = "codex"
 	}
-	return id == c.Identity
+	if h.Identity != c.Identity || (h.Account != nil && (c.Provider != "codex" || !h.Account.Valid())) {
+		return nil, false
+	}
+	return h.Account, true
 }
 
 func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {

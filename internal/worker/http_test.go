@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -313,4 +314,44 @@ func TestUsageForwarding(t *testing.T) {
 			t.Fatal("runner did not stop")
 		}
 	})
+}
+
+type reportingRunner struct {
+	Runner
+	status *account.Snapshot
+}
+
+func (r reportingRunner) AccountStatus() *account.Snapshot { return r.status }
+
+func TestHeartbeatAccountBoundToRunner(t *testing.T) {
+	id := Identity{ID: "pod", Provider: "codex", Seat: "s", Model: "m"}
+	a := &account.Snapshot{Login: account.LoginRequired, CheckedAt: 10}
+	s := httptest.NewServer(Handler(id, "worker-key", reportingRunner{status: a}))
+	defer s.Close()
+	c := Client{Identity: id, Secret: "worker-key", URL: s.URL}
+	if got, ok := c.Probe(t.Context()); !ok || got == nil || !got.Blocked() {
+		t.Fatal("account failure must preserve transport")
+	}
+	c.Model = "wrong"
+	if got, ok := c.Probe(t.Context()); ok || got != nil {
+		t.Fatal("foreign status")
+	}
+	c.Model = id.Model
+	c.Secret = "wrong"
+	if got, ok := c.Probe(t.Context()); ok || got != nil {
+		t.Fatal("unauthenticated status")
+	}
+}
+
+func TestInvalidSnapshotDoesNotReachGateway(t *testing.T) {
+	for _, a := range []string{`{"login":"private-email","checked_at":1}`, `{"login":"verified","checked_at":1,"primary":{"used_percent":-1}}`, `{"login":"verified","checked_at":1,"allowed":false,"limited":false}`} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"id":"pod","seat":"s","model":"m","account":` + a + `}`))
+		}))
+		c := Client{Identity: Identity{ID: "pod", Seat: "s", Model: "m"}, URL: s.URL}
+		if got, ok := c.Probe(t.Context()); ok || got != nil {
+			t.Fatal("untrusted account status")
+		}
+		s.Close()
+	}
 }
