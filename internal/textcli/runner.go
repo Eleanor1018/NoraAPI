@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,7 +72,10 @@ func (r Runner) withSession(model string, f func(session) error) error {
 
 func (r Runner) Verify(ctx context.Context) error {
 	return r.withSession("", func(s session) error {
-		_, _, _, err := r.output(ctx, s.dir, s.env, []string{"--version"})
+		env := slices.DeleteFunc(s.env, func(v string) bool {
+			return strings.HasPrefix(v, "ANTHROPIC_API_KEY=") || strings.HasPrefix(v, "GEMINI_API_KEY=") || strings.HasPrefix(v, "GOOGLE_APPLICATION_CREDENTIALS=")
+		})
+		_, _, _, err := r.output(ctx, s.dir, env, []string{"--version"})
 		if err != nil {
 			return errors.New("cannot run CLI --version")
 		}
@@ -205,6 +209,13 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 		if done || json.Unmarshal(scanner.Bytes(), &msg) != nil {
 			return turn.ErrUnavailable
 		}
+		if msg.Type == "result" {
+			if u := parseResultUsage(provider, msg.Usage, msg.Stats); u != nil {
+				if err := emit(turn.Event{Usage: u}); err != nil {
+					return err
+				}
+			}
+		}
 		if observe != nil && msg.Type != "stream_event" && msg.Type != "message" {
 			if err := observe(scanner.Bytes()); err != nil {
 				return err
@@ -222,11 +233,6 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 		case "tool_use", "tool_result":
 			return turn.ErrUnavailable
 		case "result":
-			if u := parseResultUsage(provider, msg.Usage, msg.Stats); u != nil {
-				if err := emit(turn.Event{Usage: u}); err != nil {
-					return err
-				}
-			}
 			if failed || (provider == "claude" && (msg.Failed == nil || *msg.Failed || msg.Subtype != "success")) || (provider == "gemini" && msg.Status != "success") {
 				return turn.ErrUnavailable
 			}

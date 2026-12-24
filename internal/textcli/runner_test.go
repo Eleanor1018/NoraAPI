@@ -290,3 +290,17 @@ func TestGeminiWarningsAndLocalFailureStats(t *testing.T) {
 		t.Fatal("real zero lost")
 	}
 }
+
+func TestSubscriptionErrorPreservesUsage(t *testing.T) {
+	line := `{"type":"result","status":"error","error":{"type":"TerminalQuotaError"},"stats":{"input_tokens":7,"output_tokens":1,"total_tokens":8}}`
+	total := int64(-1)
+	err := readStream(strings.NewReader(line), "gemini", func(e turn.Event) error {
+		if e.Usage != nil && e.Usage.Total != nil {
+			total = *e.Usage.Total
+		}
+		return nil
+	}, func(line []byte) error { return geminiSignal(line, nil) }, nil)
+	if err != turn.ErrQuota || total != 8 {
+		t.Fatal(err, total)
+	}
+}
