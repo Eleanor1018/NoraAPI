@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { AlertCircle, Check, Clock3 } from 'lucide-react'
+import { AlertCircle } from 'lucide-react'
 import { OperationsSection } from '@/components/OperationsSection'
 import { OverviewSection } from '@/components/OverviewSection'
 import { Button } from '@/components/ui/button'
@@ -7,13 +7,7 @@ import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
 import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import { formatCount } from '@/lib/format'
 import type { MetricsWindow, PanelProps } from '@/lib/metrics'
-import { cn } from '@/lib/utils'
-
-const ranges = [
-  ['15m', '15 分钟'],
-  ['1h', '1 小时'],
-  ['24h', '24 小时'],
-] as const
+import { TimeRangePicker } from './TimeRangePicker'
 
 interface DashboardProps extends Pick<PanelProps, 'status' | 'onNavigate' | 'onInspect'> {
   page: 'overview' | 'operations'
@@ -21,17 +15,6 @@ interface DashboardProps extends Pick<PanelProps, 'status' | 'onNavigate' | 'onI
   setRange: (value: MetricsWindow) => void
   syncedAt: Date | null
   queryMetrics: GatewayConsoleState['queryMetrics']
-}
-
-const time = new Intl.DateTimeFormat('zh-CN', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
-const day = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
-
-function timeRange(since: string, until: string) {
-  const start = new Date(since)
-  const end = new Date(until)
-  const crossesDay = day.format(start) !== day.format(end)
-  const stamp = (date: Date) => (crossesDay ? day.format(date) + ' ' : '') + time.format(date)
-  return stamp(start) + ' – ' + stamp(end)
 }
 
 export default memo(function Dashboard({
@@ -50,33 +33,11 @@ export default memo(function Dashboard({
   return (
     <div className="space-y-4 sm:space-y-5" aria-busy={isLoading}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div
-          role="group"
-          aria-label="统计时段"
-          className="inline-flex rounded-full border bg-card p-1 shadow-control"
-        >
-          {ranges.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={range === value}
-              onClick={() => setRange(value)}
-              className={cn(
-                'flex h-8 min-w-20 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors sm:min-w-24 sm:text-[13px]',
-                range === value
-                  ? 'bg-secondary text-secondary-foreground'
-                  : 'text-muted-foreground hover:bg-muted',
-              )}
-            >
-              {range === value && <Check className="size-3.5" aria-hidden />}
-              {label}
-            </button>
-          ))}
-        </div>
-        {page === 'operations' && minute ? (
+        <TimeRangePicker value={range} snapshot={metrics} onChange={setRange} />
+        {page === 'operations' && minute && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
             <span className="text-muted-foreground" title="按请求结束时间统计">
-              近 60 秒结束
+              {typeof range === 'string' ? '近 60 秒结束' : '结束前 60 秒'}
             </span>
             <span>
               <strong>{formatCount(minute.requests)}</strong> RPM
@@ -85,13 +46,6 @@ export default memo(function Dashboard({
               <strong>{minute.known_usage ? formatCount(minute.total_tokens) : '—'}</strong> TPM
             </span>
           </div>
-        ) : (
-          metrics && (
-            <span className="hidden items-center gap-1.5 text-xs text-muted-foreground tabular-nums @xl/content:flex">
-              <Clock3 className="size-3.5" />
-              {timeRange(metrics.since, metrics.until)}
-            </span>
-          )
         )}
       </div>
       {error && (

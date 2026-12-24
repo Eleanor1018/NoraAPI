@@ -2,7 +2,7 @@ import { DayPicker } from 'react-day-picker'
 import { zhCN } from 'react-day-picker/locale'
 
 const navButton = 'grid size-9 place-items-center rounded-full hover:bg-muted aria-disabled:opacity-40'
-const endpoint = '[&>button]:bg-primary [&>button]:text-primary-foreground [&>button]:font-medium'
+const endpoint = '[&>button]:bg-primary [&>button:hover]:bg-primary [&>button]:text-primary-foreground [&>button]:font-medium'
 
 interface RangeCalendarProps {
   month: Date
@@ -12,7 +12,7 @@ interface RangeCalendarProps {
   onPick: (day: Date) => void
 }
 
-export function RangeCalendar({ month, onMonthChange, from, to, onPick }: RangeCalendarProps) {
+export default function RangeCalendar({ month, onMonthChange, from, to, onPick }: RangeCalendarProps) {
   const singleDay = from.toDateString() === to.toDateString()
   return (
     <DayPicker
@@ -36,7 +36,7 @@ export function RangeCalendar({ month, onMonthChange, from, to, onPick }: RangeC
         root: 'w-full text-sm tabular-nums',
         month: 'relative',
         month_caption: 'flex h-10 items-center',
-        dropdowns: 'flex flex-row-reverse items-center',
+        dropdowns: 'flex items-center',
         dropdown_root: 'relative rounded-full hover:bg-muted focus-within:ring-2 focus-within:ring-ring',
         dropdown: 'absolute inset-0 size-full cursor-pointer opacity-0',
         caption_label: 'flex h-9 items-center gap-1 px-2 font-medium',
@@ -47,6 +47,7 @@ export function RangeCalendar({ month, onMonthChange, from, to, onPick }: RangeC
         month_grid: 'w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-0.5',
         weekday: 'h-8 text-xs font-medium text-muted-foreground',
         day: 'h-9 p-0 text-center',
+        hidden: 'invisible',
         day_button: 'mx-auto grid size-9 place-items-center rounded-full hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring',
         today: '[&>button]:ring-1 [&>button]:ring-inset [&>button]:ring-primary text-primary',
         range_start: singleDay ? endpoint : endpoint + ' bg-linear-to-r from-transparent from-50% to-secondary to-50%',
