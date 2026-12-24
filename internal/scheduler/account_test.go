@@ -55,3 +55,33 @@ func TestRunnerReadinessOverridesAffinity(t *testing.T) {
 		t.Fatal("retained disconnected account")
 	}
 }
+
+func TestBlockedReconnectRejectsQueue(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 1}}, []Worker{{ID: "r", Seat: "s", Model: "m", Provider: "codex"}}, 1, 5*time.Second)
+	p.Observe("r", true)
+	var record telemetry.Record
+	done := make(chan error, 1)
+	err := p.Run(t.Context(), "s", "m", "first", func(id string) error {
+		go func() { done <- p.RunObserved(t.Context(), "s", "m", "second", &record, accept) }()
+		for until := time.Now().Add(time.Second); p.Status().Queued != 1; {
+			if time.Now().After(until) {
+				t.Fatal("request did not queue")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		p.Observe(id, false)
+		return nil
+	})
+	if err != nil || p.Status().Queued != 1 {
+		t.Fatal("probe loss should keep existing queue", err)
+	}
+	p.ObserveRunner("r", &account.Snapshot{Login: account.LoginRequired, CheckedAt: 1}, true)
+	select {
+	case err := <-done:
+		if err != turn.ErrUnavailable || record.Reason != "account_unavailable" {
+			t.Fatal(record, err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked reconnect did not wake queued request")
+	}
+}

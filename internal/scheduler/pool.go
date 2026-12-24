@@ -393,13 +393,14 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 	if !online || w.Provider != "codex" || w.Kind != Runner {
 		a = nil
 	}
+	transition := w.Online != online || w.Account.Blocked() != a.Blocked()
 	w.Online, w.Account = online, a
 	healthy := online && !a.Blocked()
 	if online {
 		now := time.Now().UTC()
 		w.LastSeen = &now
 	}
-	if w.Healthy != healthy {
+	if transition || w.Healthy != healthy {
 		w.Healthy = healthy
 		p.dispatch()
 	}
