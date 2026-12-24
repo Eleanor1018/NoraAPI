@@ -14,7 +14,7 @@ func TestAccountSnapshot(t *testing.T) {
 	var calls bytes.Buffer
 	s := newRPC(&calls, strings.NewReader(`{"id":1,"result":{"account":{"type":"chatgpt","email":"Only@runner.invalid"},"workspaceRouting":{"chatgptAccountId":"private"}}}
 {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":90}}}}
-{"id":2,"result":{"accountId":"private","ordinaryUsageAllowed":false,"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1900000000},"secondary":{"usedPercent":86},"credits":{"balance":"private"}}}}
+{"id":2,"result":{"accountId":"private","ordinaryUsageAllowed":false,"rateLimits":{"planType":"plus","primary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1900000000},"secondary":{"usedPercent":86},"credits":{"balance":"private"}}}}
 {"id":3,"result":{"data":[{"id":"other"}],"nextCursor":"private"}}
 {"id":4,"result":{"data":[{"model":"target"}]}}
 `))
@@ -23,7 +23,7 @@ func TestAccountSnapshot(t *testing.T) {
 	}
 	a := s.limits()
 	a.Listed = s.listed("target")
-	if !a.Valid() || !a.Blocked() || a.Listed == nil || !*a.Listed || *a.Primary.Used != 0 || a.Primary.Minutes != 300 || a.Primary.Reset != 1900000000 || *a.Secondary.Used != 86 {
+	if a.Plan != "plus" || !a.Valid() || !a.Blocked() || a.Listed == nil || !*a.Listed || *a.Primary.Used != 0 || a.Primary.Minutes != 300 || a.Primary.Reset != 1900000000 || *a.Secondary.Used != 86 {
 		t.Fatal(a)
 	}
 	raw, _ := json.Marshal(a)
@@ -115,6 +115,19 @@ func TestConnectionAuthErrors(t *testing.T) {
 			if unauthorized(info) != (code == 401) {
 				t.Fatalf("%s status %d", kind, code)
 			}
+		}
+	}
+}
+
+func TestCodexPlanWhitelist(t *testing.T) {
+	for _, name := range []string{"pro", "person@invalid.example"} {
+		s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"account":{"email":"owner","type":"chatgpt","planType":"`+name+`"}}}
+{"id":2,"result":{"rateLimits":{"planType":"sensitive"}}}`))
+		if err := s.verifyAccount("owner"); err != nil {
+			t.Fatal(err)
+		}
+		if a := s.limits(); a.Plan != account.Plan(name) || !a.Valid() {
+			t.Fatalf("unexpected plan %q", a.Plan)
 		}
 	}
 }

@@ -151,6 +151,7 @@ func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, e
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
+	plan      string
 	accountID string // Local comparison only. Never leave the Runner.
 	write     *json.Encoder
 	scan      *bufio.Scanner

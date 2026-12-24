@@ -16,7 +16,7 @@ var (
 
 func (s *rpc) verifyAccount(expected string) error {
 	var auth struct {
-		Account          *struct{ Type, Email string }
+		Account          *struct{ Type, Email, PlanType string }
 		WorkspaceRouting struct{ ChatGPTAccountID string }
 	}
 	if err := s.call("account/read", object{"refreshToken": false}, &auth); err != nil {
@@ -28,6 +28,7 @@ func (s *rpc) verifyAccount(expected string) error {
 	if expected == "" || !strings.EqualFold(auth.Account.Email, expected) {
 		return errMismatch
 	}
+	s.plan = account.Plan(auth.Account.PlanType)
 	s.accountID = auth.WorkspaceRouting.ChatGPTAccountID
 	return nil
 }
@@ -52,7 +53,10 @@ func (s *rpc) limits() account.Snapshot {
 	var limits struct {
 		AccountID            string
 		OrdinaryUsageAllowed *bool
-		RateLimits           *struct{ Primary, Secondary rateWindow }
+		RateLimits           *struct {
+			Primary, Secondary rateWindow
+			PlanType           string
+		}
 	}
 	err := s.call("account/rateLimits/read", object{"excludeResetCreditDetails": true}, &limits)
 	if errors.Is(err, errLogin) {
@@ -68,6 +72,10 @@ func (s *rpc) limits() account.Snapshot {
 		out.Limited = out.Allowed != nil && !*out.Allowed
 		if limits.RateLimits != nil {
 			out.Login = account.Verified
+			out.Plan = account.Plan(limits.RateLimits.PlanType)
+			if out.Plan == "" {
+				out.Plan = s.plan
+			}
 			out.Primary = limits.RateLimits.Primary.sanitized()
 			out.Secondary = limits.RateLimits.Secondary.sanitized()
 		} else if !out.Limited {
