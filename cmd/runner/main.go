@@ -59,6 +59,9 @@ func run() {
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = cli.Verify(startup)
+	if c, ok := cli.(codex.Runner); ok && *verify && err == nil {
+		err = c.CheckLogin(startup)
+	}
 	cancel()
 	if err != nil {
 		log.Fatal(*provider, " CLI setup failed: ", err)

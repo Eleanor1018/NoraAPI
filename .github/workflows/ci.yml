@@ -111,6 +111,10 @@ jobs:
             codex app-server generate-json-schema --experimental --out /tmp/schema
             grep -q isolatedDynamicTools /tmp/schema/v2/ThreadStartParams.json
             test -f /tmp/schema/v2/ThreadInjectItemsParams.json
+            grep -q ordinaryUsageAllowed /tmp/schema/v2/GetAccountRateLimitsResponse.json
+            grep -q excludeResetCreditDetails /tmp/schema/v2/NullableGetAccountRateLimitsParams.json
+            grep -q workspaceRouting /tmp/schema/v2/GetAccountResponse.json
+            grep -q unauthorized /tmp/schema/v2/TurnCompletedNotification.json
           '
       - name: Run the gateway without a CLI or live credentials
         run: |

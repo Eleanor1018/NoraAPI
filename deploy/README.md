@@ -63,7 +63,7 @@ bin/nora-runner -verify
 bin/nora-runner -connect http://127.0.0.1:8080
 ```
 
-无桌面服务器可用 `codex -c 'cli_auth_credentials_store="file"' login --device-auth`。异机回连改用网关 HTTPS 根地址。等待后台显示实例健康。可在启动常驻 Runner 前执行一次真实验收，脚本会签发临时平台 Key、重启临时 SQLite 网关、通过客户端本地工具读取随机标记并核对最终回答。它会消耗真实模型额度。
+Codex 的 `-verify` 会通过官方 CLI 检查账号并查询默认限额窗口，不生成内容。网络不可用或未取到有效快照时检查不通过，先核对网络和 CLI 版本。账号额度耗尽本身不要求重新登录。无桌面服务器可用 `codex -c 'cli_auth_credentials_store="file"' login --device-auth`。异机回连改用网关 HTTPS 根地址。等待后台显示实例健康。可在启动常驻 Runner 前执行一次真实验收，脚本会签发临时平台 Key、重启临时 SQLite 网关、通过客户端本地工具读取随机标记并核对最终回答。它会消耗真实模型额度。
 
 ```sh
 NORA_LIVE_TEST=1 go test -count=1 -v -run '^TestLiveCLI$' ./internal/codex
