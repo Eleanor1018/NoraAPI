@@ -327,6 +327,22 @@ function formatHttpErrorMessage(status: number, serverMessage: string | null): s
   return `请求失败（HTTP ${status}）${detail}`
 }
 
+async function checkAdminResponse(response: Response): Promise<void> {
+  if (response.ok) return
+  const { status } = response
+  // An expired session must not wait for a proxy to finish its error body.
+  if (status === 401) {
+    void response.body?.cancel().catch(() => {})
+    throw new ApiError(formatHttpErrorMessage(status, null), { status, kind: 'auth' })
+  }
+  const serverMessage = await extractServerErrorMessage(response)
+  throw new ApiError(formatHttpErrorMessage(status, serverMessage), {
+    status,
+    kind: 'http',
+    serverMessage,
+  })
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
@@ -445,17 +461,11 @@ export async function fetchAdminJson(
       headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
       signal: combined,
     })
-    if (!response.ok) {
-      const serverMessage = await extractServerErrorMessage(response)
-      throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-        status: response.status,
-        kind: response.status === 401 ? 'auth' : 'http',
-        serverMessage,
-      })
-    }
+    await checkAdminResponse(response)
     return await response.json()
   } catch (error) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (error instanceof ApiError && error.kind === 'auth') throw error
     if (deadline.aborted) throw new ApiError('连接超时', { kind: 'timeout' })
     if (error instanceof ApiError) throw error
     if (error instanceof SyntaxError) throw new ApiError('响应数据无效', { kind: 'parse' })
@@ -486,16 +496,7 @@ export async function setWorkerDrain(
     signal,
   )
 
-  if (response.status === 204 || response.ok) {
-    return
-  }
-
-  const serverMessage = await extractServerErrorMessage(response)
-  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-    status: response.status,
-    kind: response.status === 401 ? 'auth' : 'http',
-    serverMessage,
-  })
+  await checkAdminResponse(response)
 }
 
 export async function activateWorker(
@@ -518,16 +519,7 @@ export async function activateWorker(
     signal,
   )
 
-  if (response.status === 204 || response.ok) {
-    return
-  }
-
-  const serverMessage = await extractServerErrorMessage(response)
-  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-    status: response.status,
-    kind: response.status === 401 ? 'auth' : 'http',
-    serverMessage,
-  })
+  await checkAdminResponse(response)
 }
 
 export async function resumeSeat(token: string, id: string, signal: AbortSignal) {
@@ -543,14 +535,7 @@ export async function resumeSeat(token: string, id: string, signal: AbortSignal)
     },
     signal,
   )
-  if (!response.ok) {
-    const serverMessage = await extractServerErrorMessage(response)
-    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-      status: response.status,
-      kind: response.status === 401 ? 'auth' : 'http',
-      serverMessage,
-    })
-  }
+  await checkAdminResponse(response)
 }
 
 export async function createSeat(
@@ -576,16 +561,7 @@ export async function createSeat(
     signal,
   )
 
-  if (response.status === 201 || response.status === 204 || response.ok) {
-    return
-  }
-
-  const serverMessage = await extractServerErrorMessage(response)
-  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-    status: response.status,
-    kind: response.status === 401 ? 'auth' : 'http',
-    serverMessage,
-  })
+  await checkAdminResponse(response)
 }
 
 export async function createApiKey(
@@ -611,14 +587,7 @@ export async function createApiKey(
     signal,
   )
 
-  if (!response.ok) {
-    const serverMessage = await extractServerErrorMessage(response)
-    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-      status: response.status,
-      kind: response.status === 401 ? 'auth' : 'http',
-      serverMessage,
-    })
-  }
+  await checkAdminResponse(response)
 
   let data: unknown
   try {
@@ -663,16 +632,7 @@ export async function revokeApiKey(
     signal,
   )
 
-  if (response.status === 204 || response.ok) {
-    return
-  }
-
-  const serverMessage = await extractServerErrorMessage(response)
-  throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-    status: response.status,
-    kind: response.status === 401 ? 'auth' : 'http',
-    serverMessage,
-  })
+  await checkAdminResponse(response)
 }
 
 export async function createBackend(
@@ -723,14 +683,7 @@ export async function createBackend(
     signal,
   )
 
-  if (!response.ok) {
-    const serverMessage = await extractServerErrorMessage(response)
-    throw new ApiError(formatHttpErrorMessage(response.status, serverMessage), {
-      status: response.status,
-      kind: response.status === 401 ? 'auth' : 'http',
-      serverMessage,
-    })
-  }
+  await checkAdminResponse(response)
 
   try {
     const data: unknown = await response.json()

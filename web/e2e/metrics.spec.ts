@@ -125,3 +125,27 @@ test('expired metrics session returns to sign-in', async ({ page }) => {
   await expect(page.getByPlaceholder('运维令牌')).toHaveValue('')
   await expect(page.getByLabel('网关概览')).toHaveCount(0)
 })
+
+test('a 401 with a stalled body signs out immediately and preserves the operations route', async ({ page }) => {
+  await connect(page)
+  await page.getByRole('button', { name: '运维监控', exact: true }).click()
+  await expect(page.getByText('RPM', { exact: false })).toBeVisible()
+  await page.evaluate(() => {
+    // Headers arrive, then the proxy never finishes its error page.
+    const original = window.fetch
+    window.fetch = async (input, init) => {
+      if (!String(input).startsWith('/admin/api/metrics?')) return original(input, init)
+      window.fetch = original
+      return new Response(new ReadableStream(), { status: 401 })
+    }
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByText('登录已过期')).toBeVisible()
+  await expect(page.getByRole('table', { name: '延迟分布' })).toHaveCount(0)
+  const input = page.getByPlaceholder('运维令牌')
+  await expect(input).toHaveValue('')
+  await input.fill(token!)
+  await page.getByRole('button', { name: '连接控制台' }).click()
+  await expect(page).toHaveURL(/#\/operations$/)
+  await expect(page.getByText('RPM', { exact: false })).toBeVisible()
+})
