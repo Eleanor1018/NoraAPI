@@ -325,3 +325,18 @@ test('a stalled write releases the mutation lock and a subsequent 401 ends the s
   await expect(page.getByText('登录已过期')).toBeVisible()
   await expect(page.getByPlaceholder('运维令牌')).toHaveValue('')
 })
+
+test('a stale console entry chunk offers a manual refresh after sign-in', async ({ page }) => {
+  const chunk = '**/assets/ConsoleShell-*.js'
+  await page.route(chunk, (route) => route.fulfill({ status: 404 }))
+  await connect(page)
+  const failure = page.getByRole('alert')
+  await expect(failure).toContainText('控制台加载失败')
+  await page.unroute(chunk)
+  await failure.getByRole('button', { name: '刷新页面' }).click()
+  const input = page.getByPlaceholder('运维令牌')
+  await expect(input).toHaveValue('')
+  await input.fill(token!)
+  await page.getByRole('button', { name: '连接控制台' }).click()
+  await expect(page.getByLabel('网关概览')).toBeVisible()
+})

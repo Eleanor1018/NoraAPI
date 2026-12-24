@@ -10,7 +10,7 @@ import { WorkerDetailSheet } from '@/components/WorkerDetailSheet'
 import { WorkersSection } from '@/components/WorkersSection'
 import { AppSidebar, type ConsoleRoute } from '@/components/layout/app-sidebar'
 import { Main } from '@/components/layout/main'
-import { DashboardBoundary } from '@/components/metrics/DashboardBoundary'
+import { LoadBoundary } from '@/components/LoadBoundary'
 import { RequestsSection } from '@/components/requests/RequestsSection'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -301,7 +301,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
             ))}
 
             {(route === 'overview' || route === 'operations') && (
-              <DashboardBoundary resetKey={route}>
+              <LoadBoundary title="看板加载失败" resetKey={route}>
                 <Suspense fallback={<div role="status" aria-label="加载统计" className="h-36 animate-pulse rounded-3xl bg-muted" />}>
                   <Dashboard
                     page={route}
@@ -314,7 +314,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                     onInspect={setInspectedWorkerId}
                   />
                 </Suspense>
-              </DashboardBoundary>
+              </LoadBoundary>
             )}
             {route === 'workers' && (
               <WorkersSection
