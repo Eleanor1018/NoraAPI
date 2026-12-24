@@ -1,5 +1,7 @@
 # 部署与运维
 
+**升级顺序**　先升级 Gateway，再逐个排空并更新 Runner。新网关兼容仅上报身份的旧实例。过渡版本 `49283f9` 无法识别新版 Runner 的 `unconfirmed` 状态，会将该实例标为离线。
+
 先选一种运行方式。在仓库根目录执行示例。所有清单均使用环境变量名称引用凭据，客户端使用平台 Key、对应协议的网关地址和公开模型名。示例模型用于演示，请按客户端支持的模型和实际授权调整。
 
 | 使用场景 | 启动组件 | 清单 |
@@ -248,7 +250,7 @@ Runner 核对专用目录的访问控制和独占锁。它使用 [Windows Job Ob
 | nora-gateway-keys | NORA_ADMIN_KEY、NORA_CLIENT_KEY、NORA_WORKER_KEY |
 | nora-codex-0 | NORA_ACCOUNT_EMAIL、NORA_WORKER_KEY |
 
-3. 执行 `kubectl -n nora apply -f deploy/kubernetes.yaml`。示例假定命名空间名为 nora。首次启动时 init 容器等待登录。由席位所有者运行 `kubectl -n nora exec -it deploy/codex-0 -c login -- codex -c 'cli_auth_credentials_store="file"' login --device-auth`，按照官方 CLI 提示完成登录。验证通过后 Runner 自动启动。已有有效登录时不需要重复操作。
+3. 执行 `kubectl -n nora apply -f deploy/kubernetes.yaml`。示例假定命名空间名为 nora。首次启动时 init 容器等待登录。由席位所有者运行 `kubectl -n nora exec -it deploy/codex-0 -c login -- codex -c 'cli_auth_credentials_store="file"' login --device-auth`，按照官方 CLI 提示完成登录。验证通过后 Runner 自动启动。已有有效登录时不需要重复操作。若上游额度接口故障，初始化容器会继续等待，每 10 秒重试。先检查网络及上游服务，恢复后会自动继续。
 4. 使用 `kubectl -n nora port-forward svc/nora-gateway 8080:8080` 在本机检查管理台。确认账号、上游权限、实际用量归属、工具审批、取消与限额后再开放访问。
 
 Kubernetes 管理每个 Pod 的节点放置。网关无需 Kubernetes API 权限。每增加一个实例，分别创建独立的 Deployment、Service、PVC 和 Worker 密钥，更新清单并重新启动网关。属于同一席位的多个实例必须指向同一 seat，使用各自独立登录的 CLI 环境。新增席位时分配独立的平台 Key。请勿增加 gateway 或单个 worker Deployment 的 replicas，当前没有跨网关的全局租约。Recreate 更新期间存在服务中断，先排空、等待在途任务完成再发布。
