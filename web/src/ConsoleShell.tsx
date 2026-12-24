@@ -235,7 +235,6 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           seatCount={status.seats.length}
           keyCount={activeKeyCount}
           pausedSeatCount={pausedSeats.length}
-          uptimeSeconds={status.uptime_seconds}
         />
 
         <SidebarInset className="min-w-0 bg-background @container/content">

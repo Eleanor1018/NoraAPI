@@ -31,25 +31,6 @@ export function formatCount(value: number): string {
   return numberFormatter.format(Math.max(0, Math.trunc(value)))
 }
 
-export function formatUptime(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0))
-  const days = Math.floor(safe / 86400)
-  const hours = Math.floor((safe % 86400) / 3600)
-  const minutes = Math.floor((safe % 3600) / 60)
-  const seconds = safe % 60
-
-  if (days > 0) {
-    return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`
-  }
-  if (hours > 0) {
-    return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`
-  }
-  if (minutes > 0) {
-    return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`
-  }
-  return `${seconds} 秒`
-}
-
 export function formatRelativeTime(iso: string | null, nowMs: number = Date.now()): string {
   if (!iso) return '尚无心跳'
   const parsed = Date.parse(iso)

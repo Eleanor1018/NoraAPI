@@ -1,9 +1,8 @@
-import { Activity, BadgeCheck, Clock, KeyRound, Layers, LayoutDashboard, ScrollText, Server } from 'lucide-react'
+import { Activity, BadgeCheck, KeyRound, Layers, LayoutDashboard, ScrollText, Server } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarHeader,
   SidebarMenu,
@@ -11,8 +10,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { formatCount, formatUptime } from '@/lib/format'
+import { formatCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type ConsoleRoute = 'overview' | 'operations' | 'workers' | 'accounts' | 'seats' | 'keys' | 'requests'
@@ -24,7 +22,6 @@ interface AppSidebarProps {
   seatCount: number
   keyCount: number
   pausedSeatCount: number
-  uptimeSeconds: number
 }
 
 export function AppSidebar({
@@ -34,9 +31,8 @@ export function AppSidebar({
   seatCount,
   keyCount,
   pausedSeatCount,
-  uptimeSeconds,
 }: AppSidebarProps) {
-  const { isMobile, setOpenMobile, state } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
 
   const handleSelect = (route: ConsoleRoute) => {
     onNavigate(route)
@@ -92,8 +88,6 @@ export function AppSidebar({
       icon: ScrollText,
     },
   ]
-
-  const uptimeText = `运行 ${formatUptime(uptimeSeconds)}`
 
   return (
     <Sidebar collapsible="icon">
@@ -168,25 +162,6 @@ export function AppSidebar({
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
-
-      <SidebarFooter className="border-t border-sidebar-border/75">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div
-              title={uptimeText}
-              className="flex h-9 items-center gap-2 rounded-full px-3 text-xs text-muted-foreground transition-colors group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-            >
-              <Clock className="size-3.5 shrink-0 text-primary/70" />
-              <span className="truncate tabular-nums group-data-[collapsible=icon]:sr-only">
-                {uptimeText}
-              </span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent side="right" align="center" hidden={state !== 'collapsed' || isMobile}>
-            {uptimeText}
-          </TooltipContent>
-        </Tooltip>
-      </SidebarFooter>
     </Sidebar>
   )
 }
