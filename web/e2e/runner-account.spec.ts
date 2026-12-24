@@ -93,7 +93,7 @@ for (const width of [1440, 390]) {
         { ...base, id: 'codex-one', provider: 'codex', account: { ...verified, plan: 'plus' } },
         {
           ...base, id: 'claude-one', provider: 'claude', auth_mode: 'subscription',
-          account: { ...verified, plan: 'max', primary: { minutes: 300, used_percent: 41, resets_at: now + 600 } },
+          account: { ...verified, plan: 'max', primary: { minutes: 300, used_percent: 41, observed_at: now - 90, resets_at: now + 600 } },
         },
         {
           ...base, id: 'gemini-one', provider: 'gemini', auth_mode: 'subscription', healthy: false,
@@ -102,6 +102,12 @@ for (const width of [1440, 390]) {
         { ...base, id: 'paid', provider: 'gemini', auth_mode: 'api_key', account: verified },
         { ...base, id: 'legacy', provider: 'claude', account: verified },
       ]
+      if (!paused) {
+        data.workers.push({
+          ...base, id: 'claude-rejected', provider: 'claude', auth_mode: 'subscription', healthy: false,
+          account: { checked_at: now, login: 'login_required', restart_required: true },
+        })
+      }
       await route.fulfill({ response, json: data })
     })
     await page.route('**/admin/api/seats/*/resume*', async (route) => {
@@ -119,6 +125,7 @@ for (const width of [1440, 390]) {
     const gemini = list.getByRole('article', { name: 'gemini-one' })
     await expect(claude).toContainText('Max')
     await expect(claude).toContainText('已用 41%')
+    await expect(claude).toContainText('上报')
     await expect(gemini).toContainText('账号不符')
     await expect(list.getByRole('article', { name: 'codex-one' })).toContainText('Plus')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -130,6 +137,7 @@ for (const width of [1440, 390]) {
     await resume.click()
     await expect(resume).toHaveCount(0)
     expect(paused).toBe(false)
+    await expect(list.getByRole('article', { name: 'claude-rejected' })).toContainText('重新登录后重启实例')
     const search = page.getByLabel('搜索订阅实例')
     await search.fill('max')
     await expect(list.getByRole('article')).toHaveCount(1)
