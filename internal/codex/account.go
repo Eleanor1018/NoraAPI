@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"time"
@@ -108,21 +107,4 @@ func (s *rpc) listed(model string) *bool {
 		params["cursor"] = page.NextCursor
 	}
 	return nil
-}
-
-// CheckLogin is the explicit deployment check used by the login init container.
-// Normal service startup performs this check as part of the first observation.
-func (r Runner) CheckLogin(ctx context.Context) error {
-	return r.withServer(ctx, func(s *rpc) error {
-		switch s.limits().Login {
-		case account.Verified:
-			return nil // Exhaustion does not invalidate a login.
-		case account.LoginRequired:
-			return errLogin
-		case account.Mismatch:
-			return errMismatch
-		default:
-			return errors.New("could not confirm codex login")
-		}
-	})
 }

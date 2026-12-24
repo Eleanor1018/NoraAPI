@@ -8,9 +8,12 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/codex"
 	"github.com/Eleanor1018/NoraAPI/internal/serve"
 	"github.com/Eleanor1018/NoraAPI/internal/textcli"
@@ -20,37 +23,52 @@ import (
 
 type verifiedRunner interface {
 	worker.Runner
+	account.Provider
 	Verify(context.Context) error
 }
 
-func selectCLI(provider string) (verifiedRunner, error) {
-	switch provider {
-	case "codex":
-		email := os.Getenv("NORA_ACCOUNT_EMAIL")
-		if email == "" {
-			return nil, errors.New("codex requires the expected NORA_ACCOUNT_EMAIL and a dedicated CODEX_HOME")
-		}
-		return codex.Runner{Binary: "codex", Account: email}, nil
-	case "claude":
-		return textcli.Runner{Provider: provider, Binary: "claude", Key: os.Getenv("ANTHROPIC_API_KEY")}, nil
-	case "gemini":
-		return textcli.Runner{Provider: provider, Binary: "gemini", Key: os.Getenv("GEMINI_API_KEY")}, nil
-	default:
-		return nil, errors.New("unsupported CLI, choose codex, claude or gemini")
+func selectCLI(provider, mode string) (verifiedRunner, error) {
+	email := strings.TrimSpace(os.Getenv("NORA_ACCOUNT_EMAIL"))
+	if mode == "" || mode != account.Mode(provider, mode) {
+		return nil, errors.New("unsupported CLI or NORA_AUTH_MODE")
 	}
+	if mode == account.Subscription && email == "" {
+		return nil, errors.New("subscription requires NORA_ACCOUNT_EMAIL")
+	}
+	if provider == "codex" {
+		return codex.Runner{Binary: "codex", Account: email}, nil
+	}
+	keyName := "ANTHROPIC_API_KEY"
+	if provider == "gemini" {
+		keyName = "GEMINI_API_KEY"
+	}
+	key, home := os.Getenv(keyName), os.Getenv("NORA_CLI_HOME")
+	cli := textcli.Runner{Provider: provider, Binary: provider}
+	if mode == account.Subscription {
+		if key != "" || !filepath.IsAbs(home) {
+			return nil, errors.New("subscription requires an absolute NORA_CLI_HOME and no provider API key")
+		}
+		cli.Home, cli.Account = filepath.Clean(home), email
+	} else {
+		if home != "" || key == "" {
+			return nil, errors.New("api_key requires " + keyName + " and no NORA_CLI_HOME")
+		}
+		cli.Key = key
+	}
+	return cli, nil
 }
 
 func run() {
 	provider := flag.String("provider", "codex", "CLI to run: codex, claude or gemini")
 	addr := flag.String("listen", "127.0.0.1:8090", "private HTTP listen address")
 	connect := flag.String("connect", "", "gateway origin for outbound-only operation")
-	verify := flag.Bool("verify", false, "check CLI setup and, for Codex, account identity, then exit")
+	verify := flag.Bool("verify", false, "check CLI setup and subscription identity, then exit")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	id := worker.Identity{Provider: *provider, ID: os.Getenv("NORA_WORKER_ID"), Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL")}
+	id := worker.Identity{AuthMode: account.Mode(*provider, os.Getenv("NORA_AUTH_MODE")), Provider: *provider, ID: os.Getenv("NORA_WORKER_ID"), Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL")}
 	secret := os.Getenv("NORA_WORKER_KEY")
-	cli, err := selectCLI(*provider)
+	cli, err := selectCLI(*provider, id.AuthMode)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -59,8 +77,12 @@ func run() {
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = cli.Verify(startup)
-	if c, ok := cli.(codex.Runner); ok && *verify && err == nil {
-		err = c.CheckLogin(startup)
+	if *verify && err == nil && id.AuthMode == account.Subscription {
+		var a account.Snapshot
+		a, err = cli.Probe(startup, id.Model, func(account.Snapshot) {})
+		if err == nil && a.Login != account.Verified {
+			err = errors.New("could not verify the subscription login")
+		}
 	}
 	cancel()
 	if err != nil {
@@ -74,10 +96,10 @@ func run() {
 	}
 }
 
-func serveRunner(ctx context.Context, cli worker.Runner, id worker.Identity, secret, connect, addr string) error {
-	executor := cli
-	if c, ok := cli.(codex.Runner); ok {
-		monitor := c.Monitor(ctx, id.Model)
+func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, secret, connect, addr string) error {
+	var executor worker.Runner = cli
+	if id.AuthMode == account.Subscription {
+		monitor := account.Monitor(ctx, cli, id.Model, account.RefreshInterval)
 		defer monitor.Close()
 		executor = monitor
 	}
