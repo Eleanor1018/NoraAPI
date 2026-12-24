@@ -110,10 +110,6 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 			lastMinute.add(r)
 		}
 		byModelAcc.add(r)
-		durations = append(durations, r.DurationMS)
-		if r.FirstMS != nil {
-			firsts = append(firsts, *r.FirstMS)
-		}
 		if r.Backend != "" {
 			queues = append(queues, r.QueueMS)
 			if r.Affinity {
@@ -132,8 +128,13 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		idx := r.StartedAt.Sub(since) / width
 		b := &bucketAccs[idx]
 		b.acc.add(r)
-		b.durations = append(b.durations, r.DurationMS)
+		// A quick rejection should not make a slow upstream look healthy.
+		if r.Backend != "" && r.Outcome != Rejected {
+			durations = append(durations, r.DurationMS)
+			b.durations = append(b.durations, r.DurationMS)
+		}
 		if r.FirstMS != nil {
+			firsts = append(firsts, *r.FirstMS)
 			b.firsts = append(b.firsts, *r.FirstMS)
 		}
 	}

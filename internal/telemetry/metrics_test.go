@@ -123,3 +123,29 @@ func TestMetricsThroughputAcrossWindows(t *testing.T) {
 		}
 	}
 }
+
+// Admission failures belong in traffic and outcome counts, not execution latency.
+func TestMetricsDispatchedLatency(t *testing.T) {
+	end := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	start := end.Add(-time.Minute)
+	h := NewHistory(110)
+	for range 95 {
+		h.Add(Record{StartedAt: start, Outcome: Rejected, Reason: "queue_full"})
+	}
+	h.Add(Record{StartedAt: start, Outcome: Rejected, Backend: "api", DurationMS: 8000})
+	h.Add(Record{StartedAt: start, Outcome: Cancelled, DurationMS: 9000})
+	m := h.Metrics(end, time.Hour)
+	if m.Duration.Samples != 0 || m.Duration.P95MS != nil || m.Buckets[29].P95MS != nil {
+		t.Fatal("a rejected or undispatched request contributed latency")
+	}
+	for _, outcome := range []string{Completed, Failed, Cancelled, Incomplete, Completed} {
+		h.Add(Record{StartedAt: start, Outcome: outcome, Backend: "api", DurationMS: 5500})
+	}
+	m = h.Metrics(end, time.Hour)
+	if m.Duration.Samples != 5 || *m.Duration.P50MS != 5500 || *m.Duration.P95MS != 5500 || *m.Buckets[29].P95MS != 5500 {
+		t.Fatalf("unexpected execution latency: %+v", m.Duration)
+	}
+	if m.Summary.Requests != 102 || m.Buckets[29].Rejected != 96 || m.Dispatched != 6 || m.Queue.Samples != 6 {
+		t.Fatal("latency filtering changed traffic or queue samples")
+	}
+}
