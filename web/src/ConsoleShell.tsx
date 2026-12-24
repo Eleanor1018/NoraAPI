@@ -10,6 +10,7 @@ import { WorkerDetailSheet } from '@/components/WorkerDetailSheet'
 import { WorkersSection } from '@/components/WorkersSection'
 import { AppSidebar, type ConsoleRoute } from '@/components/layout/app-sidebar'
 import { Main } from '@/components/layout/main'
+import { DashboardBoundary } from '@/components/metrics/DashboardBoundary'
 import { RequestsSection } from '@/components/requests/RequestsSection'
 import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -300,18 +301,20 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
             ))}
 
             {(route === 'overview' || route === 'operations') && (
-              <Suspense fallback={<div role="status" aria-label="加载统计" className="h-36 animate-pulse rounded-3xl bg-muted" />}>
-                <Dashboard
-                  page={route}
-                  range={metricsRange}
-                  setRange={setMetricsRange}
-                  status={status}
-                  syncedAt={gateway.lastSyncedAt}
-                  queryMetrics={gateway.queryMetrics}
-                  onNavigate={fromDashboard}
-                  onInspect={setInspectedWorkerId}
-                />
-              </Suspense>
+              <DashboardBoundary resetKey={route}>
+                <Suspense fallback={<div role="status" aria-label="加载统计" className="h-36 animate-pulse rounded-3xl bg-muted" />}>
+                  <Dashboard
+                    page={route}
+                    range={metricsRange}
+                    setRange={setMetricsRange}
+                    status={status}
+                    syncedAt={gateway.lastSyncedAt}
+                    queryMetrics={gateway.queryMetrics}
+                    onNavigate={fromDashboard}
+                    onInspect={setInspectedWorkerId}
+                  />
+                </Suspense>
+              </DashboardBoundary>
             )}
             {route === 'workers' && (
               <WorkersSection

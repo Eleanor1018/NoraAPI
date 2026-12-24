@@ -227,3 +227,30 @@ test('rounded proportions cannot claim a perfect or empty result', () => {
   expect(formatRate(0.1)).toBe('0.1%')
   expect(formatRate(58.43)).toBe('58.4%')
 })
+
+test('a missing dashboard bundle leaves the console navigation and session intact', async ({ page }) => {
+  let blocked = false
+  await page.route('**/assets/Dashboard-*.js', (route) => {
+    blocked = true
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/admin/#/requests')
+  await page.getByPlaceholder('运维令牌').fill(token!)
+  await page.getByRole('button', { name: '连接控制台' }).click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('概览').click()
+  const error = page.getByRole('alert')
+  await expect(error).toBeVisible()
+  expect(blocked).toBe(true)
+  await expect(error.getByRole('button')).toBeVisible()
+  await button('使用日志').click()
+  await expect(page.getByLabel('时间筛选')).toBeVisible()
+  await expect(page.getByPlaceholder('运维令牌')).toHaveCount(0)
+  await page.unroute('**/assets/Dashboard-*.js')
+  await button('运维监控').click()
+  await error.getByRole('button').click()
+  await expect(page.getByPlaceholder('运维令牌')).toBeVisible()
+  await page.getByPlaceholder('运维令牌').fill(token!)
+  await button('连接控制台').click()
+  await expect(page.getByRole('table', { name: '延迟分布' })).toBeVisible()
+})
