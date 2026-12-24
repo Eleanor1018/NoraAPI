@@ -347,7 +347,7 @@ func isASCIIAlphaNum(b byte) bool {
 func mapStatusError(resp *http.Response) error {
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return turn.ErrInvalid
+		return turn.ErrUpstreamInvalid
 	case http.StatusTooManyRequests:
 		delay := time.Second
 		v := resp.Header.Get("Retry-After")

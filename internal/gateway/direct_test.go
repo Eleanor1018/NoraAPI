@@ -160,3 +160,44 @@ func TestDirectStreamAbortsOnTruncation(t *testing.T) {
 		t.Fatal("lease not released")
 	}
 }
+
+func TestDirectInvalidRequestAttribution(t *testing.T) {
+	tokens(t)
+	t.Setenv("UPSTREAM", "vendor-test")
+	const detail = "private-vendor-diagnostic"
+	for _, status := range []int{400, 422} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			var hits atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				http.Error(w, detail, status)
+			}))
+			defer up.Close()
+			g, err := Load(strings.NewReader(fmt.Sprintf(apiOnly, up.URL)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := g.Handler(nil)
+			local := call(h, "POST", "/v1/responses", "KEY", `{"model":"paid","background":true}`)
+			vendor := call(h, "POST", "/v1/responses", "KEY", `{"model":"paid","input":"hi"}`)
+			if hits.Load() != 1 || local.Code != 400 || vendor.Code != 400 || local.Body.String() != vendor.Body.String() || strings.Contains(vendor.Body.String(), detail) {
+				t.Fatalf("public error changed: local=%d upstream=%d hits=%d", local.Code, vendor.Code, hits.Load())
+			}
+			log := requestLog(t, h, "", detail, os.Getenv("UPSTREAM"))
+			if len(log.Items) != 2 {
+				t.Fatalf("unexpected record count %d", len(log.Items))
+			}
+			failed, rejected := log.Items[0], log.Items[1]
+			if failed.Backend != "direct" || failed.Outcome != "failed" || failed.Reason != "upstream_invalid_request" || failed.Transport != "error" {
+				t.Fatalf("incorrect upstream attribution: %+v", failed)
+			}
+			if rejected.Backend != "" || rejected.Outcome != "rejected" || rejected.Reason != "invalid_request" {
+				t.Fatalf("incorrect local attribution: %+v", rejected)
+			}
+			m := readMetrics(t, h, "", detail)
+			if m.Summary.Failed != 1 || m.Summary.Rejected != 1 || m.Dispatched != 1 || m.Duration.Samples != 1 || len(m.Reasons) != 2 {
+				t.Fatalf("unexpected attribution: %+v", m.Reasons)
+			}
+		})
+	}
+}

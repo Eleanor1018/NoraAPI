@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -54,6 +55,10 @@ var (
 
 // ErrQuota pauses all replicas for a seat until explicit operator recovery.
 var ErrQuota = errors.New("seat quota exhausted")
+
+// ErrUpstreamInvalid marks a direct vendor 400/422 rejection while matching
+// ErrInvalid for callers preserving public invalid-request responses.
+var ErrUpstreamInvalid = fmt.Errorf("upstream invalid request: %w", ErrInvalid)
 
 // RateLimit carries a vendor cooldown without exposing private HTTP headers.
 type RateLimit struct{ After time.Duration }

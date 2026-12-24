@@ -1078,6 +1078,10 @@ func TestForwardStatusMappingAndNoLeak(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("status %d: err = %v, want %v", tc.status, err, tc.want)
 		}
+		wantUpstreamInvalid := tc.status == http.StatusBadRequest || tc.status == http.StatusUnprocessableEntity
+		if errors.Is(err, turn.ErrUpstreamInvalid) != wantUpstreamInvalid {
+			t.Errorf("status %d: ErrUpstreamInvalid = %v, want %v (err=%v)", tc.status, errors.Is(err, turn.ErrUpstreamInvalid), wantUpstreamInvalid, err)
+		}
 		if hits.Load() != 1 {
 			t.Errorf("status %d: hits = %d, want 1 (no retries)", tc.status, hits.Load())
 		}

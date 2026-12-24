@@ -107,6 +107,8 @@ func (w *responseWriter) failure(err error) (transport, outcome, reason string) 
 		return "cancelled", telemetry.Cancelled, "client_disconnected"
 	case w.record.Backend == "":
 		return "rejected", telemetry.Rejected, w.record.Reason
+	case errors.Is(err, turn.ErrUpstreamInvalid):
+		return "error", telemetry.Failed, "upstream_invalid_request"
 	case errors.Is(err, turn.ErrInvalid):
 		return "rejected", telemetry.Rejected, "invalid_request"
 	case errors.As(err, &limit):
