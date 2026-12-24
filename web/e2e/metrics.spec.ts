@@ -12,6 +12,18 @@ async function connect(page: Page) {
   await page.getByRole('button', { name: '连接控制台' }).click()
 }
 
+function picker(page: Page) {
+  return page.getByRole('button', { name: '统计时段', exact: true })
+}
+
+async function selectWindow(page: Page, label: string) {
+  await picker(page).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '近 ' + label }).click()
+  await dialog.getByRole('button', { name: '确定' }).click()
+  await expect(dialog).toBeHidden()
+}
+
 for (const width of [1440, 768, 390, 320]) {
   test(`dashboard and operations at ${width}px`, async ({ page, request }) => {
     const errors: string[] = []
@@ -75,16 +87,16 @@ for (const width of [1440, 768, 390, 320]) {
       ['15 分钟', '15m'],
     ]) {
       const ready = page.waitForResponse(`**${endpoint}?window=${range}`)
-      await button(label).click()
+      await selectWindow(page, label)
       expect((await ready).ok()).toBe(true)
-      await expect(button(label)).toHaveAttribute('aria-pressed', 'true')
+      await expect(picker(page)).toContainText('近 ' + label)
     }
     if (width < 768) await button('切换侧栏').click()
     await button('运维监控').click()
     await expect(page).toHaveURL(/#\/operations$/)
     await expect(page.getByRole('table', { name: '延迟分布' })).toContainText('P99')
     await expect(page.getByText('模型不可用', { exact: true })).toBeVisible()
-    await expect(button('15 分钟')).toHaveAttribute('aria-pressed', 'true')
+    await expect(picker(page)).toContainText('近 15 分钟')
     await expect(
       page.getByRole('group', { name: 'P95 延迟趋势' }).locator('svg.recharts-surface').first(),
     ).toBeVisible()
@@ -123,7 +135,7 @@ test('unavailable snapshots retry without inventing values or crossing windows',
   await expect(page.getByText(/7 条记录未保存/)).toBeVisible()
   await expect(page.getByText(/最近 4,096 条/)).toBeVisible()
   fail = true
-  await page.getByRole('button', { name: '24 小时' }).click()
+  await selectWindow(page, '24 小时')
   await expect(page.getByRole('alert')).toContainText('统计加载失败')
   await expect(page.getByText(/7 条记录未保存/)).toHaveCount(0)
 })
@@ -170,8 +182,8 @@ async function connectWithMetrics(page: Page, requests: (range: string) => numbe
     await route.fulfill({ response, json })
   })
   await connect(page)
-  await page.getByRole('combobox', { name: '自动刷新间隔' }).click()
-  await page.getByRole('option', { name: '手动' }).click()
+  await expect(page.getByRole('combobox', { name: '自动刷新间隔' })).toHaveCount(0)
+  await expect(page.getByText(/^(刚刚更新|运行 \d)/)).toHaveCount(0)
   await expect(page.getByText('11,111', { exact: true })).toBeVisible()
 }
 
@@ -209,19 +221,18 @@ test('switching windows hides the previous snapshot and ignores late results', a
     }
     return { started: started.promise, release: held.resolve }
   }, `${endpoint}?window=24h`)
-  await page.getByRole('button', { name: '24 小时' }).click()
+  await selectWindow(page, '24 小时')
   await gate.evaluate((g) => g.started)
   await expect(page.getByText('11,111', { exact: true })).toHaveCount(0)
 
-  const latest = page.getByRole('button', { name: '15 分钟' })
-  await latest.click()
+  await selectWindow(page, '15 分钟')
   const current = page.getByText('15,151', { exact: true })
   await expect(current).toBeVisible()
   await gate.evaluate((g) => {
     g.release()
     return new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
   })
-  await expect(latest).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker(page)).toContainText('近 15 分钟')
   await expect(current).toBeVisible()
   await expect(page.getByText('24,242', { exact: true })).toHaveCount(0)
 })
@@ -339,4 +350,93 @@ test('a stale console entry chunk offers a manual refresh after sign-in', async 
   await input.fill(token!)
   await page.getByRole('button', { name: '连接控制台' }).click()
   await expect(page.getByLabel('网关概览')).toBeVisible()
+})
+
+test.describe('custom dashboard range', () => {
+  test.use({ timezoneId: 'Asia/Shanghai', locale: 'zh-CN' })
+  for (const width of [1440, 320]) {
+    test(`custom interval survives refresh and drill-down at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 320 ? 650 : 900 })
+      await connect(page)
+      await expect(page.getByText('每 2 分钟')).toBeVisible()
+      const dialog = page.getByRole('dialog')
+      const confirm = dialog.getByRole('button', { name: '确定' })
+      const start = dialog.getByLabel('开始时间')
+      const end = dialog.getByLabel('结束时间')
+      const snapshot = async (name: string) => {
+        expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+        if (process.env.SNAPSHOT_DIR) {
+          await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/${name}-${width}.png`, animations: 'disabled' })
+        }
+      }
+      await picker(page).click()
+      await expect(dialog.getByRole('grid')).toBeVisible()
+      await snapshot('time')
+      await dialog.getByLabel('选择年份').selectOption('2025')
+      await dialog.getByLabel('选择月份').selectOption('1')
+      await dialog.locator('[data-day="2025-02-28"] button').click()
+      await start.fill('22:13')
+      await end.fill('01:43')
+      await expect(confirm).toBeDisabled()
+      await expect(dialog.getByRole('alert')).toHaveText('结束时间须晚于开始时间')
+      await dialog.getByRole('button', { name: '前往下个月' }).click()
+      await dialog.locator('[data-day="2025-03-01"] button').click()
+      await expect(confirm).toBeEnabled()
+      await snapshot('period')
+      const checkRange = async (path: string, click: () => Promise<void>) => {
+        const response = page.waitForResponse('**/admin/api/' + path + '?*since=*')
+        await click()
+        const result = await response
+        const params = new URL(result.url()).searchParams
+        expect(params.has('window')).toBe(false)
+        expect(params.get('since')).toBe('2025-02-28T14:13:00.000Z')
+        expect(params.get('until')).toBe('2025-02-28T17:43:00.000Z')
+        expect(result.ok()).toBe(true)
+      }
+      await checkRange('metrics', () => confirm.click())
+      await expect(picker(page)).toContainText('02-28 22:13 – 03-01 01:43')
+      await expect(page.getByText('每 7 分钟')).toBeVisible()
+      await picker(page).click()
+      await expect(start).toHaveValue('22:13')
+      await end.fill('02:00')
+      await dialog.getByRole('button', { name: '取消' }).click()
+      await expect(picker(page)).toContainText('01:43')
+      await checkRange('metrics', () => page.getByRole('button', { name: '刷新', exact: true }).click())
+      if (width < 768) await page.getByRole('button', { name: '切换侧栏' }).click()
+      await page.getByRole('button', { name: '运维监控', exact: true }).click()
+      await expect(page.getByText('结束前 60 秒')).toBeVisible()
+      await checkRange('requests', () => page.getByRole('button', { name: '查看日志' }).click())
+      await expect(page.getByLabel('时间筛选')).toContainText('自定义')
+      await expect(page.getByLabel('开始时间')).toHaveValue('2025-02-28T22:13')
+      await expect(page.getByLabel('结束时间')).toHaveValue('2025-03-01T01:43')
+    })
+  }
+})
+
+test.describe('local wall-clock selection', () => {
+  test.use({ timezoneId: 'America/New_York' })
+  test('rejects missing DST minutes and partitions an exact day into hours', async ({ page }) => {
+    await connect(page)
+    await picker(page).click()
+    const dialog = page.getByRole('dialog')
+    const confirm = dialog.getByRole('button', { name: '确定' })
+    await dialog.getByLabel('选择年份').selectOption('2025')
+    await dialog.getByLabel('选择月份').selectOption('2')
+    await dialog.locator('[data-day="2025-03-09"] button').click()
+    await dialog.getByLabel('开始时间').fill('02:15')
+    await dialog.getByLabel('结束时间').fill('03:15')
+    await expect(dialog.getByRole('alert')).toHaveText('请选择有效时间')
+    await expect(confirm).toBeDisabled()
+    await dialog.getByLabel('开始时间').fill('03:15')
+    await expect(confirm).toBeDisabled()
+    await dialog.getByRole('button', { name: '结束日期' }).click()
+    await dialog.locator('[data-day="2025-03-10"] button').click()
+    const response = page.waitForResponse('**/admin/api/metrics?since=*')
+    await confirm.click()
+    const result = await (await response).json()
+    expect(result.buckets).toHaveLength(24)
+    await expect(page.getByText('每 1 小时')).toBeVisible()
+    await selectWindow(page, '15 分钟')
+    await expect(page.getByText('每 30 秒')).toBeVisible()
+  })
 })
