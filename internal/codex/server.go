@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -105,10 +104,8 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 		return err
 	}
 	if len(r.offlineArgs) == 0 {
-		var auth struct{ Account struct{ Type, Email string } }
-		if s.call("account/read", object{"refreshToken": false}, &auth) != nil || auth.Account.Type != "chatgpt" ||
-			r.Account == "" || !strings.EqualFold(auth.Account.Email, r.Account) {
-			return turn.ErrUnavailable
+		if err := s.verifyAccount(r.Account); err != nil {
+			return err
 		}
 	}
 	return fn(s)
@@ -151,9 +148,10 @@ func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, e
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
-	write *json.Encoder
-	scan  *bufio.Scanner
-	seq   int
+	accountID string // Local comparison only. Never leave the Runner.
+	write     *json.Encoder
+	scan      *bufio.Scanner
+	seq       int
 }
 type message struct {
 	ID     json.RawMessage
