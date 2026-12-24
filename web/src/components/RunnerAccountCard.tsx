@@ -61,6 +61,11 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
                         </span>
                       )}
                     </div>
+                    {window.observedAt && (
+                      <div className="mt-1 text-muted-foreground">
+                        {dateTime.format(window.observedAt * 1000)} 上报
+                      </div>
+                    )}
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-primary/10">
                       <div
                         className="h-full rounded-full bg-primary"

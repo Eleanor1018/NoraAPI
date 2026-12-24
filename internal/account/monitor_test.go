@@ -55,3 +55,23 @@ func TestAccountRecovery(t *testing.T) {
 		t.Fatal("explicitly permitted but still blocked")
 	}
 }
+
+func TestEventWindowFreshness(t *testing.T) {
+	m := new(Monitored)
+	used := 31
+	sample := Snapshot{Login: Verified, Plan: "max", CheckedAt: 100, Primary: &Window{ObservedAt: 100, Minutes: 300, Used: &used, Reset: 200}}
+	m.Observe(sample)
+	m.Observe(Snapshot{Login: Verified, Plan: "max", CheckedAt: 150})
+	if a := m.AccountStatus(); a.Primary == nil || a.Primary.ObservedAt != 100 || a.CheckedAt != 150 {
+		t.Fatal("login lost or refreshed usage")
+	}
+	m.Observe(Snapshot{Login: Verified, Plan: "max", CheckedAt: 200})
+	if m.AccountStatus().Primary != nil {
+		t.Fatal("expired window")
+	}
+	m.Observe(sample)
+	m.publish(Snapshot{}, ErrMismatch)
+	if m.AccountStatus().Primary != nil {
+		t.Fatal("disclosed another account's usage")
+	}
+}

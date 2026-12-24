@@ -21,14 +21,15 @@ type Snapshot struct {
 }
 
 type Window struct {
-	Used    *int  `json:"used_percent"`
-	Minutes int64 `json:"minutes,omitempty"`
-	Reset   int64 `json:"resets_at,omitempty"`
+	ObservedAt int64 `json:"observed_at,omitempty"` // Event-only reading, distinct from login freshness.
+	Used       *int  `json:"used_percent"`
+	Minutes    int64 `json:"minutes,omitempty"`
+	Reset      int64 `json:"resets_at,omitempty"`
 }
 
 func (w *Window) Valid() bool {
 	return w == nil || (w.Used != nil && *w.Used >= 0 && *w.Used <= 100 &&
-		w.Minutes >= 0 && w.Minutes <= 5256000 && w.Reset >= 0 && w.Reset <= 253402300799)
+		w.ObservedAt >= 0 && w.ObservedAt <= 253402300799 && w.Minutes >= 0 && w.Minutes <= 5256000 && w.Reset >= 0 && w.Reset <= 253402300799)
 }
 
 func (s *Snapshot) Valid() bool {

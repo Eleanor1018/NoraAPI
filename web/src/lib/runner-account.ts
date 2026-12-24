@@ -40,6 +40,7 @@ interface UsageWindow {
   used: number
   minutes?: number
   resetsAt?: number
+  observedAt?: number
 }
 
 export interface RunnerAccount {
@@ -66,6 +67,7 @@ function parseWindow(raw: unknown): UsageWindow | undefined {
   return {
     used,
     minutes: positive('minutes' in raw && raw.minutes, 5256000),
+    observedAt: positive('observed_at' in raw && raw.observed_at, 253402300799),
     resetsAt: positive('resets_at' in raw && raw.resets_at, 253402300799),
   }
 }

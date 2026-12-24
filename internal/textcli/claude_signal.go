@@ -3,6 +3,7 @@ package textcli
 import (
 	"encoding/json"
 	"math"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -65,7 +66,7 @@ func claudeWindow(a *account.Snapshot, kind string, utilization, resetsAt []byte
 		return
 	}
 	used := int(math.Round(*fraction * 100))
-	w := &account.Window{Used: &used}
+	w := &account.Window{Used: &used, ObservedAt: time.Now().Unix()}
 	if len(resetsAt) != 0 && (json.Unmarshal(resetsAt, &w.Reset) != nil || !w.Valid()) {
 		return
 	}

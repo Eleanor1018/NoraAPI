@@ -83,8 +83,28 @@ func (m *Monitored) publish(a Snapshot, err error) {
 			return
 		}
 		a.Limited = prev.Limited
+		if a.Login == Verified && prev.Login == Verified && prev.Plan == a.Plan {
+			a.Primary = retainEvent(a.Primary, prev.Primary, a.CheckedAt)
+			a.Secondary = retainEvent(a.Secondary, prev.Secondary, a.CheckedAt)
+		}
 	}
 	m.latest.Store(&a)
+}
+
+// A login-only probe does not refresh usage. Keep the original observation
+// time until reset, or at most one window when the CLI omits a reset.
+func retainEvent(current, prior *Window, now int64) *Window {
+	if current != nil || prior == nil || prior.ObservedAt == 0 || now < prior.ObservedAt {
+		return current
+	}
+	until := prior.ObservedAt + prior.Minutes*60
+	if prior.Reset > 0 {
+		until = min(until, prior.Reset)
+	}
+	if now >= until {
+		return nil
+	}
+	return prior
 }
 
 func (m *Monitored) refresh(parent context.Context, check func(context.Context) (Snapshot, error)) {
