@@ -17,13 +17,13 @@ func (r Runner) command(ctx context.Context, dir string, env, args []string) *ex
 
 // Abort an oversized local status response. Never return command arguments,
 // output or process errors through the worker transport.
-type probeBuffer struct{ bytes.Buffer }
+type probeBuffer struct{ data bytes.Buffer }
 
 func (b *probeBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 1<<20 {
+	if b.data.Len()+len(p) > 1<<20 {
 		return 0, io.ErrShortBuffer
 	}
-	return b.Buffer.Write(p)
+	return b.data.Write(p)
 }
 
 func (r Runner) output(ctx context.Context, dir string, env, args []string) ([]byte, []byte, int, error) {
@@ -35,5 +35,5 @@ func (r Runner) output(ctx context.Context, dir string, env, args []string) ([]b
 	}
 	err := cmd.Wait()
 	cleanupGroup(cmd)
-	return stdout.Bytes(), stderr.Bytes(), cmd.ProcessState.ExitCode(), err
+	return stdout.data.Bytes(), stderr.data.Bytes(), cmd.ProcessState.ExitCode(), err
 }
