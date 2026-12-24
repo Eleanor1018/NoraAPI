@@ -20,7 +20,10 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-type Runner struct{ Provider, Binary, Key string }
+type Runner struct {
+	Provider, Binary, Key string
+	Home, Account         string // Dedicated local profile and expected identity for subscription runs.
+}
 
 func (r Runner) Verify(ctx context.Context) error {
 	if r.Key == "" {

@@ -10,6 +10,7 @@ const (
 )
 
 type Snapshot struct {
+	Plan      string  `json:"plan,omitempty"`
 	Login     string  `json:"login"`
 	CheckedAt int64   `json:"checked_at"` // Unix seconds, never the heartbeat time.
 	Listed    *bool   `json:"listed,omitempty"`
@@ -33,7 +34,7 @@ func (w *Window) Valid() bool {
 func (s *Snapshot) Valid() bool {
 	return s != nil && s.CheckedAt > 0 && s.CheckedAt <= 253402300799 &&
 		(s.Login == Unconfirmed || s.Login == Verified || s.Login == LoginRequired || s.Login == Mismatch) &&
-		s.Primary.Valid() && s.Secondary.Valid() && (s.Allowed == nil || s.Limited != *s.Allowed)
+		s.Plan == Plan(s.Plan) && s.Primary.Valid() && s.Secondary.Valid() && (s.Allowed == nil || s.Limited != *s.Allowed)
 }
 
 func (s *Snapshot) Blocked() bool {

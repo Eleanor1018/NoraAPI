@@ -1,0 +1,39 @@
+package textcli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os/exec"
+	"time"
+)
+
+func (r Runner) command(ctx context.Context, dir string, env, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
+	isolate(cmd)
+	return cmd
+}
+
+// Abort an oversized local status response. Never return command arguments,
+// output or process errors through the worker transport.
+type probeBuffer struct{ bytes.Buffer }
+
+func (b *probeBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > 1<<20 {
+		return 0, io.ErrShortBuffer
+	}
+	return b.Buffer.Write(p)
+}
+
+func (r Runner) output(ctx context.Context, dir string, env, args []string) ([]byte, []byte, int, error) {
+	cmd := r.command(ctx, dir, env, args)
+	var stdout, stderr probeBuffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, nil, -1, err
+	}
+	err := cmd.Wait()
+	cleanupGroup(cmd)
+	return stdout.Bytes(), stderr.Bytes(), cmd.ProcessState.ExitCode(), err
+}
