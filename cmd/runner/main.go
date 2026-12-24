@@ -66,7 +66,11 @@ func run() {
 	if *verify {
 		return
 	}
-	handler := worker.Handler(id, secret, cli)
+	var executor worker.Runner = cli
+	if c, ok := cli.(codex.Runner); ok {
+		executor = c.Monitor(ctx, id.Model)
+	}
+	handler := worker.Handler(id, secret, executor)
 	if *connect != "" {
 		if err := tunnel.Connect(ctx, *connect, id.ID, secret, handler); err != nil {
 			log.Fatal(err)

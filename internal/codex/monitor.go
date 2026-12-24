@@ -1,0 +1,122 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// Monitored serializes use of the dedicated CLI home. A turn preempts an
+// idle refresh, waits for process teardown, then acquires the home itself.
+type Monitored struct {
+	runner  Runner
+	latest  atomic.Pointer[account.Snapshot]
+	mu      sync.Mutex
+	running bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func (r Runner) Monitor(ctx context.Context, model string) *Monitored {
+	m := &Monitored{runner: r}
+	check := func(ctx context.Context) (a account.Snapshot, err error) {
+		err = r.withServer(ctx, func(s *rpc) error {
+			a = s.inspect(model)
+			return nil
+		})
+		return a, err
+	}
+	m.refresh(ctx, check)
+	go func() {
+		ticker := time.NewTicker(2 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.refresh(ctx, check)
+			}
+		}
+	}()
+	return m
+}
+
+func (m *Monitored) AccountStatus() *account.Snapshot { return m.latest.Load() }
+
+func (m *Monitored) publish(a account.Snapshot, err error) {
+	switch {
+	case errors.Is(err, errLogin):
+		a = account.Snapshot{Login: account.LoginRequired, CheckedAt: time.Now().Unix()}
+	case errors.Is(err, errMismatch):
+		a = account.Snapshot{Login: account.Mismatch, CheckedAt: time.Now().Unix()}
+	case err != nil:
+		return // Keep the last observation and its original timestamp.
+	}
+	if prev := m.latest.Load(); prev != nil && a.Allowed == nil {
+		a.Limited = prev.Limited
+	}
+	m.latest.Store(&a)
+}
+
+func (m *Monitored) refresh(parent context.Context, check func(context.Context) (account.Snapshot, error)) {
+	m.mu.Lock()
+	if m.running || m.cancel != nil || parent.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	m.cancel, m.done = cancel, make(chan struct{})
+	m.mu.Unlock()
+
+	a, err := check(ctx)
+	m.mu.Lock()
+	if ctx.Err() == nil || a.Blocked() {
+		m.publish(a, err)
+	}
+	cancel()
+	m.cancel = nil
+	close(m.done)
+	m.mu.Unlock()
+}
+
+func (m *Monitored) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return turn.ErrBusy
+	}
+	m.running = true
+	done := m.done
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.running = false
+		m.mu.Unlock()
+	}()
+	if done != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+	// A negative observation can arrive before the next gateway heartbeat.
+	if m.latest.Load().Blocked() {
+		return turn.ErrUnavailable
+	}
+	err := m.runner.Run(ctx, req, emit)
+	if errors.Is(err, errLogin) || errors.Is(err, errMismatch) {
+		m.publish(account.Snapshot{}, err)
+		return turn.ErrUnavailable
+	}
+	return err
+}
