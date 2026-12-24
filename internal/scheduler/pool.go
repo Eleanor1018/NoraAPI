@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
@@ -28,6 +29,8 @@ const (
 )
 
 type Worker struct {
+	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
+	Account          *account.Snapshot `json:"account,omitempty"`
 	consecutive      int
 	unavailableUntil time.Time
 	limitedUntil     time.Time
@@ -261,9 +264,13 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	preferred, _ := p.affinity.Peek(t.thread)
 	var best *Worker
 	available, throttled, saturated := false, false, false
-	reconnecting := false
+	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
+		if w.Account.Blocked() && !w.Draining {
+			blocked = true
+			continue
+		}
 		if !w.Healthy && w.Kind == Runner && !w.Draining {
 			reconnecting = true
 			continue
@@ -299,6 +306,9 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			return false
 		}
 		t.rejection = "no_healthy_backend"
+		if blocked && !reconnecting {
+			t.rejection = "account_unavailable"
+		}
 		t.err = turn.ErrUnavailable
 		return true
 	}
@@ -369,14 +379,23 @@ func (p *Pool) dispatch() {
 	})
 }
 
-func (p *Pool) Observe(id string, healthy bool) {
+func (p *Pool) Observe(id string, healthy bool) { p.ObserveRunner(id, nil, healthy) }
+
+// Publish transport and account readiness together, before considering queued
+// work. A successful heartbeat never resumes a paused seat or a drained worker.
+func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
 	if w == nil {
 		return
 	}
-	if healthy {
+	if !online || w.Provider != "codex" || w.Kind != Runner {
+		a = nil
+	}
+	w.Online, w.Account = online, a
+	healthy := online && !a.Blocked()
+	if online {
 		now := time.Now().UTC()
 		w.LastSeen = &now
 	}
