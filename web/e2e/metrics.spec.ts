@@ -53,13 +53,15 @@ for (const width of [1440, 768, 390, 320]) {
           animations: 'disabled',
         })
     }
+    // Deliberately skew the browser's wall clock beyond the selected window.
+    await page.clock.setFixedTime(new Date(Date.now() + 60 * 60_000))
     const first = page.waitForResponse('**/admin/api/metrics?window=1h')
     await connect(page)
     const data = await (await first).json()
     expect(data.summary.known_usage).toBeGreaterThan(0)
     expect(data.summary.rejected).toBeGreaterThan(0)
     expect(data.summary).toEqual(
-      (await (await request.get('/admin/api/requests?limit=1', auth)).json()).summary,
+      (await (await request.get('/admin/api/requests?window=1h&limit=1', auth)).json()).summary,
     )
     await expect(page.getByText('demo-chat', { exact: true })).toBeVisible()
     await expect(
@@ -93,7 +95,13 @@ for (const width of [1440, 768, 390, 320]) {
     await page.getByRole('button', { name: /demo-codex-0/ }).click()
     await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible()
     await page.keyboard.press('Escape')
+    const log = page.waitForResponse('**/admin/api/requests?*')
     await button('查看日志').click()
+    const response = await log
+    const params = new URL(response.url()).searchParams
+    expect(params.get('window')).toBe('15m')
+    expect(params.has('since') || params.has('until')).toBe(false)
+    expect((await response.json()).summary.requests).toBeGreaterThan(0)
     await expect(page.getByLabel('时间筛选')).toContainText('近 15 分钟')
     await expect(page.locator('body')).not.toContainText('private-metrics-input')
     expect(errors).toEqual([])

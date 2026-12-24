@@ -105,13 +105,6 @@ export const EMPTY_REQUEST_FILTERS: RequestFilters = {
   until: '',
 }
 
-const RANGE_MS: Record<Exclude<RequestTimeRange, 'all' | 'custom'>, number> = {
-  '15m': 15 * 60_000,
-  '1h': 60 * 60_000,
-  '24h': 24 * 60 * 60_000,
-  '7d': 7 * 24 * 60 * 60_000,
-}
-
 export function hasRequestFilters(filters: RequestFilters): boolean {
   const { range, since, until, ...fields } = filters
   if (range === 'custom' ? Boolean(since || until) : range !== 'all') return true
@@ -123,19 +116,7 @@ function localTimeToRfc3339(value: string): string {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
-function resolveTimeRange(filters: RequestFilters): { since: string; until: string } {
-  if (filters.range === 'all') return { since: '', until: '' }
-  if (filters.range === 'custom') {
-    return {
-      since: localTimeToRfc3339(filters.since),
-      until: localTimeToRfc3339(filters.until),
-    }
-  }
-  return { since: new Date(Date.now() - RANGE_MS[filters.range]).toISOString(), until: '' }
-}
-
 function buildRequestParams({ filters, page, pageSize }: RequestView): URLSearchParams {
-  const { since, until } = resolveTimeRange(filters)
   const params = new URLSearchParams({
     limit: String(pageSize),
     offset: String(page * pageSize),
@@ -148,8 +129,9 @@ function buildRequestParams({ filters, page, pageSize }: RequestView): URLSearch
     outcome: filters.outcome,
     request_id: filters.requestId,
     key_id: filters.keyId,
-    since,
-    until,
+    window: filters.range === 'all' || filters.range === 'custom' ? '' : filters.range,
+    since: filters.range === 'custom' ? localTimeToRfc3339(filters.since) : '',
+    until: filters.range === 'custom' ? localTimeToRfc3339(filters.until) : '',
   }
   for (const [name, value] of Object.entries(optional)) {
     if (value) params.set(name, value)
