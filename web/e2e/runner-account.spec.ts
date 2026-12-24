@@ -73,3 +73,89 @@ for (const width of [1440, 390]) {
     await expect(card).not.toContainText('已用')
   })
 }
+
+for (const width of [1440, 390]) {
+  test(`Manage subscriptions independently of paid routes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const now = Math.floor(Date.now() / 1000)
+    const seat = 'demo-seat'
+    let paused = true
+    await page.route('**/admin/api/status', async (route) => {
+      const response = await route.fetch()
+      const data = await response.json()
+      const base = {
+        kind: 'runner', seat, model: 'test', connection: 'reverse', protocol: 'responses',
+        online: true, healthy: true, capacity: 1, last_seen: new Date(now * 1000).toISOString(),
+      }
+      const verified = { checked_at: now, login: 'verified' }
+      data.seats = [{ id: seat, capacity: 3, paused, paused_providers: paused ? ['claude'] : [] }]
+      data.workers = [
+        { ...base, id: 'codex-one', provider: 'codex', account: { ...verified, plan: 'plus' } },
+        {
+          ...base, id: 'claude-one', provider: 'claude', auth_mode: 'subscription',
+          account: { ...verified, plan: 'max', primary: { minutes: 300, used_percent: 41, resets_at: now + 600 } },
+        },
+        {
+          ...base, id: 'gemini-one', provider: 'gemini', auth_mode: 'subscription', healthy: false,
+          account: { checked_at: now, login: 'mismatch', plan: 'secret@example.invalid' },
+        },
+        { ...base, id: 'paid', provider: 'gemini', auth_mode: 'api_key', account: verified },
+        { ...base, id: 'legacy', provider: 'claude', account: verified },
+      ]
+      await route.fulfill({ response, json: data })
+    })
+    await page.route('**/admin/api/seats/*/resume*', async (route) => {
+      expect(new URL(route.request().url()).search).toBe('?provider=claude')
+      paused = false
+      await route.fulfill({ status: 204 })
+    })
+    await page.goto('/admin/#/accounts')
+    await page.getByPlaceholder('运维令牌').fill(token!)
+    await page.getByRole('button', { name: '连接控制台' }).click()
+    const list = page.getByRole('region', { name: '订阅实例' })
+    await expect(list.getByRole('article')).toHaveCount(3)
+    await expect(list).not.toContainText('secret@example.invalid')
+    const claude = list.getByRole('article', { name: 'claude-one' })
+    const gemini = list.getByRole('article', { name: 'gemini-one' })
+    await expect(claude).toContainText('Max')
+    await expect(claude).toContainText('已用 41%')
+    await expect(gemini).toContainText('账号不符')
+    await expect(list.getByRole('article', { name: 'codex-one' })).toContainText('Plus')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    if (process.env.NORA_ACCOUNT_SHOT) {
+      await page.screenshot({ path: process.env.NORA_ACCOUNT_SHOT + '/subscriptions-' + width + '.png', animations: 'disabled' })
+    }
+    page.once('dialog', (dialog) => dialog.accept())
+    const resume = page.getByRole('button', { name: '恢复订阅' })
+    await resume.click()
+    await expect(resume).toHaveCount(0)
+    expect(paused).toBe(false)
+    const search = page.getByLabel('搜索订阅实例')
+    await search.fill('max')
+    await expect(list.getByRole('article')).toHaveCount(1)
+    await claude.getByRole('button', { name: '查看 claude-one' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('region', { name: 'Claude Code 账号' })).toContainText('已核验')
+    await page.keyboard.press('Escape')
+    await search.clear()
+    const option = (name: string) => page.getByRole('option', { name, exact: true }).click()
+    await page.getByLabel('筛选提供方').click()
+    await option('Gemini CLI')
+    await expect(list.getByRole('article')).toHaveCount(1)
+    await expect(gemini).toBeVisible()
+    await page.getByRole('button', { name: '接入订阅' }).click()
+    await dialog.getByLabel('提供方').click()
+    await option('gemini')
+    await expect(dialog.getByLabel('认证方式')).toContainText('订阅登录')
+    await dialog.getByLabel('后端 ID').fill('gemini-new-' + width)
+    await dialog.getByLabel('席位').click()
+    await option(seat)
+    await dialog.getByLabel('公开模型').fill('gemini-flash')
+    await dialog.getByRole('button', { name: '生成令牌' }).click()
+    const submitted = page.waitForRequest('**/admin/api/backends')
+    await dialog.getByRole('button', { name: '创建后端' }).click()
+    const { provider, auth_mode, kind } = (await submitted).postDataJSON()
+    expect({ provider, auth_mode, kind }).toEqual({ provider: 'gemini', auth_mode: 'subscription', kind: 'runner' })
+    await expect(dialog.getByRole('heading', { name: '后端已创建' })).toBeVisible()
+  })
+}
