@@ -23,7 +23,12 @@ for (const width of [1440, 390]) {
         { login: 'login_required', checked_at: now - 360 },
         { login: 'verified', checked_at: now, primary: { used_percent: -1 } },
       ].map((account, i) => ({
-        ...data.workers[0],
+        kind: 'runner',
+        protocol: 'responses',
+        connection: 'reverse',
+        seat: 'demo-seat',
+        model: 'demo',
+        capacity: 1,
         id: 'test-codex-' + i,
         provider: 'codex',
         online: true,
