@@ -8,8 +8,9 @@ const (
 )
 
 var (
-	ErrLogin    = errors.New("CLI login required")
-	ErrMismatch = errors.New("unexpected CLI account")
+	ErrRestartRequired = errors.New("local status cannot clear remote authentication rejection")
+	ErrLogin           = errors.New("CLI login required")
+	ErrMismatch        = errors.New("unexpected CLI account")
 )
 
 // Mode preserves the original billing path for registrations and heartbeats

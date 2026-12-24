@@ -143,7 +143,13 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 				return err
 			}
 		}
-		return r.stream(ctx, s, input, emit, observe)
+		err := r.stream(ctx, s, input, emit, observe)
+		// Claude auth status is local. It cannot prove recovery from a remote
+		// rejection, unlike an authenticated Codex or Gemini probe.
+		if r.Provider == "claude" && (errors.Is(err, account.ErrLogin) || errors.Is(err, account.ErrMismatch)) {
+			return errors.Join(err, account.ErrRestartRequired)
+		}
+		return err
 	})
 }
 

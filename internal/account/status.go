@@ -10,14 +10,15 @@ const (
 )
 
 type Snapshot struct {
-	Plan      string  `json:"plan,omitempty"`
-	Login     string  `json:"login"`
-	CheckedAt int64   `json:"checked_at"` // Unix seconds, never the heartbeat time.
-	Listed    *bool   `json:"listed,omitempty"`
-	Allowed   *bool   `json:"allowed,omitempty"`
-	Limited   bool    `json:"limited"` // A previous explicit denial survives missing data.
-	Primary   *Window `json:"primary,omitempty"`
-	Secondary *Window `json:"secondary,omitempty"`
+	RestartRequired bool    `json:"restart_required,omitempty"`
+	Plan            string  `json:"plan,omitempty"`
+	Login           string  `json:"login"`
+	CheckedAt       int64   `json:"checked_at"` // Unix seconds, never the heartbeat time.
+	Listed          *bool   `json:"listed,omitempty"`
+	Allowed         *bool   `json:"allowed,omitempty"`
+	Limited         bool    `json:"limited"` // A previous explicit denial survives missing data.
+	Primary         *Window `json:"primary,omitempty"`
+	Secondary       *Window `json:"secondary,omitempty"`
 }
 
 type Window struct {
@@ -35,6 +36,7 @@ func (w *Window) Valid() bool {
 func (s *Snapshot) Valid() bool {
 	return s != nil && s.CheckedAt > 0 && s.CheckedAt <= 253402300799 &&
 		(s.Login == Unconfirmed || s.Login == Verified || s.Login == LoginRequired || s.Login == Mismatch) &&
+		(!s.RestartRequired || s.Login == LoginRequired || s.Login == Mismatch) &&
 		s.Plan == Plan(s.Plan) && s.Primary.Valid() && s.Secondary.Valid() && (s.Allowed == nil || s.Limited != *s.Allowed)
 }
 

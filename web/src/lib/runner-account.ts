@@ -49,6 +49,7 @@ export interface RunnerAccount {
   checkedAt: number
   listed?: boolean
   allowed?: boolean
+  restartRequired: boolean
   limited: boolean
   primary?: UsageWindow
   secondary?: UsageWindow
@@ -91,6 +92,7 @@ export function parseAccount(raw: unknown): RunnerAccount | undefined {
     checkedAt,
     listed: typeof data.listed === 'boolean' ? data.listed : undefined,
     allowed: typeof data.allowed === 'boolean' ? data.allowed : undefined,
+    restartRequired: data.restart_required === true,
     limited: data.limited === true || data.allowed === false,
     primary: parseWindow(data.primary),
     secondary: parseWindow(data.secondary),

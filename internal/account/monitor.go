@@ -67,6 +67,10 @@ func (m *Monitored) AccountStatus() *Snapshot { return m.latest.Load() }
 func (m *Monitored) Observe(a Snapshot) { m.publish(a, nil) }
 
 func (m *Monitored) publish(a Snapshot, err error) {
+	prev := m.latest.Load()
+	if prev != nil && prev.RestartRequired {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrLogin):
 		a = Snapshot{Login: LoginRequired, CheckedAt: time.Now().Unix()}
@@ -75,10 +79,13 @@ func (m *Monitored) publish(a Snapshot, err error) {
 	case err != nil:
 		return // Keep the last observation and its original timestamp.
 	}
+	if errors.Is(err, ErrRestartRequired) {
+		a.RestartRequired = true
+	}
 	if !a.Valid() {
 		return
 	}
-	if prev := m.latest.Load(); prev != nil && a.Allowed == nil {
+	if prev != nil && a.Allowed == nil {
 		if a.Login == Unconfirmed && (prev.Login == LoginRequired || prev.Login == Mismatch) {
 			return
 		}
@@ -109,7 +116,7 @@ func retainEvent(current, prior *Window, now int64) *Window {
 
 func (m *Monitored) refresh(parent context.Context, check func(context.Context) (Snapshot, error)) {
 	m.mu.Lock()
-	if m.running || m.cancel != nil || parent.Err() != nil {
+	if a := m.latest.Load(); m.running || m.cancel != nil || parent.Err() != nil || (a != nil && a.RestartRequired) {
 		m.mu.Unlock()
 		return
 	}

@@ -32,7 +32,8 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
         <>
           <div className="mt-1 text-xs text-muted-foreground">
             {dateTime.format(a.checkedAt * 1000)} 核验
-            {isAccountStale(worker) && <span className="ml-2 text-amber-700 dark:text-amber-400">数据已过期</span>}
+            {a.restartRequired && <span className="ml-2 text-amber-700 dark:text-amber-400">重新登录后重启实例</span>}
+            {!a.restartRequired && isAccountStale(worker) && <span className="ml-2 text-amber-700 dark:text-amber-400">数据已过期</span>}
           </div>
           {(a.login === 'verified' || a.login === 'unconfirmed') && (
             <>

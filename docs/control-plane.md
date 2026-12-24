@@ -101,6 +101,7 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
 | --- | --- |
 | `online` | Runner 私有通道可用且实例身份匹配。为假时省略。登录或额度异常时可同时有 `online=true` 和 `healthy=false` |
 | `account.login` | `verified` 表示通过对应厂商的身份检查。证据不足时显示 `unconfirmed`，不解除已知阻断。`login_required` 和 `mismatch` 分别表示需要登录和账号不符 |
+| `account.restart_required` | Claude 任务明确拒绝登录或组织授权后为真。本地身份缓存不能解除此限制。重新登录并重启该 Runner 后再次核验 |
 | `account.plan` | 厂商明确报告的已知套餐标识。缺失时省略，不由厂商名或模型推测 |
 | `account.checked_at` | Runner 核验时间，Unix 秒。相对最近一次成功心跳超过 5 分钟或超前 1 分钟时，页面提示数据已过期。请保持两端时钟同步 |
 | `account.listed` | 配置模型是否出现在官方模型列表。未列出只作诊断。未收到完整列表时可为空 |

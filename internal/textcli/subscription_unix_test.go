@@ -34,6 +34,8 @@ esac
 cat >/dev/null
 echo "$HOME" >> "$CLAUDE_CONFIG_DIR/runs"
 case "$(cat "$CLAUDE_CONFIG_DIR/state")" in
+ org) echo '{"type":"assistant","error":"oauth_org_not_allowed"}';exit 1;;
+ revoked) echo '{"type":"result","is_error":true,"api_error_status":401}';exit 1;;
  denied) echo '{"type":"assistant","error":"authentication_failed"}';exit 1;;
  quota) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}';exit 1;;
 esac
@@ -66,20 +68,39 @@ echo '{"type":"result","subtype":"success","is_error":false}'
 	}
 	set("state", "quota")
 	run(turn.ErrQuota)
-	set("state", "denied")
-	run(turn.ErrUnavailable)
-	if m.AccountStatus().Login != account.LoginRequired {
-		t.Fatal("login refusal lost")
+	for _, tc := range []struct{ state, login string }{
+		{"denied", account.LoginRequired}, {"revoked", account.LoginRequired}, {"org", account.Mismatch},
+	} {
+		set("state", tc.state)
+		run(turn.ErrUnavailable)
+		denied := m.AccountStatus()
+		if !denied.Valid() || denied.Login != tc.login || !denied.RestartRequired {
+			t.Fatal("remote rejection lost", tc.state)
+		}
+		// Even a successful local auth status with the original email cannot
+		// reset a server-side refusal in the same Runner process.
+		local, err := r.Probe(t.Context(), "model", nil)
+		if err != nil || local.Login != account.Verified {
+			t.Fatal(local, err)
+		}
+		m.Observe(local)
+		set("state", "ok")
+		run(turn.ErrUnavailable)
+		if m.AccountStatus() != denied {
+			t.Fatal("cached identity cleared remote refusal")
+		}
+		m.Close()
+		m = account.Monitor(t.Context(), r, "model", time.Hour)
+		defer m.Close()
+		run(nil)
 	}
-	run(turn.ErrUnavailable)
-	m.Observe(account.Snapshot{Login: account.Verified, CheckedAt: time.Now().Unix()})
 	set("email", "other@example.org")
 	run(turn.ErrUnavailable)
 	if m.AccountStatus().Login != account.Mismatch {
 		t.Fatal("switched identity accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(r.Home, "runs"))
-	if err != nil || strings.Count(string(data), "\n") != 3 {
+	if err != nil || strings.Count(string(data), "\n") != 8 {
 		t.Fatal("unauthorized inference", err)
 	}
 	for _, home := range strings.Fields(string(data)) {

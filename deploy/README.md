@@ -130,7 +130,7 @@ bin/nora-runner -provider claude -verify
 bin/nora-runner -provider claude -connect http://127.0.0.1:8080
 ```
 
-[Claude Code 登录检查](https://code.claude.com/docs/en/cli-reference)核对本机身份、登录方式、配置目录与可识别套餐。会话使用安全模式，禁用项目设置、工具、MCP 和历史持久化。登录检查无法证明当前模型权限或远端令牌仍有效。额度仅取实际任务明确返回的五小时和七日窗口，页面单独标注上报时间。请在厂商侧核实额外用量设置和账单。
+[Claude Code 登录检查](https://code.claude.com/docs/en/cli-reference)核对本机身份、登录方式、配置目录与可识别套餐。会话使用安全模式，禁用项目设置、工具、MCP 和历史持久化。登录检查无法证明当前模型权限或远端令牌仍有效。推理收到明确的身份拒绝后，后台本地检查不能恢复派单。请在专用目录重新登录并重启该 Runner。额度仅取实际任务明确返回的五小时和七日窗口，页面单独标注上报时间。请在厂商侧核实额外用量设置和账单。
 
 **Gemini CLI**
 
