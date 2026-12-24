@@ -56,7 +56,7 @@ func TestSeatPause(t *testing.T) {
 	if err := p.Run(t.Context(), "a", "m", "", accept); err != turn.ErrBusy {
 		t.Fatal(err)
 	}
-	if !p.ResumeSeat("a") {
+	if !p.SetPaused("a", "", false) {
 		t.Fatal("missing seat")
 	}
 	if err := p.Run(t.Context(), "a", "m", "", accept); err != nil {

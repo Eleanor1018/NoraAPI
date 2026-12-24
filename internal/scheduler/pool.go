@@ -17,10 +17,11 @@ import (
 )
 
 type Seat struct {
-	ID       string `json:"id"`
-	Capacity int    `json:"capacity"`
-	Active   int    `json:"active"`
-	Paused   bool   `json:"paused"`
+	PausedProviders []string `json:"paused_providers,omitempty"`
+	ID              string   `json:"id"`
+	Capacity        int      `json:"capacity"`
+	Active          int      `json:"active"`
+	Paused          bool     `json:"paused"`
 }
 
 const (
@@ -176,8 +177,8 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 		if w.Kind == API && finished && ctx.Err() == nil && (err != nil || successful) {
 			w.recordAPI(err, time.Now().UTC())
 		}
-		if t.worker.Kind == Runner && errors.Is(err, turn.ErrQuota) {
-			p.seats[seat].Paused = true
+		if w.AuthMode == account.Subscription && errors.Is(err, turn.ErrQuota) {
+			p.seats[seat].setPaused(w.Provider, true)
 		}
 		// Only an independent probe changes health. A rejected turn or
 		// disconnected client is not evidence that the runner is offline.
@@ -259,7 +260,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		return true
 	}
 	s := p.seats[t.seat]
-	if s.Paused && workers[0].Kind == Runner {
+	if workers[0].AuthMode == account.Subscription && slices.Contains(s.PausedProviders, workers[0].Provider) {
 		t.rejection = "seat_paused"
 		t.err = turn.ErrBusy
 		return true
@@ -402,6 +403,10 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 	transition := w.Online != online || w.Account.Blocked() != a.Blocked()
 	w.Online, w.Account = online, a
 	healthy := online && !a.Blocked()
+	// Only Codex has legacy subscription runners without account checks.
+	if w.AuthMode == account.Subscription && w.Provider != "codex" {
+		healthy = healthy && a != nil && a.Login == account.Verified
+	}
 	if online {
 		now := time.Now().UTC()
 		w.LastSeen = &now
@@ -424,15 +429,30 @@ func (p *Pool) Drain(id string, drain bool) bool {
 	return true
 }
 
-func (p *Pool) PauseSeat(id string) bool  { return p.pause(id, true) }
-func (p *Pool) ResumeSeat(id string) bool { return p.pause(id, false) }
-func (p *Pool) pause(id string, paused bool) bool {
+// Replace the slice on changes. Published Status snapshots may still refer
+// to the old slice after the pool lock is released.
+func (s *Seat) setPaused(provider string, paused bool) {
+	providers := s.PausedProviders
+	if provider == "" && !paused {
+		providers = nil
+	} else if i, found := slices.BinarySearch(providers, provider); found != paused {
+		if paused {
+			providers = slices.Insert(slices.Clone(providers), i, provider)
+		} else {
+			providers = slices.Delete(slices.Clone(providers), i, i+1)
+		}
+	}
+	s.PausedProviders = providers
+	s.Paused = len(providers) > 0
+}
+
+func (p *Pool) SetPaused(id, provider string, paused bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.seats[id] == nil {
+	if p.seats[id] == nil || (provider == "" && paused) {
 		return false
 	}
-	p.seats[id].Paused = paused
+	p.seats[id].setPaused(provider, paused)
 	p.dispatch()
 	return true
 }
@@ -478,8 +498,11 @@ func (p *Pool) Models(seat string) []string {
 	return models
 }
 
-func (p *Pool) Paused(seat string) bool {
+func (p *Pool) PausedProviders(seat string) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.seats[seat] != nil && p.seats[seat].Paused
+	if s := p.seats[seat]; s != nil {
+		return slices.Clone(s.PausedProviders)
+	}
+	return nil
 }

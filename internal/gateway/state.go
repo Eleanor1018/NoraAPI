@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/store"
@@ -41,12 +42,13 @@ type issuedKey struct {
 }
 
 type overlay struct {
-	Seats     []seatSpec
-	Backends  []binding
-	Keys      []issuedKey
-	Activated map[string]bool
-	Draining  map[string]bool
-	Paused    map[string]bool
+	Seats           []seatSpec
+	Backends        []binding
+	Keys            []issuedKey
+	Activated       map[string]bool
+	Draining        map[string]bool
+	Paused          map[string]bool `json:",omitempty"` // Pre-v0.7 only Codex could pause a seat.
+	PausedProviders map[string][]string
 }
 
 type control struct {
@@ -58,11 +60,11 @@ type control struct {
 
 func (s overlay) clone() overlay {
 	return overlay{Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
-		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), Paused: maps.Clone(s.Paused)}
+		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
 func (g *Gateway) restore(data []byte, owners map[string]bool) error {
-	s := overlay{Activated: map[string]bool{}, Draining: map[string]bool{}, Paused: map[string]bool{}}
+	s := overlay{Activated: map[string]bool{}, Draining: map[string]bool{}, PausedProviders: map[string][]string{}}
 	if len(data) > 0 && json.Unmarshal(data, &s) != nil {
 		return errors.New("invalid control state")
 	}
@@ -104,8 +106,19 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	for id := range s.Draining {
 		g.pool.Drain(id, true)
 	}
+	if s.PausedProviders == nil {
+		s.PausedProviders = map[string][]string{}
+	}
 	for id := range s.Paused {
-		g.pool.PauseSeat(id)
+		s.PausedProviders[id] = []string{"codex"}
+	}
+	s.Paused = nil
+	for id, providers := range s.PausedProviders {
+		for _, provider := range providers {
+			if account.Mode(provider, account.Subscription) == "" || !g.pool.SetPaused(id, provider, true) {
+				return errors.New("invalid stored subscription pause")
+			}
+		}
 	}
 	g.state = s
 	return nil

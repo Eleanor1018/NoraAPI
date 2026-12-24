@@ -39,12 +39,12 @@ func TestRunnerReadinessOverridesAffinity(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Drain("b", true)
-	p.PauseSeat("s")
+	p.SetPaused("s", "codex", true)
 	p.ObserveRunner("b", &account.Snapshot{Login: account.Verified, CheckedAt: 2}, true)
-	if !p.Paused("s") {
+	if len(p.PausedProviders("s")) == 0 {
 		t.Fatal("resumed seat")
 	}
-	p.ResumeSeat("s")
+	p.SetPaused("s", "", false)
 	if err := p.Run(t.Context(), "s", "m", "", accept); err != turn.ErrUnavailable {
 		t.Fatal("bypassed drain")
 	}

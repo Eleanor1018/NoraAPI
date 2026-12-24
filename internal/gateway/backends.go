@@ -4,9 +4,12 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 )
@@ -86,8 +89,22 @@ func (g *Gateway) operatorAction(w http.ResponseWriter, r *http.Request) {
 			if g.clients[id] == nil {
 				return nil, 404
 			}
-			delete(s.Paused, id)
-			return func() { g.pool.ResumeSeat(id) }, 204
+			query, err := url.ParseQuery(r.URL.RawQuery)
+			provider := query.Get("provider")
+			if err != nil || (len(query) != 0 && (len(query) != 1 || len(query["provider"]) != 1 || account.Mode(provider, account.Subscription) == "")) {
+				return nil, 400
+			}
+			if provider == "" {
+				delete(s.PausedProviders, id)
+			} else {
+				kept := slices.DeleteFunc(slices.Clone(s.PausedProviders[id]), func(p string) bool { return p == provider })
+				if len(kept) == 0 {
+					delete(s.PausedProviders, id)
+				} else {
+					s.PausedProviders[id] = kept
+				}
+			}
+			return func() { g.pool.SetPaused(id, provider, false) }, 204
 		default:
 			if g.backends.Endpoint(id).Execute == nil {
 				return nil, 404
@@ -112,11 +129,12 @@ func (g *Gateway) persistPause(seat string) error {
 	}
 	g.writer.Lock()
 	defer g.writer.Unlock()
-	if g.state.Paused[seat] || !g.pool.Paused(seat) {
+	providers := g.pool.PausedProviders(seat)
+	if slices.Equal(g.state.PausedProviders[seat], providers) {
 		return nil
 	}
 	next := g.state.clone()
-	next.Paused[seat] = true
+	next.PausedProviders[seat] = providers
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return g.commit(ctx, next, func() {})
