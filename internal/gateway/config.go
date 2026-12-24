@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
@@ -215,10 +216,10 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 			link := new(tunnel.Link)
 			c.URL, c.Transport = "https://runner.invalid", link
 			ep = backend.Runner(c)
-			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: func(ctx context.Context, transport http.RoundTripper) bool {
+			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: func(ctx context.Context, transport http.RoundTripper) (*account.Snapshot, bool) {
 				pinned := c
 				pinned.Transport = transport
-				return pinned.Healthy(ctx)
+				return pinned.Probe(ctx)
 			}}
 			ep.Probe = nil // The reverse connection owns its health lifecycle.
 		default:

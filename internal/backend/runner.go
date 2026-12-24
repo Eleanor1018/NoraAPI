@@ -16,7 +16,7 @@ import (
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
-	return Endpoint{Probe: client.Healthy, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
+	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		result := turn.ErrInvalid // request rejected by the CLI protocol adapter
 		responses.New(func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {

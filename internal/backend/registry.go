@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 )
 
@@ -30,9 +31,11 @@ type key struct{ seat, model string }
 // the gateway can still translate errors into the client's protocol.
 type Execute func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error
 
+type Probe func(context.Context) (*account.Snapshot, bool)
+
 type Endpoint struct {
 	Execute Execute
-	Probe   func(context.Context) bool // nil for APIs without a non-billable probe
+	Probe   Probe // nil for APIs without a non-billable probe
 }
 
 type Registry struct {
@@ -69,8 +72,8 @@ func (r *Registry) Resolve(seat, model string) (Route, bool) {
 
 func (r *Registry) Endpoint(id string) Endpoint { return r.endpoints[id] }
 
-func (r *Registry) Probes() map[string]func(context.Context) bool {
-	probes := make(map[string]func(context.Context) bool)
+func (r *Registry) Probes() map[string]Probe {
+	probes := make(map[string]Probe)
 	for id, e := range r.endpoints {
 		if e.Probe != nil {
 			probes[id] = e.Probe

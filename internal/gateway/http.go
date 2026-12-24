@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
@@ -15,7 +16,7 @@ import (
 type reverseRunner struct {
 	id    string
 	link  *tunnel.Link
-	probe func(context.Context, http.RoundTripper) bool
+	probe func(context.Context, http.RoundTripper) (*account.Snapshot, bool)
 }
 
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +27,14 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 		reject(w, http.StatusUnauthorized)
 		return
 	}
-	runner.link.Accept(w, r, runner.probe, func(ok bool) { g.pool.Observe(runner.id, ok) })
+	// One snapshot per accepted connection. Link publishes its transport
+	// before observe(true), and removes it before observe(false).
+	var snapshot *account.Snapshot
+	runner.link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
+		var online bool
+		snapshot, online = runner.probe(ctx, transport)
+		return online
+	}, func(online bool) { g.pool.ObserveRunner(runner.id, snapshot, online) })
 }
 
 func (g *Gateway) Monitor(ctx context.Context) {
@@ -40,13 +48,14 @@ func (g *Gateway) Monitor(ctx context.Context) {
 		g.watch(ctx, id, probe)
 	}
 }
-func (g *Gateway) watch(ctx context.Context, id string, probe func(context.Context) bool) {
+func (g *Gateway) watch(ctx context.Context, id string, probe backend.Probe) {
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
 			if g.pool.Enabled(id) {
-				g.pool.Observe(id, probe(ctx))
+				a, ok := probe(ctx)
+				g.pool.ObserveRunner(id, a, ok)
 			}
 			select {
 			case <-ctx.Done():
