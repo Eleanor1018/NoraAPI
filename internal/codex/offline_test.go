@@ -118,7 +118,11 @@ func TestOfflineCLI(t *testing.T) {
 	if err := cli.Verify(ctx); err != nil {
 		t.Fatal("runner setup:", err)
 	}
-	backend := httptest.NewServer(worker.Handler(worker.Identity{ID: "pod", Seat: "s", Model: "gpt-5.4"}, os.Getenv("WORKER"), cli))
+	monitored := cli.Monitor(ctx, "gpt-5.4")
+	if a := monitored.AccountStatus(); !a.Valid() || a.Blocked() {
+		t.Fatal("missing or blocked offline snapshot")
+	}
+	backend := httptest.NewServer(worker.Handler(worker.Identity{Provider: "codex", ID: "pod", Seat: "s", Model: "gpt-5.4"}, os.Getenv("WORKER"), monitored))
 	defer backend.Close()
 	g, err := gateway.Load(strings.NewReader(`{"admin_env":"ADMIN","queue_limit":2,"wait_seconds":1,
  "seats":[{"id":"s","capacity":1,"key_env":"PLATFORM"}],

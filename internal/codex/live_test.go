@@ -31,7 +31,12 @@ func TestLiveCLI(t *testing.T) {
 	if err := cli.Verify(ctx); err != nil {
 		t.Fatal("dedicated login or CLI validation failed:", err)
 	}
-	exerciseClient(t, ctx, cli, os.Getenv("NORA_MODEL"))
+	model := os.Getenv("NORA_MODEL")
+	monitored := cli.Monitor(ctx, model)
+	if snapshot := monitored.AccountStatus(); !snapshot.Valid() || snapshot.Blocked() {
+		t.Fatal("Codex account snapshot missing or blocked")
+	}
+	exerciseClient(t, ctx, monitored, model)
 }
 
 const probePrompt = "Use the local shell tool to run exactly cat README.md in the current directory. Reply only with the exact line it contains. Do not perform any other operation."
@@ -43,7 +48,7 @@ func exerciseClient(t *testing.T, ctx context.Context, cli worker.Runner, model 
 	}
 	admin, secret := rand.Text()+rand.Text(), rand.Text()+rand.Text()
 	t.Setenv("TEST_ADMIN", admin)
-	upstream := httptest.NewServer(worker.Handler(worker.Identity{ID: "cli", Seat: "test", Model: model}, secret, cli))
+	upstream := httptest.NewServer(worker.Handler(worker.Identity{Provider: "codex", ID: "cli", Seat: "test", Model: model}, secret, cli))
 	defer upstream.Close()
 	path := filepath.Join(t.TempDir(), "test.db")
 	var key [32]byte
