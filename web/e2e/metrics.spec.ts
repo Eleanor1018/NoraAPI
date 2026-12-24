@@ -149,3 +149,69 @@ test('a 401 with a stalled body signs out immediately and preserves the operatio
   await expect(page).toHaveURL(/#\/operations$/)
   await expect(page.getByText('RPM', { exact: false })).toBeVisible()
 })
+
+async function connectWithMetrics(page: Page, requests: (range: string) => number | null) {
+  await page.route(`**${endpoint}?window=*`, async (route) => {
+    const count = requests(new URL(route.request().url()).searchParams.get('window')!)
+    if (count === null) return route.fulfill({ status: 503 })
+    const response = await route.fetch()
+    const json = await response.json()
+    json.summary.requests = count
+    await route.fulfill({ response, json })
+  })
+  await connect(page)
+  await page.getByRole('combobox', { name: '自动刷新间隔' }).click()
+  await page.getByRole('option', { name: '手动' }).click()
+  await expect(page.getByText('11,111', { exact: true })).toBeVisible()
+}
+
+test('failed manual refresh keeps the snapshot until retry succeeds', async ({ page }) => {
+  let count: number | null = 11111
+  await connectWithMetrics(page, () => count)
+  count = null
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  const warning = page.getByRole('alert').filter({ hasText: '统计未更新' })
+  await expect(warning).toBeVisible()
+  await expect(page.getByText('11,111', { exact: true })).toBeVisible()
+
+  count = 22222
+  await warning.getByRole('button', { name: '重试' }).click()
+  await expect(page.getByText('22,222', { exact: true })).toBeVisible()
+  await expect(warning).toHaveCount(0)
+  await expect(page.getByText('11,111', { exact: true })).toHaveCount(0)
+})
+
+test('switching windows hides the previous snapshot and ignores late results', async ({ page }) => {
+  await connectWithMetrics(page, (range) => range === '1h' ? 11111 : range === '24h' ? 24242 : 15151)
+  // Pause after reading the body so aborting fetch cannot prevent this late result.
+  const gate = await page.evaluateHandle((path) => {
+    const started = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<void>()
+    const read = Response.prototype.json
+    Response.prototype.json = async function () {
+      const data = await read.call(this)
+      if (this.url.endsWith(path)) {
+        Response.prototype.json = read
+        started.resolve()
+        await held.promise
+      }
+      return data
+    }
+    return { started: started.promise, release: held.resolve }
+  }, `${endpoint}?window=24h`)
+  await page.getByRole('button', { name: '24 小时' }).click()
+  await gate.evaluate((g) => g.started)
+  await expect(page.getByText('11,111', { exact: true })).toHaveCount(0)
+
+  const latest = page.getByRole('button', { name: '15 分钟' })
+  await latest.click()
+  const current = page.getByText('15,151', { exact: true })
+  await expect(current).toBeVisible()
+  await gate.evaluate((g) => {
+    g.release()
+    return new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+  })
+  await expect(latest).toHaveAttribute('aria-pressed', 'true')
+  await expect(current).toBeVisible()
+  await expect(page.getByText('24,242', { exact: true })).toHaveCount(0)
+})
