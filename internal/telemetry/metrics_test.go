@@ -29,6 +29,39 @@ func TestMetricsBoundaries(t *testing.T) {
 	}
 }
 
+func TestMetricsArbitrarySpans(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	for _, span := range []time.Duration{MinMetricsWindow, 59 * time.Nanosecond, 17*time.Minute + 2*time.Second, 30*24*time.Hour + 1, math.MaxInt64} {
+		h := NewHistory(64)
+		series := h.Metrics(end, span)
+		if len(series.Buckets) != 30 || !series.Buckets[0].Start.Equal(end.Add(-span)) {
+			t.Fatalf("invalid window for %s", span)
+		}
+		next := end
+		for i := len(series.Buckets) - 1; i >= 0; i-- {
+			start := series.Buckets[i].Start
+			if width := next.Sub(start); width < span/30 || width > span/30+1 {
+				t.Fatalf("unbalanced buckets for %s: %s", span, width)
+			}
+			for _, ts := range []time.Time{start, next.Add(-1)} {
+				h.Add(Record{StartedAt: ts, Outcome: Completed})
+			}
+			next = start
+		}
+		h.Add(Record{StartedAt: next.Add(-1), Outcome: Completed})
+		h.Add(Record{StartedAt: end, Outcome: Completed})
+		m := h.Metrics(end, span)
+		if m.Summary.Completed != 60 {
+			t.Fatalf("incorrect range for %s: %d requests", span, m.Summary.Completed)
+		}
+		for i, b := range m.Buckets {
+			if b.Completed != 2 {
+				t.Fatalf("%s: bucket %d has %d requests", span, i, b.Completed)
+			}
+		}
+	}
+}
+
 func TestMetricsNearestRankAndCoverage(t *testing.T) {
 	end := time.Now()
 	h := NewHistory(201)

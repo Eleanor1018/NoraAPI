@@ -59,8 +59,13 @@ type bucketAcc struct {
 	firsts    []int64
 }
 
+// Keep the number of samples independent of the selected time range.
+const metricBuckets = 30
+
+// MinMetricsWindow ensures every bucket has at least one distinct instant.
+const MinMetricsWindow = metricBuckets * time.Nanosecond
+
 // Metrics takes one snapshot, then groups and sorts outside the writer lock.
-// The three supported windows divide exactly into 30s, 2m or 1h buckets.
 func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 	var records []Record
 	var capacity int
@@ -69,11 +74,11 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		capacity = len(h.buf) // immutable after construction
 	}
 
-	numBuckets := 30
+	numBuckets := metricBuckets
 	if window == 24*time.Hour {
 		numBuckets = 24
 	}
-	if window <= 0 || window%time.Duration(numBuckets) != 0 {
+	if window < MinMetricsWindow {
 		return Metrics{Since: until, Until: until, Capacity: capacity, ByModel: []ModelSummary{}, Buckets: []MetricBucket{}, Reasons: []ReasonCount{}}
 	}
 	since := until.Add(-window)
@@ -86,7 +91,11 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		cutoff := first.StartedAt.Add(time.Duration(first.DurationMS)*time.Millisecond + time.Millisecond)
 		limited = cutoff.After(since)
 	}
+	// Give the first few buckets one extra nanosecond each. Multiplying
+	// elapsed time by the bucket count could overflow on long ranges.
 	width := window / time.Duration(numBuckets)
+	extra := window % time.Duration(numBuckets)
+	split := extra * (width + 1)
 	bucketAccs := make([]bucketAcc, numBuckets)
 	minuteStart := until.Add(-time.Minute)
 	var overall, lastMinute summaryAcc
@@ -128,7 +137,13 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 			reasonCounts[reason]++
 		}
 
-		idx := r.StartedAt.Sub(since) / width
+		elapsed := r.StartedAt.Sub(since)
+		var idx time.Duration
+		if elapsed < split {
+			idx = elapsed / (width + 1)
+		} else {
+			idx = (elapsed - extra) / width
+		}
 		b := &bucketAccs[idx]
 		b.acc.add(r)
 		// A quick rejection should not make a slow upstream look healthy.
@@ -161,7 +176,7 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 		b := &bucketAccs[i]
 		s := b.acc.summary
 		buckets[i] = MetricBucket{
-			Start:       since.Add(time.Duration(i) * width),
+			Start:       since.Add(time.Duration(i)*width + min(time.Duration(i), extra)),
 			Requests:    s.Requests,
 			Completed:   s.Completed,
 			Failed:      s.Failed,
