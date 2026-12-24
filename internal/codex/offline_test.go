@@ -119,6 +119,7 @@ func TestOfflineCLI(t *testing.T) {
 		t.Fatal("runner setup:", err)
 	}
 	monitored := cli.Monitor(ctx, "gpt-5.4")
+	defer monitored.Close()
 	if a := monitored.AccountStatus(); !a.Valid() || a.Blocked() {
 		t.Fatal("missing or blocked offline snapshot")
 	}

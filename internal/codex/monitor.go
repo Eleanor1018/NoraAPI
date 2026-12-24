@@ -15,6 +15,8 @@ import (
 // idle refresh, waits for process teardown, then acquires the home itself.
 type Monitored struct {
 	runner  Runner
+	stop    context.CancelFunc
+	stopped chan struct{}
 	latest  atomic.Pointer[account.Snapshot]
 	mu      sync.Mutex
 	running bool
@@ -23,7 +25,12 @@ type Monitored struct {
 }
 
 func (r Runner) Monitor(ctx context.Context, model string) *Monitored {
-	m := &Monitored{runner: r}
+	return r.monitor(ctx, model, 2*time.Minute)
+}
+
+func (r Runner) monitor(parent context.Context, model string, interval time.Duration) *Monitored {
+	ctx, stopMonitor := context.WithCancel(parent)
+	m := &Monitored{runner: r, stop: stopMonitor, stopped: make(chan struct{})}
 	check := func(ctx context.Context) (a account.Snapshot, err error) {
 		cliCtx, stop := context.WithCancel(ctx)
 		defer stop()
@@ -42,7 +49,8 @@ func (r Runner) Monitor(ctx context.Context, model string) *Monitored {
 	}
 	m.refresh(ctx, check)
 	go func() {
-		ticker := time.NewTicker(2 * time.Minute)
+		defer close(m.stopped)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -54,6 +62,13 @@ func (r Runner) Monitor(ctx context.Context, model string) *Monitored {
 		}
 	}()
 	return m
+}
+
+// Close cancels idle checks and waits for the CLI process, temporary directory
+// and exclusive home lock to be cleaned up before the host exits.
+func (m *Monitored) Close() {
+	m.stop()
+	<-m.stopped
 }
 
 func (m *Monitored) AccountStatus() *account.Snapshot { return m.latest.Load() }

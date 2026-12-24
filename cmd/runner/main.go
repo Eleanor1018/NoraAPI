@@ -66,18 +66,21 @@ func run() {
 	if *verify {
 		return
 	}
-	var executor worker.Runner = cli
-	if c, ok := cli.(codex.Runner); ok {
-		executor = c.Monitor(ctx, id.Model)
-	}
-	handler := worker.Handler(id, secret, executor)
-	if *connect != "" {
-		if err := tunnel.Connect(ctx, *connect, id.ID, secret, handler); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if err := serve.HTTP(ctx, *addr, handler); err != nil {
+	if err := serveRunner(ctx, cli, id, secret, *connect, *addr); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func serveRunner(ctx context.Context, cli worker.Runner, id worker.Identity, secret, connect, addr string) error {
+	executor := cli
+	if c, ok := cli.(codex.Runner); ok {
+		monitor := c.Monitor(ctx, id.Model)
+		defer monitor.Close()
+		executor = monitor
+	}
+	handler := worker.Handler(id, secret, executor)
+	if connect != "" {
+		return tunnel.Connect(ctx, connect, id.ID, secret, handler)
+	}
+	return serve.HTTP(ctx, addr, handler)
 }

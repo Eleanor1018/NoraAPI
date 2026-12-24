@@ -33,6 +33,7 @@ func TestLiveCLI(t *testing.T) {
 	}
 	model := os.Getenv("NORA_MODEL")
 	monitored := cli.Monitor(ctx, model)
+	defer monitored.Close()
 	if snapshot := monitored.AccountStatus(); !snapshot.Valid() || snapshot.Blocked() {
 		t.Fatal("Codex account snapshot missing or blocked")
 	}
