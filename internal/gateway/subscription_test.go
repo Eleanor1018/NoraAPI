@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -99,6 +100,28 @@ func TestLegacyWorkerRejectsAmbiguousBilling(t *testing.T) {
 		raw := strings.Replace(config, `"id":"pod"`, `"id":"pod",`+field, 1)
 		if _, err := Load(strings.NewReader(raw)); err == nil {
 			t.Fatal(field)
+		}
+	}
+}
+
+func TestCodexPauseDowngradeAndReupgrade(t *testing.T) {
+	tokens(t)
+	s := overlay{PausedProviders: map[string][]string{"s": {"claude", "codex", "gemini"}}}
+	for _, paused := range []bool{true, false} {
+		if !paused {
+			s.PausedProviders["s"] = []string{"claude", "gemini"}
+		}
+		raw, err := s.encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var legacy struct{ Paused map[string]bool }
+		if json.Unmarshal(raw, &legacy) != nil || legacy.Paused["s"] != paused {
+			t.Fatal("lost or stale legacy Codex pause")
+		}
+		g, err := LoadState(strings.NewReader(config), nil, raw)
+		if err != nil || !slices.Equal(g.pool.PausedProviders("s"), s.PausedProviders["s"]) {
+			t.Fatal("lost provider pauses", err)
 		}
 	}
 }

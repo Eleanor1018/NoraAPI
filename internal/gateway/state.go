@@ -109,14 +109,17 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	if s.PausedProviders == nil {
 		s.PausedProviders = map[string][]string{}
 	}
-	for id := range s.Paused {
-		s.PausedProviders[id] = []string{"codex"}
+	for id, paused := range s.Paused {
+		if _, current := s.PausedProviders[id]; paused && !current {
+			s.PausedProviders[id] = []string{"codex"}
+		}
 	}
 	s.Paused = nil
 	for id, providers := range s.PausedProviders {
+		// A previously paused static seat may no longer be deployed.
 		if !owners[id] {
 			continue
-		} // A previously paused static seat may no longer be deployed.
+		}
 		for _, provider := range providers {
 			if account.Mode(provider, account.Subscription) == "" || !g.pool.SetPaused(id, provider, true) {
 				return errors.New("invalid stored subscription pause")
@@ -127,10 +130,22 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	return nil
 }
 
+// Keep the pre-v0.7 Codex pause field in storage for rollback. Compute it
+// from the current provider list so resuming a seat cannot leave stale flags.
+func (s overlay) encode() ([]byte, error) {
+	s.Paused = map[string]bool{}
+	for id, providers := range s.PausedProviders {
+		if slices.Contains(providers, "codex") {
+			s.Paused[id] = true
+		}
+	}
+	return json.Marshal(s)
+}
+
 // The caller holds writer. Changes become visible only after the durable write.
 func (g *Gateway) commit(ctx context.Context, next overlay, publish func()) error {
 	if g.db != nil {
-		raw, err := json.Marshal(next)
+		raw, err := next.encode()
 		if err != nil {
 			return err
 		}
