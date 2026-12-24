@@ -55,7 +55,7 @@ if test -e "$CODEX_HOME/first"; then
 fi
 touch "$CODEX_HOME/first"
 echo '{"id":4,"result":{"data":[]}}'`)
-	m := r.monitor(t.Context(), "test", 25*time.Millisecond)
+	m := account.Monitor(t.Context(), r, "test", 25*time.Millisecond)
 	defer m.Close()
 	file := filepath.Join(os.Getenv("CODEX_HOME"), "checking")
 	for until := time.Now().Add(5 * time.Second); ; {

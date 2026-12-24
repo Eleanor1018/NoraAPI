@@ -1,0 +1,145 @@
+package account
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+const RefreshInterval = 2 * time.Minute
+
+// Provider reports only structured observations. Both methods are serialized,
+// and must finish using the callback before returning.
+type Provider interface {
+	Probe(context.Context, string, func(Snapshot)) (Snapshot, error)
+	RunObserved(context.Context, turn.Request, turn.Emit, func(Snapshot)) error
+}
+
+// Monitored serializes use of the dedicated CLI home. A turn preempts an
+// idle refresh, waits for process teardown, then acquires the home itself.
+type Monitored struct {
+	runner  Provider
+	stop    context.CancelFunc
+	stopped chan struct{}
+	latest  atomic.Pointer[Snapshot]
+	mu      sync.Mutex
+	running bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func Monitor(parent context.Context, r Provider, model string, interval time.Duration) *Monitored {
+	ctx, stopMonitor := context.WithCancel(parent)
+	m := &Monitored{runner: r, stop: stopMonitor, stopped: make(chan struct{})}
+	check := func(ctx context.Context) (Snapshot, error) {
+		return r.Probe(ctx, model, m.Observe)
+	}
+	m.refresh(ctx, check)
+	go func() {
+		defer close(m.stopped)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				m.refresh(ctx, check)
+			}
+		}
+	}()
+	return m
+}
+
+// Close cancels idle checks and waits for the CLI process, temporary directory
+// and exclusive home lock to be cleaned up before the host exits.
+func (m *Monitored) Close() {
+	m.stop()
+	<-m.stopped
+}
+
+func (m *Monitored) AccountStatus() *Snapshot { return m.latest.Load() }
+
+func (m *Monitored) Observe(a Snapshot) { m.publish(a, nil) }
+
+func (m *Monitored) publish(a Snapshot, err error) {
+	switch {
+	case errors.Is(err, ErrLogin):
+		a = Snapshot{Login: LoginRequired, CheckedAt: time.Now().Unix()}
+	case errors.Is(err, ErrMismatch):
+		a = Snapshot{Login: Mismatch, CheckedAt: time.Now().Unix()}
+	case err != nil:
+		return // Keep the last observation and its original timestamp.
+	}
+	if !a.Valid() {
+		return
+	}
+	if prev := m.latest.Load(); prev != nil && a.Allowed == nil {
+		if a.Login == Unconfirmed && (prev.Login == LoginRequired || prev.Login == Mismatch) {
+			return
+		}
+		a.Limited = prev.Limited
+	}
+	m.latest.Store(&a)
+}
+
+func (m *Monitored) refresh(parent context.Context, check func(context.Context) (Snapshot, error)) {
+	m.mu.Lock()
+	if m.running || m.cancel != nil || parent.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	m.cancel, m.done = cancel, make(chan struct{})
+	m.mu.Unlock()
+
+	a, err := check(ctx)
+	m.mu.Lock()
+	if ctx.Err() == nil || a.Blocked() || errors.Is(err, ErrLogin) || errors.Is(err, ErrMismatch) {
+		m.publish(a, err)
+	}
+	cancel()
+	m.cancel = nil
+	close(m.done)
+	m.mu.Unlock()
+}
+
+func (m *Monitored) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return turn.ErrBusy
+	}
+	m.running = true
+	done := m.done
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.running = false
+		m.mu.Unlock()
+	}()
+	if done != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+	// A negative observation can arrive before the next gateway heartbeat.
+	if m.latest.Load().Blocked() {
+		return turn.ErrUnavailable
+	}
+	err := m.runner.RunObserved(ctx, req, emit, m.Observe)
+	if errors.Is(err, ErrLogin) || errors.Is(err, ErrMismatch) {
+		m.publish(Snapshot{}, err)
+		return turn.ErrUnavailable
+	}
+	return err
+}

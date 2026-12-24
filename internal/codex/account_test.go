@@ -58,7 +58,7 @@ func TestAccountUnknownAndDenied(t *testing.T) {
 }
 
 func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
-	m := new(Monitored)
+	m := new(account.Monitored)
 	for _, raw := range []string{
 		`{"id":1,"error":{"code":401}}`,
 		`{"id":1,"error":{"code":-32603,"data":{"codexErrorInfo":"unauthorized"}}}`,
@@ -69,7 +69,7 @@ func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
 		if a.Login != account.LoginRequired {
 			t.Fatal(a)
 		}
-		m.publish(a, nil)
+		m.Observe(a)
 	}
 	// Cached identity plus a failed usage request is not authenticated recovery.
 	for _, raw := range []string{`{"id":1,"error":{"message":"unauthorized 401"}}`, `{"id":1,"result":{}}`} {
@@ -78,13 +78,13 @@ func TestAuthDenialRequiresAuthenticatedRecovery(t *testing.T) {
 		if a.Login != account.Unconfirmed || a.Blocked() {
 			t.Fatal("ambiguous probe classified as an auth decision")
 		}
-		m.publish(a, nil)
+		m.Observe(a)
 		if !m.AccountStatus().Blocked() {
 			t.Fatal("lost auth block")
 		}
 	}
 	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"rateLimits":{}}}`))
-	m.publish(s.limits(), nil)
+	m.Observe(s.limits())
 	if m.AccountStatus().Blocked() {
 		t.Fatal("authenticated recovery not accepted")
 	}

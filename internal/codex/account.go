@@ -10,8 +10,8 @@ import (
 )
 
 var (
-	errLogin    = errors.New("codex login required")
-	errMismatch = errors.New("unexpected codex account")
+	errLogin    = account.ErrLogin
+	errMismatch = account.ErrMismatch
 )
 
 func (s *rpc) verifyAccount(expected string) error {
