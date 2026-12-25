@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -70,10 +71,18 @@ func (s overlay) clone() overlay {
 		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
+// A JSON field alone cannot fence old gateways: they ignore unknown fields,
+// then authorize project and restricted keys as ordinary seat credentials.
+// Prefix new state inside the encrypted payload so legacy decoders fail closed.
+const controlV2 = "nora-control-v2\n"
+
 func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	s := overlay{Activated: map[string]bool{}, Draining: map[string]bool{}, PausedProviders: map[string][]string{}}
-	if len(data) > 0 && json.Unmarshal(data, &s) != nil {
-		return errors.New("invalid control state")
+	if len(data) > 0 {
+		data = bytes.TrimPrefix(data, []byte(controlV2))
+		if json.Unmarshal(data, &s) != nil {
+			return errors.New("invalid control state")
+		}
 	}
 	for _, seat := range s.Seats {
 		if owners[seat.ID] {
@@ -159,7 +168,17 @@ func (s overlay) encode() ([]byte, error) {
 			s.Paused[id] = true
 		}
 	}
-	return json.Marshal(s)
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(s.Projects) > 0 || slices.ContainsFunc(s.Backends, func(b binding) bool { return b.Version != 0 }) ||
+		slices.ContainsFunc(s.Keys, func(k issuedKey) bool {
+			return k.Project != "" || k.Models != nil || k.ExpiresAt != nil || k.MaxConcurrency != 0 || k.RPM != 0
+		}) {
+		raw = append([]byte(controlV2), raw...)
+	}
+	return raw, nil
 }
 
 // The caller holds writer. Changes become visible only after the durable write.
