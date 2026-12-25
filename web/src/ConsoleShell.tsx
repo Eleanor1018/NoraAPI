@@ -359,6 +359,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 keys={status.keys}
                 seats={status.seats}
                 projects={status.projects}
+                workers={status.workers}
+                onUpdateKey={gateway.updateKeyPolicy}
                 onSaveProject={gateway.saveProject}
                 onCreateKey={handleCreateKey}
                 onRevokeKey={handleRevokeKey}
