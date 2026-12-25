@@ -1,0 +1,123 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { expect, test } from '@playwright/test'
+
+const token = process.env.NORA_DEMO_TOKEN
+test.skip(!token, 'Requires the isolated loopback demo')
+
+for (const width of [1440, 390]) {
+  test(`channel lifecycle at ${width}px`, async ({ page, request, baseURL }) => {
+    expect(new URL(baseURL!).hostname).toBe('127.0.0.1')
+    const id = `channel-${width}`
+    const key = `private-demo-${width}`
+    const models = [`fast-${width}`, `full-${width}`]
+    const calls: string[] = []
+    const mock = createServer(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const { model } = JSON.parse(body)
+      calls.push(model)
+      const expected = calls.length === 1 ? key : key + '-rotated'
+      if (req.headers.authorization !== 'Bearer ' + expected || req.url !== '/v1/responses') {
+        res.writeHead(403).end()
+        return
+      }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ status: 'completed', output_text: 'private-response' }))
+    })
+    mock.listen(0, '127.0.0.1')
+    await once(mock, 'listening')
+    try {
+      const address = mock.address()
+      if (!address || typeof address === 'string') throw new Error('expected loopback listener')
+      const url = `http://127.0.0.1:${address.port}/v1`
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      await page.setViewportSize({ width, height: width > 400 ? 960 : 844 })
+      await page.goto('/admin/#/channels')
+      await page.getByPlaceholder('运维令牌').fill(token!)
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      await button('连接控制台').click()
+      const dialog = page.getByRole('dialog')
+      const card = page.getByRole('article', { name: id })
+      const action = (name: string) => card.getByRole('button', { name, exact: true })
+      const snapshot = async (name: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        if (process.env.SNAPSHOT_DIR) {
+          await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/${name}-${width}.png`, animations: 'disabled' })
+        }
+      }
+      await button('新建渠道').click()
+      await dialog.getByLabel('渠道 ID').fill(id)
+      await dialog.getByLabel('提供方').fill('sandbox')
+      await dialog.getByLabel('Base URL').fill(url)
+      await dialog.getByLabel('公开模型', { exact: true }).fill(models[0])
+      await dialog.getByLabel('上游模型', { exact: true }).fill('vendor/fast')
+      await button('添加模型').click()
+      await dialog.getByLabel('公开模型 2').fill(models[1])
+      await dialog.getByLabel('上游模型 2').fill('vendor/full')
+      await snapshot('channel-create')
+      await dialog.getByLabel('上游密钥').fill(key)
+      await button('创建渠道').click()
+      await expect(dialog).toBeHidden()
+      await expect(card).toContainText('待验证')
+      await expect(action('启用')).toHaveCount(0)
+      await expect(card).toContainText('vendor/full')
+      await page.getByLabel('搜索渠道').fill(models[1])
+      await expect(page.getByRole('article')).toHaveCount(1)
+      await page.getByLabel('搜索渠道').clear()
+
+      async function verify(model: string, upstream: string) {
+        const before = calls.length
+        await action('试调用').click()
+        await expect(button('发起试调用')).toBeDisabled()
+        await dialog.getByLabel('试调用模型').click()
+        await page.getByRole('option', { name: model }).click()
+        await expect(dialog).toContainText(upstream)
+        await expect(dialog).toContainText('按量费用')
+        await expect(button('发起试调用')).toBeDisabled()
+        await dialog.getByRole('checkbox').check()
+        expect(calls).toHaveLength(before)
+        if (!before) await snapshot('channel-confirm')
+        await button('发起试调用').click()
+        await expect(card).toContainText('试调用通过')
+        await expect(card).toContainText('待启用')
+        expect(calls).toHaveLength(before + 1)
+        expect(calls.at(-1)).toBe(upstream)
+        await action('启用').click()
+        await expect(dialog).toContainText(upstream)
+        await button('确认启用').click()
+        await expect(card).toContainText('已启用')
+      }
+
+      await verify(models[1], 'vendor/full')
+      await snapshot('channels')
+      await action('编辑').click()
+      await expect(dialog.getByLabel('上游密钥')).toHaveValue('')
+      await expect(dialog.getByLabel('Base URL')).toHaveValue('')
+      await expect(dialog.getByLabel('渠道 ID')).toBeDisabled()
+      await dialog.getByLabel('上游密钥').fill(key + '-rotated')
+      await dialog.getByLabel('上游模型', { exact: true }).fill('vendor/new')
+      await button('移除模型 2').click()
+      await button('保存为待验证').click()
+      await expect(card).toContainText('待验证')
+      await expect(card).not.toContainText('vendor/full')
+      await verify(models[0], 'vendor/new')
+      await action('下线').click()
+      await button('确认下线').click()
+      await expect(card).toContainText('已下线')
+      expect(calls).toEqual(['vendor/full', 'vendor/new'])
+      const status = await (await request.get('/admin/api/status', {
+        headers: { Authorization: `Bearer ${token}` },
+      })).text()
+      expect(status).not.toContain('private-')
+      expect(status).not.toContain(url)
+      await expect(page.locator('body')).not.toContainText('private-')
+      expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('private-')
+      expect(errors).toEqual([])
+    } finally {
+      mock.close()
+      mock.closeAllConnections()
+    }
+  })
+}
