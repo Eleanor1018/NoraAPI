@@ -22,6 +22,8 @@ func (p *Pool) Status() Status {
 	s := Status{Workers: []Worker{}, Pending: []Worker{}, Queued: len(p.queue), QueueLimit: p.limit, Uptime: int64(time.Since(p.start).Seconds())}
 	now := time.Now()
 	for _, w := range p.workers {
+		s.Completed += w.Completed
+		s.Failed += w.Failed
 		if w.Pending {
 			s.Pending = append(s.Pending, *w)
 			continue
@@ -31,8 +33,6 @@ func (p *Pool) Status() Status {
 			snapshot.Healthy = false
 		}
 		s.Workers = append(s.Workers, snapshot)
-		s.Completed += w.Completed
-		s.Failed += w.Failed
 	}
 	for _, seat := range p.seats {
 		s.Seats = append(s.Seats, *seat)

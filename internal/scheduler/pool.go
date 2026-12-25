@@ -111,13 +111,8 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
 		if w.Kind == API {
 			w.AuthMode = account.APIKey
-			w.Models, w.Version = spec.Models, spec.Version
-			w.Capacity = max(1, spec.Capacity)
 			w.Healthy = true
-			if spec.RPM > 0 {
-				w.RPM = spec.RPM
-				p.rates[w.ID] = rate.NewLimiter(rate.Limit(w.RPM)/60, min(w.RPM, w.Capacity))
-			}
+			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
 			if w.Provider == "" {
@@ -426,7 +421,8 @@ func (p *Pool) Drain(id string, drain bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
-	if w == nil || w.Pending {
+	// A drained channel may be awaiting verification when restored.
+	if w == nil || (w.Pending && w.Version == 0) {
 		return false
 	}
 	w.Draining = drain
@@ -474,7 +470,7 @@ func (p *Pool) Activate(id string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
-	if w == nil {
+	if w == nil || w.Version != 0 {
 		return false
 	}
 	if w.Pending {

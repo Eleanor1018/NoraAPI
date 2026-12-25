@@ -32,9 +32,17 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 			}
 		}
 	}
+	p.configureAPI(w, spec)
+	if !w.Pending {
+		p.addRoute(w)
+	}
+	p.dispatch()
+}
+
+func (p *Pool) configureAPI(w *Worker, spec Worker) {
 	w.Provider, w.Protocol = spec.Provider, spec.Protocol
 	w.Model, w.Models, w.Version = spec.Model, spec.Models, spec.Version
-	w.Pending, w.Capacity, w.RPM = spec.Pending, spec.Capacity, spec.RPM
+	w.Pending, w.Capacity, w.RPM = spec.Pending, max(1, spec.Capacity), spec.RPM
 	w.Busy = w.Active >= w.Capacity
 	if w.RPM == 0 {
 		delete(p.rates, w.ID)
@@ -44,10 +52,6 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 	} else {
 		p.rates[w.ID] = rate.NewLimiter(rate.Limit(w.RPM)/60, min(w.RPM, w.Capacity))
 	}
-	if !w.Pending {
-		p.addRoute(w)
-	}
-	p.dispatch()
 }
 
 // TryCheck reserves a pending API directly. A paid trial never joins a

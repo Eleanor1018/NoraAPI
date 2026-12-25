@@ -47,3 +47,27 @@ func TestSharedAPI(t *testing.T) {
 		t.Fatal("rate limit multiplied by models or reset on replacement")
 	}
 }
+
+func TestManagedChannelRetainsDrainAndCounters(t *testing.T) {
+	spec := Worker{ID: "paid", Kind: API, Seat: "a", Model: "m", Version: 1, Pending: true, Capacity: 1}
+	p := New([]Seat{{ID: "a", Capacity: 1}}, []Worker{spec}, 0, time.Second)
+	if p.Activate(spec.ID) || !p.Drain(spec.ID, true) {
+		t.Fatal("legacy activation or lost persisted drain")
+	}
+	spec.Version++
+	spec.Pending = false
+	p.ReplaceAPI(spec)
+	if p.Run(t.Context(), "a", "m", "", accept) != turn.ErrUnavailable {
+		t.Fatal("re-enabled a drained channel")
+	}
+	p.Drain(spec.ID, false)
+	if p.Run(t.Context(), "a", "m", "", accept) != nil {
+		t.Fatal("resume")
+	}
+	spec.Pending = true
+	spec.Version++
+	p.ReplaceAPI(spec)
+	if p.Status().Completed != 1 {
+		t.Fatal("withdrawal dropped cumulative request counts")
+	}
+}
