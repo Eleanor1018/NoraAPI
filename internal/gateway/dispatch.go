@@ -81,8 +81,8 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			admitted = true
 			g.mu.RLock()
 			authorized := g.keys[auth.Platform(r)] == seat
-			target := g.backends.Target(seat, model, id)
-			current := target != nil && target == registry.Target(seat, model, id) && g.pool.Enabled(id)
+			target := g.backends.PublishedTarget(seat, model, id, route)
+			current := target != nil && target == registry.Target(seat, model, id)
 			g.mu.RUnlock()
 			if !authorized {
 				out.record.Reason = "key_revoked"

@@ -179,6 +179,7 @@ func (g *Gateway) setChannelEnabled(w http.ResponseWriter, r *http.Request) {
 // registry and scheduling policy together only after durable storage succeeds.
 func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id string, version uint64, creating bool, mutate func(*binding) int) {
 	var view channelView
+	var conflictModel, conflictID string
 	code := g.change(r, func(s *overlay) (func(), int) {
 		b := s.channel(id)
 		status := 200
@@ -194,7 +195,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		} else if b.revision() != version {
 			return nil, 409
 		}
-		old, oldURL := b.Secret, b.BaseURL
+		old, oldURL, wasPending := b.Secret, b.BaseURL, b.Pending
 		if code := mutate(b); code != 0 {
 			return nil, code
 		}
@@ -207,7 +208,16 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		// A trial or state transition changes no connection settings. Keep
 		// the exact target held by callers waiting on a compatible replica.
 		if !creating && r.Method == http.MethodPost {
+			registry := g.backends
+			if b.Pending != wasPending {
+				registry = registry.Clone()
+				conflictModel, conflictID = registry.SetPending(id, b.Pending)
+				if conflictID != "" {
+					return nil, 409
+				}
+			}
 			return func() {
+				g.backends = registry
 				view.Active = g.pool.SetAPIState(id, b.Version, b.Pending)
 				// A completed trial holds its own slot until this handler exits.
 				if b.Pending && b.Check != nil {
@@ -224,7 +234,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		}
 		draft := &Gateway{backends: g.backends.Clone()}
 		draft.backends.Remove(id)
-		spec, err := draft.register(b.BackendConfig, b.Secret)
+		spec, err := draft.register(*b)
 		if err != nil {
 			return nil, 400
 		}
@@ -243,6 +253,13 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 			}
 		}, status
 	})
+	if conflictID != "" {
+		respond(w, code, map[string]any{"error": map[string]string{
+			"code": "channel_model_conflict", "model": conflictModel, "channel_id": conflictID,
+			"message": "公开模型 " + conflictModel + " 与渠道 " + conflictID + " 的提供方或协议不一致",
+		}})
+		return
+	}
 	if code != 200 && code != 201 {
 		reject(w, code)
 		return

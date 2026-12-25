@@ -45,26 +45,27 @@ type Target struct {
 }
 
 type Registry struct {
-	routes map[key]map[string]*Target
-	probes map[string]Probe
+	routes  map[key]map[string]*Target
+	pending map[string]bool // Managed API drafts are reachable only by explicit trials.
+	probes  map[string]Probe
 }
 
 func NewRegistry() *Registry {
-	return &Registry{routes: make(map[key]map[string]*Target), probes: make(map[string]Probe)}
+	return &Registry{routes: make(map[key]map[string]*Target), probes: make(map[string]Probe), pending: make(map[string]bool)}
 }
 
 // Clone makes a staging registry. Only publish it after the control write commits.
 func (r *Registry) Clone() *Registry {
-	return &Registry{routes: maps.Clone(r.routes), probes: maps.Clone(r.probes)}
+	return &Registry{routes: maps.Clone(r.routes), probes: maps.Clone(r.probes), pending: maps.Clone(r.pending)}
 }
 
 // Register is called on an unpublished registry.
 func (r *Registry) Register(id, seat, model string, route Route, endpoint Endpoint) error {
-	return r.RegisterModels(id, seat, map[string]Target{model: {route, endpoint}})
+	return r.RegisterModels(id, seat, map[string]Target{model: {route, endpoint}}, false)
 }
 
 // Only the changed model indexes are copied from the previous registry.
-func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) error {
+func (r *Registry) RegisterModels(id, seat string, targets map[string]Target, pending bool) error {
 	if r.Has(id) || len(targets) == 0 {
 		return errors.New("duplicate or invalid backend")
 	}
@@ -72,9 +73,12 @@ func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) er
 		if target.Execute == nil {
 			return errors.New("invalid backend")
 		}
-		if prior, ok := r.Resolve(seat, model); ok && prior != target.policy() {
+		if r.conflict(key{seat, model}, target, pending) != "" {
 			return errors.New("ambiguous backend route: use distinct public model names")
 		}
+	}
+	if pending {
+		r.pending[id] = true
 	}
 	for model, target := range targets {
 		k := key{seat, model}
@@ -88,7 +92,40 @@ func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) er
 	return nil
 }
 
+// Reserve the CLI / direct billing boundary even for drafts. Only published
+// API replicas must agree on the provider and protocol.
+func (r *Registry) conflict(k key, target Target, pending bool) string {
+	for id, prior := range r.routes[k] {
+		if target.Kind == "api" && prior.Kind == "api" && (pending || r.pending[id]) {
+			continue
+		}
+		if prior.policy() != target.policy() {
+			return id
+		}
+	}
+	return ""
+}
+
+// SetPending checks all aliases before publishing any of them. It leaves the
+// immutable adapters intact and reports only public identifiers on conflict.
+func (r *Registry) SetPending(id string, pending bool) (model, peer string) {
+	if pending {
+		r.pending[id] = true
+		return "", ""
+	}
+	for k, targets := range r.routes {
+		if t := targets[id]; t != nil {
+			if other := r.conflict(k, *t, false); other != "" {
+				return k.model, other
+			}
+		}
+	}
+	delete(r.pending, id)
+	return "", ""
+}
+
 func (r *Registry) Remove(id string) {
+	delete(r.pending, id)
 	delete(r.probes, id)
 	for k, targets := range r.routes {
 		if targets[id] == nil {
@@ -113,14 +150,26 @@ func (route Route) policy() Route {
 // Resolve identifies the common routing policy. Select the actual upstream
 // model only after the scheduler has leased a specific backend.
 func (r *Registry) Resolve(seat, model string) (Route, bool) {
-	for _, target := range r.routes[key{seat, model}] {
-		return target.policy(), true
+	for id, target := range r.routes[key{seat, model}] {
+		if !r.pending[id] {
+			return target.policy(), true
+		}
 	}
 	return Route{}, false
 }
 
 func (r *Registry) Target(seat, model, id string) *Target {
 	return r.routes[key{seat, model}][id]
+}
+
+// PublishedTarget rechecks the selected replica against the public policy
+// resolved before admission. Trials may access unpublished targets via Target.
+func (r *Registry) PublishedTarget(seat, model, id string, policy Route) *Target {
+	t := r.Target(seat, model, id)
+	if t == nil || r.pending[id] || t.policy() != policy {
+		return nil
+	}
+	return t
 }
 
 func (r *Registry) Has(id string) bool {

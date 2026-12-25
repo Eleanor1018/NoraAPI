@@ -286,3 +286,60 @@ func TestChannelQueueOnReplicaActivation(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelPolicySwitchAndRestart(t *testing.T) {
+	tokens(t)
+	path := filepath.Join(t.TempDir(), "channels.db")
+	g, h := loadDB(t, path)
+	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":2}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" {
+			respond(w, 200, map[string]any{"choices": []any{map[string]string{"finish_reason": "stop"}}})
+			return
+		}
+		respond(w, 200, map[string]string{"status": "completed"})
+	}))
+	defer up.Close()
+	first := fmt.Sprintf(channelJSON, up.URL)
+	channelCall(t, h, "POST", channelsPath, first, 201)
+	channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 200)
+	channelCall(t, h, "POST", channelPath+"/disable", `{"version":3}`, 200)
+	if _, ok := g.backends.Resolve("s", "one"); ok {
+		t.Fatal("disabled channel still owns the route")
+	}
+	second := strings.NewReplacer(`"first"`, `"second"`, "private-vendor-key", "private-second",
+		`"vendor"`, `"another"`, `"responses"`, `"chat_completions"`, `"one"`, `"third"`).Replace(first)
+	replica := channelsPath + "/second"
+	if call(h, "POST", channelsPath, "ADMIN", second).Code != 201 ||
+		call(h, "POST", replica+"/test", "ADMIN", trialBody).Code != 200 ||
+		call(h, "POST", replica+"/enable", "ADMIN", `{"version":2}`).Code != 200 {
+		t.Fatal("could not reuse disabled route")
+	}
+	channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "4", 1), 200)
+	conflict := call(h, "POST", channelPath+"/enable", "ADMIN", `{"version":5}`)
+	if conflict.Code != 409 || !strings.Contains(conflict.Body.String(), `"channel_id":"second"`) ||
+		!strings.Contains(conflict.Body.String(), `"model":"two"`) || strings.Contains(conflict.Body.String(), "private-") ||
+		strings.Contains(conflict.Body.String(), up.URL) {
+		t.Fatal("activation conflict missing or unsafe")
+	}
+	g.db.Close()
+	g, h = loadDB(t, path)
+	if route, ok := g.backends.Resolve("s", "two"); !ok || route.Provider != "another" || route.Protocol != "chat_completions" {
+		t.Fatal("pending channel displaced the active route on restart")
+	}
+	if _, ok := g.backends.Resolve("s", "one"); ok || g.pool.Enabled("first") {
+		t.Fatal("failed multi-model activation partially published")
+	}
+	if call(h, "POST", replica+"/disable", "ADMIN", `{"version":3}`).Code != 200 {
+		t.Fatal("disable second")
+	}
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":5}`, 200)
+	g.db.Close()
+	g, _ = loadDB(t, path)
+	if route, ok := g.backends.Resolve("s", "two"); !ok || route.Provider != "vendor" || route.Protocol != "responses" {
+		t.Fatal("reversed activation order changed the restored policy")
+	}
+}

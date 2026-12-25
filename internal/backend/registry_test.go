@@ -32,7 +32,7 @@ func TestRegistryReplacesOnlySelectedConnection(t *testing.T) {
 	a := Route{Kind: "api", Protocol: Responses, Provider: "vendor", UpstreamModel: "v1"}
 	b := a
 	b.UpstreamModel = "v2"
-	if r.RegisterModels("first", "s", map[string]Target{"x": {a, e}, "y": {b, e}}) != nil || r.Register("other", "s", "x", b, e) != nil {
+	if r.RegisterModels("first", "s", map[string]Target{"x": {a, e}, "y": {b, e}}, false) != nil || r.Register("other", "s", "x", b, e) != nil {
 		t.Fatal("failed to register model mappings")
 	}
 	stage := r.Clone()
@@ -43,5 +43,30 @@ func TestRegistryReplacesOnlySelectedConnection(t *testing.T) {
 	b.Protocol = Chat
 	if stage.Register("bad", "s", "x", b, e) == nil {
 		t.Fatal("mixed API protocols")
+	}
+}
+
+func TestDraftPreservesBillingBoundaryAndTargetIdentity(t *testing.T) {
+	r := NewRegistry()
+	e := Endpoint{Execute: func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error { return nil }}
+	api := Route{Kind: "api", Provider: "vendor", Protocol: Responses, UpstreamModel: "actual"}
+	if err := r.RegisterModels("draft", "s", map[string]Target{"m": {api, e}}, true); err != nil {
+		t.Fatal(err)
+	}
+	original := r.Target("s", "m", "draft")
+	if original == nil || r.PublishedTarget("s", "m", "draft", api.policy()) != nil {
+		t.Fatal("trial target missing or already public")
+	}
+	if r.Register("cli", "s", "m", Route{Kind: "runner", Protocol: Responses}, e) == nil {
+		t.Fatal("a draft allowed implicit CLI / API overlap")
+	}
+	next := r.Clone()
+	if _, peer := next.SetPending("draft", false); peer != "" {
+		t.Fatal("activation conflict")
+	}
+	if next.PublishedTarget("s", "m", "draft", api.policy()) != original ||
+		next.PublishedTarget("s", "m", "draft", Route{Kind: "api", Protocol: Chat}) != nil ||
+		r.PublishedTarget("s", "m", "draft", api.policy()) != nil {
+		t.Fatal("publication changed the binding, admitted a stale policy or mutated the old snapshot")
 	}
 }

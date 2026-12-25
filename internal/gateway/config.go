@@ -150,7 +150,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 		if err != nil {
 			return nil, err
 		}
-		spec, err := g.register(b, token)
+		spec, err := g.register(binding{BackendConfig: b, Secret: token})
 		if err != nil {
 			return nil, fmt.Errorf("backend %s: %w", b.ID, err)
 		}
@@ -174,7 +174,8 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	return g, nil
 }
 
-func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, error) {
+func (g *Gateway) register(b binding) (scheduler.Worker, error) {
+	token := b.Secret
 	spec := scheduler.Worker{ID: b.ID, Seat: b.Seat, Model: b.Model, Kind: b.Kind, Provider: b.Provider, Protocol: b.Protocol, Connection: b.Connection, Pending: b.Pending}
 	route := backend.Route{Kind: b.Kind, Protocol: b.Protocol, Provider: b.Provider, UpstreamModel: b.Model}
 	var ep backend.Endpoint
@@ -216,7 +217,7 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 			spec.Models = append(spec.Models, model)
 		}
 		spec.Model = spec.Models[0]
-		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets)
+		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets, b.Version != 0 && b.Pending)
 	case scheduler.Runner:
 		if !identifier.MatchString(b.Model) || len(b.Models) != 0 {
 			return spec, errors.New("runner requires a single public model")
