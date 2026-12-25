@@ -79,24 +79,38 @@ func (b binding) view() channelView {
 	}
 }
 
-func (s *overlay) channelViews(status *scheduler.Status) []channelView {
-	active := make(map[string]int)
-	for _, w := range status.Workers {
-		active[w.ID] = w.Active
-	}
-	// Only deployment inventory belongs in the legacy activation picker.
-	status.Pending = slices.DeleteFunc(status.Pending, func(w scheduler.Worker) bool {
-		active[w.ID] = w.Active
-		return w.Version != 0
-	})
-	views := []channelView{}
-	for _, b := range s.Backends {
+func (g *Gateway) channelViews(status *scheduler.Status) []channelView {
+	managed := make(map[string]channelView)
+	for _, b := range g.state.Backends {
 		if b.Kind == scheduler.API {
-			v := b.view()
-			v.Active = active[b.ID]
+			managed[b.ID] = b.view()
+		}
+	}
+	views := []channelView{}
+	for _, workers := range [][]scheduler.Worker{status.Workers, status.Pending} {
+		for _, w := range workers {
+			if w.Kind != scheduler.API {
+				continue
+			}
+			v, ok := managed[w.ID]
+			if !ok {
+				// A zero revision denotes read-only deployment inventory.
+				v.channelSpec = channelSpec{ID: w.ID, Seat: w.Seat, Provider: w.Provider, Protocol: w.Protocol, Capacity: w.Capacity, RPM: w.RPM}
+				v.State = "enabled"
+				if w.Pending {
+					v.State = "preconfigured"
+				}
+				for _, model := range w.Models {
+					target := g.backends.Target(w.Seat, model, w.ID)
+					v.Models = append(v.Models, ModelMapping{Model: model, UpstreamModel: target.UpstreamModel})
+				}
+			}
+			v.Active = w.Active
 			views = append(views, v)
 		}
 	}
+	// Only deployment inventory belongs in the legacy activation picker.
+	status.Pending = slices.DeleteFunc(status.Pending, func(w scheduler.Worker) bool { return w.Version != 0 })
 	return views
 }
 

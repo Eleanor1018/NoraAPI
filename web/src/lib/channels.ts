@@ -15,7 +15,7 @@ export interface Channel {
   active: number
   models: ModelMapping[]
   version: number
-  state: 'pending' | 'verified' | 'failed' | 'enabled' | 'disabled'
+  state: 'preconfigured' | 'pending' | 'verified' | 'failed' | 'enabled' | 'disabled'
   check?: { model: string; at: string; passed: boolean }
 }
 
@@ -34,9 +34,9 @@ export function parseChannel(value: unknown): Channel | null {
   if (
     typeof id !== 'string' || !id || typeof seat !== 'string' || typeof provider !== 'string' ||
     typeof capacity !== 'number' || typeof rpm !== 'number' || typeof active !== 'number' ||
-    typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1 ||
+    typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 ||
     (protocol !== 'responses' && protocol !== 'chat_completions' && protocol !== 'anthropic' && protocol !== 'gemini') ||
-    (state !== 'pending' && state !== 'verified' && state !== 'failed' && state !== 'enabled' && state !== 'disabled') ||
+    (state !== 'preconfigured' && state !== 'pending' && state !== 'verified' && state !== 'failed' && state !== 'enabled' && state !== 'disabled') ||
     !Array.isArray(value.models) || value.models.length === 0
   ) return null
   const models: ModelMapping[] = []

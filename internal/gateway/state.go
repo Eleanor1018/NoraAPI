@@ -176,7 +176,7 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, k.keyInfo)
 	}
 	s := g.pool.Status()
-	channels := g.state.channelViews(&s)
+	channels := g.channelViews(&s)
 	g.mu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, 200, struct {
