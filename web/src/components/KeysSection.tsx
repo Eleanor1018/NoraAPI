@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { FilterSelect } from '@/components/FilterSelect'
+import { ClientDialog } from '@/components/keys/ClientDialog'
 import { KeyDialog } from '@/components/keys/KeyDialog'
 import { ProjectDialog } from '@/components/keys/ProjectDialog'
 import { keyState } from '@/lib/key-policy'
@@ -85,11 +86,13 @@ export function KeysSection({
 }: KeysSectionProps) {
   const [filter, setFilter] = useState('*')
   const [projectDialog, setProjectDialog] = useState<ProjectStatus | 'new' | null>(null)
+  const [clientId, setClientId] = useState('')
   const [editor, setEditor] = useState<ApiKeyStatus | 'new' | null>(null)
   const byId = new Map(projects.map(p => [p.id, p]))
   const selected = byId.get(filter)
   const visible = filter === '*' ? keys : keys.filter(k => k.project === filter)
   const state = (item: ApiKeyStatus) => keyState(item, byId.get(item.project))
+  const client = keys.find(k => k.id === clientId && state(k) === '有效')
   const [issuedKey, setIssuedKey] = useState<IssuedApiKey | null>(null)
   const [copiedIssued, setCopiedIssued] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
@@ -271,6 +274,11 @@ export function KeysSection({
                   </TableCell>
                   <TableCell className="col-span-2 text-right">
                     <div className="flex justify-end gap-1">
+                      {label === '有效' && (
+                        <Button size="sm" variant="secondary" className="px-2.5 text-xs" onClick={() => setClientId(item.id)}>
+                          客户端接入
+                        </Button>
+                      )}
                       {!item.revoked && label !== '已过期' && (
                         <Button variant="ghost" size="sm" className="px-2 text-xs" onClick={() => setEditor(item)}>
                           编辑权限
@@ -288,6 +296,8 @@ export function KeysSection({
           </TableBody>
         </Table>
       </div>
+
+      {client && <ClientDialog item={client} workers={workers} onClose={() => setClientId('')} />}
 
       {editor && (
         <KeyDialog
