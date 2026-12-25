@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"slices"
+	"time"
 
 	"golang.org/x/time/rate"
 )
@@ -47,4 +48,34 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 		p.addRoute(w)
 	}
 	p.dispatch()
+}
+
+// TryCheck reserves a pending API directly. A paid trial never joins a
+// business queue or falls through to another replica of the selected model.
+func (p *Pool) TryCheck(id string, version uint64) (release func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	if w == nil || w.Kind != API || !w.Pending || w.Version != version || w.Busy || w.testing {
+		return nil
+	}
+	s := p.seats[w.Seat]
+	now := time.Now()
+	if s.Active >= s.Capacity || now.Before(w.limitedUntil) {
+		return nil
+	}
+	if limiter := p.rates[id]; limiter != nil && !limiter.AllowN(now, 1) {
+		return nil
+	}
+	s.Active++
+	w.Active++
+	w.Busy, w.testing = w.Active >= w.Capacity, true
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		s.Active--
+		w.Active--
+		w.Busy, w.testing = w.Active >= w.Capacity, false
+		p.dispatch()
+	}
 }

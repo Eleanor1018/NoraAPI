@@ -1,0 +1,127 @@
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const trialBody = `{"version":1,"model":"two","confirm_usage":true}`
+
+func TestChannelExplicitCheck(t *testing.T) {
+	for _, tc := range []struct{ protocol, path, auth, reply string }{
+		{"responses", "/v1/responses", "Authorization", `{"status":"completed","output_text":"private-answer"}`},
+		{"chat_completions", "/v1/chat/completions", "Authorization", `{"choices":[{"finish_reason":"stop","message":{"content":"private-answer"}}]}`},
+		{"anthropic", "/v1/messages", "x-api-key", `{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"private-answer"}]}`},
+		{"gemini", "/v1/models/m2:generateContent", "x-goog-api-key", `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"private-answer"}]}}]}`},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			g, h := newChannelGateway(t)
+			var hits atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				body, _ := io.ReadAll(r.Body)
+				if r.URL.String() != tc.path || r.Header.Get("Cookie") != "" || !strings.HasSuffix(r.Header.Get(tc.auth), "private-vendor-key") || !strings.Contains(string(body), "Reply OK") || (tc.protocol != "gemini" && !strings.Contains(string(body), `"model":"m2"`)) {
+					t.Error("trial did not use selected target")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tc.reply)
+			}))
+			defer up.Close()
+			in := strings.NewReplacer("responses", tc.protocol, "org/", "").Replace(fmt.Sprintf(channelJSON, up.URL))
+			channelCall(t, h, "POST", channelsPath, in, 201)
+			if len(g.backends.Probes()) != 1 {
+				t.Fatal("billable API health probe")
+			}
+			for _, bad := range []string{`{"version":1,"model":"one"}`, `{"version":1,"confirm_usage":true}`, strings.Replace(trialBody, "two", "unknown", 1)} {
+				channelCall(t, h, "POST", channelPath+"/test", bad, 400)
+			}
+			channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "2", 1), 409)
+			if hits.Load() != 0 {
+				t.Fatal("implicit inference")
+			}
+			v := channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+			if v.State != "verified" || v.Version != 2 || v.Check == nil || !v.Check.Passed || v.Check.Model != "two" || hits.Load() != 1 || len(g.pool.Models("s")) != 1 {
+				t.Fatal("missing test result or premature activation")
+			}
+			channelCall(t, h, "POST", channelPath+"/enable", `{"version":1}`, 409)
+			v = channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 200)
+			if v.State != "enabled" || len(g.pool.Models("s")) != 3 || hits.Load() != 1 {
+				t.Fatal("explicit activation")
+			}
+			if page := requestLog(t, h, "", "private-"); len(page.Items) != 0 {
+				t.Fatal("client history contains trial")
+			}
+		})
+	}
+}
+
+func TestChannelCheckDoesNotTrustHTTPStatus(t *testing.T) {
+	_, h := newChannelGateway(t)
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch hits.Add(1) {
+		case 1:
+			w.WriteHeader(403)
+		case 2:
+			_, _ = io.WriteString(w, `{"error":{"message":"private-diagnostic"}}`)
+			return
+		case 3:
+			_, _ = io.WriteString(w, `{"status":"completed"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"status":"unknown","body":"private-vendor-key"}`)
+	}))
+	defer up.Close()
+	channelCall(t, h, "POST", channelsPath, fmt.Sprintf(channelJSON, up.URL), 201)
+	for revision := 1; revision <= 4; revision++ {
+		v := channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", fmt.Sprint(revision), 1), 200)
+		if revision == 3 {
+			if v.State != "verified" {
+				t.Fatal("valid test rejected")
+			}
+			continue
+		}
+		if v.State != "failed" || v.Check.Passed {
+			t.Fatal("trusted invalid response")
+		}
+		channelCall(t, h, "POST", channelPath+"/enable", fmt.Sprintf(`{"version":%d}`, revision+1), 409)
+	}
+}
+
+func TestChannelCheckEditRace(t *testing.T) {
+	g, h := newChannelGateway(t)
+	started, finish := make(chan struct{}), make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-finish:
+		case <-r.Context().Done():
+		}
+		respond(w, 200, map[string]string{"status": "completed"})
+	}))
+	defer up.Close()
+	in := fmt.Sprintf(channelJSON, up.URL)
+	channelCall(t, h, "POST", channelsPath, in, 201)
+	code := make(chan int, 1)
+	go func() { code <- call(h, "POST", channelPath+"/test", "ADMIN", trialBody).Code }()
+	<-started
+	channelCall(t, h, "POST", channelPath+"/test", trialBody, 429)
+	update := strings.Replace(in, `"secret":"private-vendor-key"`, `"version":1,"secret":"private-rotated"`, 1)
+	channelCall(t, h, "PUT", channelPath, update, 200)
+	close(finish)
+	if <-code != 409 {
+		t.Fatal("stale verification accepted")
+	}
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 409)
+	var status struct{ Channels []channelView }
+	if json.Unmarshal(call(h, "GET", "/admin/api/status", "ADMIN", "").Body.Bytes(), &status) != nil || status.Channels[0].State != "pending" || g.pool.Status().Seats[0].Active != 0 {
+		t.Fatal("stale verification published or lease leaked")
+	}
+}

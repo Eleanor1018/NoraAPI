@@ -35,6 +35,7 @@ type Worker struct {
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
+	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
 	limitedUntil     time.Time
