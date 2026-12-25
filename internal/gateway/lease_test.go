@@ -169,3 +169,56 @@ func TestProjectSessionIsolationAndQueueCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestEditPolicyWithQueuedRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hits := 0
+		g := policyGateway(t, func(w http.ResponseWriter, r *http.Request, b []byte, rec *telemetry.Record) error {
+			hits++
+			fmt.Fprint(w, `{"status":"completed"}`)
+			return nil
+		})
+		h := g.Handler(nil)
+		id := newKey(t, h, "ONE", `"models":["a"],"max_concurrency":1,"rpm":1`)
+		update := func(body string, status int) {
+			t.Helper()
+			if got := call(h, "PUT", "/admin/api/keys/"+id, "ADMIN", body).Code; got != status {
+				t.Fatalf("update %s returned %d, want %d", body, got, status)
+			}
+		}
+		update(`{"seat":"another"}`, 400)
+		update(`{"models":[]}`, 400)
+		update(`{"rpm":-2}`, 400)
+		done := make(chan int, 1)
+		err := g.pool.Run(t.Context(), "s", "a", "thread", func(string) error {
+			go func() { done <- policyRequest(t.Context(), h, "ONE", "a", "thread") }()
+			synctest.Wait()
+			if g.pool.Status().Queued != 1 {
+				t.Fatal("missing queue entry")
+			}
+			update(`{"models":["b"],"rpm":2}`, 204)
+			if policyRequest(t.Context(), h, "ONE", "b", "") != 429 {
+				t.Fatal("edit reset usage")
+			}
+			return nil
+		})
+		if err != nil || <-done != 404 || hits != 0 {
+			t.Fatal("old model reached backend")
+		}
+		if policyRequest(t.Context(), h, "ONE", "b", "") != 429 {
+			t.Fatal("lost RPM balance")
+		}
+		time.Sleep(31 * time.Second)
+		if policyRequest(t.Context(), h, "ONE", "b", "") != 200 {
+			t.Fatal("did not release edited key")
+		}
+		update(`{"all_models":true,"rpm":0}`, 204)
+		if policyRequest(t.Context(), h, "ONE", "a", "") != 200 {
+			t.Fatal("seat permissions not restored")
+		}
+		if call(h, "DELETE", "/admin/api/keys/"+id, "ADMIN", "").Code != 204 {
+			t.Fatal("revoke")
+		}
+		update(`{"all_models":true}`, 409)
+	})
+}

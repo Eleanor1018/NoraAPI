@@ -203,3 +203,46 @@ func (w *responseWriter) deny(r *http.Request, reason string) {
 		publicError(w, r, http.StatusUnauthorized)
 	}
 }
+
+// Updates cannot move a credential or bring an expired/revoked one back.
+// Keep active leases and the remaining balance of a running token bucket.
+func (g *Gateway) updatePolicy(w http.ResponseWriter, r *http.Request) {
+	var input policyInput
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.ExpiresAt == nil && input.MaxConcurrency == nil && input.RPM == nil && input.Models == nil && !input.AllModels {
+		reject(w, 400)
+		return
+	}
+	code := g.change(r, func(s *overlay) (func(), int) {
+		for i := range s.Keys {
+			key := &s.Keys[i]
+			if key.ID != r.PathValue("id") {
+				continue
+			}
+			if key.Revoked || key.expired(time.Now()) {
+				return nil, 409
+			}
+			if !g.applyPolicy(&key.keyInfo, input) {
+				return nil, 400
+			}
+			return func() {
+				k := g.keys[key.Digest]
+				if key.RPM == 0 {
+					k.limiter = nil
+				} else if k.limiter != nil && k.RPM != key.RPM {
+					k.limiter.SetLimit(rate.Limit(key.RPM) / 60)
+					k.limiter.SetBurst(key.RPM)
+				}
+				k.keyPolicy = key.keyPolicy
+			}, 204
+		}
+		return nil, 404
+	})
+	if code != 204 {
+		reject(w, code)
+		return
+	}
+	w.WriteHeader(code)
+}

@@ -173,9 +173,19 @@ func (g *Gateway) commit(ctx context.Context, next overlay, publish func()) erro
 
 func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
-	keys := make([]keyInfo, 0, len(g.state.Keys))
+	type keyStatus struct {
+		keyInfo
+		Expired bool `json:"expired"`
+		Active  int  `json:"active"`
+	}
+	now := time.Now()
+	keys := make([]keyStatus, 0, len(g.state.Keys))
 	for _, k := range g.state.Keys {
-		keys = append(keys, k.keyInfo)
+		info := keyStatus{keyInfo: k.keyInfo, Expired: k.expired(now)}
+		if live := g.keys[k.Digest]; live != nil {
+			info.Active = live.active
+		}
+		keys = append(keys, info)
 	}
 	projects := slices.AppendSeq(make([]project, 0, len(g.state.Projects)), maps.Values(g.state.Projects))
 	slices.SortFunc(projects, func(a, b project) int {
@@ -186,8 +196,8 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, 200, struct {
 		scheduler.Status
-		Projects []project `json:"projects"`
-		Keys     []keyInfo `json:"keys"`
-		Storage  string    `json:"storage"`
+		Projects []project   `json:"projects"`
+		Keys     []keyStatus `json:"keys"`
+		Storage  string      `json:"storage"`
 	}{s, projects, keys, g.db.Kind()})
 }
