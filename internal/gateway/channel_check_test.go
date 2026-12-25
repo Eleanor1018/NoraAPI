@@ -96,14 +96,59 @@ func TestChannelCheckDoesNotTrustHTTPStatus(t *testing.T) {
 	}
 }
 
+func TestChannelCheckHonorsRetryAfterAcrossModels(t *testing.T) {
+	_, h := newChannelGateway(t)
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		respond(w, 200, map[string]string{"status": "completed"})
+	}))
+	defer up.Close()
+	in := fmt.Sprintf(channelJSON, up.URL)
+	channelCall(t, h, "POST", channelsPath, in, 201)
+	v := channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+	if v.State != "failed" || v.Version != 2 {
+		t.Fatal("rate-limited trial did not record failure")
+	}
+	channelCall(t, h, "POST", channelPath+"/test", `{"version":2,"model":"one","confirm_usage":true}`, 429)
+	if hits.Load() != 1 {
+		t.Fatal("another alias bypassed the channel cooldown")
+	}
+
+	other := strings.NewReplacer("first", "second", "private-vendor-key", "private-other-key").Replace(in)
+	if call(h, "POST", channelsPath, "ADMIN", other).Code != 201 ||
+		call(h, "POST", channelsPath+"/second/test", "ADMIN", trialBody).Code != 200 || hits.Load() != 2 {
+		t.Fatal("trial cooldown affected another channel")
+	}
+}
+
 func TestChannelCheckEditRace(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(status), func(t *testing.T) { testChannelCheckEditRace(t, status) })
+	}
+}
+
+func testChannelCheckEditRace(t *testing.T, upstreamStatus int) {
 	g, h := newChannelGateway(t)
 	started, finish := make(chan struct{}), make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer private-rotated" {
+			respond(w, 200, map[string]string{"status": "completed"})
+			return
+		}
 		close(started)
 		select {
 		case <-finish:
 		case <-r.Context().Done():
+		}
+		if upstreamStatus == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(upstreamStatus)
+			return
 		}
 		respond(w, 200, map[string]string{"status": "completed"})
 	}))
@@ -130,4 +175,5 @@ func TestChannelCheckEditRace(t *testing.T) {
 	if json.Unmarshal(call(h, "GET", "/admin/api/status", "ADMIN", "").Body.Bytes(), &status) != nil || status.Channels[0].State != "pending" || g.pool.Status().Seats[0].Active != 0 {
 		t.Fatal("stale verification published or lease leaked")
 	}
+	channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "2", 1), 200)
 }

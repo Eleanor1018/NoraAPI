@@ -1,10 +1,13 @@
 package scheduler
 
 import (
+	"errors"
 	"slices"
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 func (w *Worker) models() []string {
@@ -81,5 +84,19 @@ func (p *Pool) TryCheck(id string, version uint64) (release func()) {
 		w.Active--
 		w.Busy, w.testing = w.Active >= w.Capacity, false
 		p.dispatch()
+	}
+}
+
+// RecordCheckLimit applies vendor backpressure before publishing the trial's
+// next revision. A late reply cannot throttle a replacement credential.
+func (p *Pool) RecordCheckLimit(id string, version uint64, err error) {
+	var limit *turn.RateLimit
+	if !errors.As(err, &limit) {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if w := p.workers[id]; w != nil && w.testing && w.Version == version {
+		w.recordAPI(limit, time.Now())
 	}
 }
