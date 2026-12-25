@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const trialBody = `{"version":1,"model":"two","confirm_usage":true}`
@@ -111,7 +112,12 @@ func TestChannelCheckEditRace(t *testing.T) {
 	channelCall(t, h, "POST", channelsPath, in, 201)
 	code := make(chan int, 1)
 	go func() { code <- call(h, "POST", channelPath+"/test", "ADMIN", trialBody).Code }()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(finish)
+		t.Fatal("trial did not start")
+	}
 	channelCall(t, h, "POST", channelPath+"/test", trialBody, 429)
 	update := strings.Replace(in, `"secret":"private-vendor-key"`, `"version":1,"secret":"private-rotated"`, 1)
 	channelCall(t, h, "PUT", channelPath, update, 200)

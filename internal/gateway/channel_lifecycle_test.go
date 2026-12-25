@@ -178,3 +178,27 @@ func TestChannelDurableUpgradeAndRollback(t *testing.T) {
 		t.Fatal("unencrypted configuration")
 	}
 }
+
+func TestChannelBudgetIncludesTrialAndAllModels(t *testing.T) {
+	_, h := newChannelGateway(t)
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		respond(w, 200, map[string]string{"status": "completed"})
+	}))
+	defer up.Close()
+	payload := strings.Replace(fmt.Sprintf(channelJSON, up.URL), `"capacity":1,"rpm":0`, `"capacity":2,"rpm":2`, 1)
+	channelCall(t, h, "POST", channelsPath, payload, 201)
+	channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 200)
+	run := func(model string) int {
+		return call(h, "POST", "/v1/responses", "KEY", `{"model":"`+model+`","input":"test"}`).Code
+	}
+	if run("one") != 200 || run("two") != 429 || hits.Load() != 2 {
+		t.Fatal("activation reset trial usage or public models have separate buckets")
+	}
+	page := requestLog(t, h, "", "private-", up.URL)
+	if len(page.Items) != 2 || page.Items[0].Model != "two" || page.Items[0].Reason != "rate_limited" || page.Items[1].Model != "one" {
+		t.Fatal("incorrect channel attribution")
+	}
+}
