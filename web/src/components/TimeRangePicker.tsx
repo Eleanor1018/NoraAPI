@@ -3,7 +3,10 @@ import { CalendarRange, Check, ChevronDown, X } from 'lucide-react'
 import { LoadBoundary } from '@/components/LoadBoundary'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { windowMinutes, type FixedRange, type LogRange, type MetricsWindow, type RelativeWindow } from '@/lib/time-range'
+import {
+  formatLocalTime, parseLocalTime, windowMinutes,
+  type FixedRange, type LogRange, type MetricsWindow, type RelativeWindow,
+} from '@/lib/time-range'
 import { cn } from '@/lib/utils'
 
 const RangeCalendar = lazy(() => import('@/components/ui/range-calendar'))
@@ -14,14 +17,10 @@ const unlimited = { since: '', until: '' }
 const boundaries = { since: '开始', until: '结束' }
 type Boundary = keyof FixedRange
 
-function localMinute(date: Date) {
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-}
-
 function relativeRange(preset: RelativeWindow, end: number): FixedRange {
   return {
-    since: localMinute(new Date(end - windowMinutes[preset] * 60_000)),
-    until: localMinute(new Date(end)),
+    since: formatLocalTime(new Date(end - windowMinutes[preset] * 60_000)),
+    until: formatLocalTime(new Date(end)),
   }
 }
 
@@ -31,8 +30,7 @@ function dayOf(stamp: string) {
 
 function validationError({ since, until }: FixedRange) {
   for (const value of [since, until]) {
-    if (!value) continue
-    if (!Number.isFinite(Date.parse(value)) || localMinute(new Date(value)) !== value) return '请选择有效时间'
+    if (value && !parseLocalTime(value)) return '请选择有效时间'
   }
   return since && until && since >= until ? '结束时间须晚于开始时间' : ''
 }
@@ -40,8 +38,8 @@ function validationError({ since, until }: FixedRange) {
 function rangeLabel({ since, until }: FixedRange) {
   if (!since) return '截至 ' + until.replace('T', ' ')
   if (!until) return '自 ' + since.replace('T', ' ') + ' 起'
-  const start = localMinute(new Date(since))
-  const end = localMinute(new Date(until))
+  const start = formatLocalTime(new Date(since))
+  const end = formatLocalTime(new Date(until))
   const offset = start.startsWith(String(new Date().getFullYear())) ? 5 : 0
   const sameYear = start.slice(0, 4) === end.slice(0, 4)
   const last = start.slice(0, 10) === end.slice(0, 10) ? 11 : sameYear ? 5 : 0
@@ -131,7 +129,7 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
   }
 
   function pickDate(day: Date) {
-    const date = localMinute(day).slice(0, 10)
+    const date = formatLocalTime(day).slice(0, 10)
     let first = draft.since.slice(0, 10)
     let last = draft.until.slice(0, 10)
     if (active === 'since') {
@@ -192,7 +190,7 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
                 value={draft[key].slice(11)}
                 onFocus={() => focusBoundary(key)}
                 onChange={(event) => {
-                  const date = draft[key] || localMinute(new Date(end))
+                  const date = draft[key] || formatLocalTime(new Date(end))
                   updateBoundary(key, date.slice(0, 11) + event.target.value)
                 }}
               />

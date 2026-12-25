@@ -10,6 +10,19 @@ export interface FixedRange {
 export type MetricsWindow = Exclude<RelativeWindow, '7d'> | FixedRange
 export type LogRange = MetricsWindow | '7d' | 'all'
 
+export function formatLocalTime(date: Date, precision: 'minute' | 'second' = 'minute') {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, precision === 'second' ? 19 : 16)
+}
+
+// Date silently advances local times skipped by DST. Require an exact round trip.
+export function parseLocalTime(value: string) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return
+  const precision = value.length === 16 ? 'minute' : 'second'
+  return formatLocalTime(date, precision) === value ? date : undefined
+}
+
 export function timeParams(range: LogRange) {
   const params = new URLSearchParams()
   if (typeof range === 'string') {

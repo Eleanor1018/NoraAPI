@@ -12,12 +12,7 @@ import {
 } from '@/lib/api'
 import { seatModels } from '@/lib/key-policy'
 import { formatWorkerProtocol } from '@/lib/format'
-
-function localTime(iso?: string) {
-  if (!iso) return ''
-  const time = new Date(iso)
-  return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 19)
-}
+import { formatLocalTime, parseLocalTime } from '@/lib/time-range'
 
 interface KeyDialogProps {
   existing?: ApiKeyStatus
@@ -38,7 +33,8 @@ export function KeyDialog({
   const [name, setName] = useState(existing?.name ?? '')
   const [all, setAll] = useState(!existing?.models)
   const [selected, setSelected] = useState(existing?.models ?? [])
-  const [expiry, setExpiry] = useState(localTime(existing?.expires_at))
+  const initialExpiry = existing?.expires_at ? formatLocalTime(new Date(existing.expires_at), 'second') : ''
+  const [expiry, setExpiry] = useState(initialExpiry)
   const [concurrency, setConcurrency] = useState(String(existing?.max_concurrency || ''))
   const [rpm, setRpm] = useState(String(existing?.rpm || ''))
   const [error, setError] = useState('')
@@ -53,12 +49,17 @@ export function KeyDialog({
     event.preventDefault()
     if (!canSubmit) return
     const policy: KeyPolicyInput = {}
-    if (expiry !== localTime(existing?.expires_at)) {
-      if (expiry && !(Date.parse(expiry) > Date.now())) {
+    if (expiry !== initialExpiry) {
+      const date = parseLocalTime(expiry)
+      if (expiry && !date) {
+        setError('请选择有效的本地时间')
+        return
+      }
+      if (date && date.getTime() <= Date.now()) {
         setError('请选择未来的到期时间')
         return
       }
-      policy.expires_at = expiry ? new Date(expiry).toISOString() : ''
+      policy.expires_at = date?.toISOString() ?? ''
     }
     if (Number(rpm) !== (existing?.rpm ?? 0)) policy.rpm = Number(rpm)
     if (Number(concurrency) !== (existing?.max_concurrency ?? 0)) policy.max_concurrency = Number(concurrency)
@@ -158,7 +159,10 @@ export function KeyDialog({
             <div className="space-y-1.5">
               <label htmlFor="expiry" className="text-sm font-medium">到期时间</label>
               <span className="ml-2 text-xs text-muted-foreground">本地时间，留空长期有效</span>
-              <Input id="expiry" type="datetime-local" step="1" value={expiry} onChange={e => setExpiry(e.target.value)} />
+              <Input id="expiry" type="datetime-local" step="1" value={expiry} onChange={e => {
+                setExpiry(e.target.value)
+                setError('')
+              }} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1.5 text-sm font-medium">最大并发
