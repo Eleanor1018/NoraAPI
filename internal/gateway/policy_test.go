@@ -183,6 +183,42 @@ func TestLegacyKeyAndRetiredModelRestore(t *testing.T) {
 	}
 }
 
+func TestEditRetiredModelGrants(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	scoped := newKey(t, h, "SCOPED", `"models":["model"]`)
+	seat := newKey(t, h, "SEAT", `"all_models":true`)
+	data, err := g.state.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(config, `"model":"model"`, `"model":"other"`, 1)
+	g, err = LoadState(strings.NewReader(changed), nil, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = g.Handler(nil)
+	edit := func(id, models string, want int) {
+		t.Helper()
+		if got := call(h, "PUT", "/admin/api/keys/"+id, "ADMIN", `{"models":`+models+`}`).Code; got != want {
+			t.Fatalf("edit %s: got %d, want %d", models, got, want)
+		}
+	}
+	edit(seat, `["model","other"]`, 400)
+	edit(scoped, `["model","missing"]`, 400)
+	edit(scoped, `["other","model"]`, 204)
+	edit(scoped, `["model"]`, 204)
+	if !strings.Contains(call(h, "GET", "/v1/models", "SCOPED", "").Body.String(), `"data":[]`) {
+		t.Fatal("retained grant exposed a withdrawn model or expanded to the seat")
+	}
+	edit(scoped, `["other"]`, 204)
+	edit(scoped, `["model","other"]`, 400)
+}
+
 func TestPolicyWriteFailureKeepsPermissions(t *testing.T) {
 	tokens(t)
 	g, h := loadDB(t, filepath.Join(t.TempDir(), "policy.db"))
