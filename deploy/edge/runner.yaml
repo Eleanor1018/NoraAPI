@@ -6,6 +6,7 @@ services:
     env_file: ./runner.env
     environment:
       NORA_AUTH_MODE: subscription
+      NORA_CODEX_PLAN: free
       CODEX_HOME: /state/codex
     volumes:
       - codex_state:/state

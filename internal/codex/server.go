@@ -17,8 +17,9 @@ import (
 // Runner runs one CLI process per request. Only a dedicated, pre-authenticated
 // CODEX_HOME persists in this worker. Never start it with a desktop user's home.
 type Runner struct {
-	Binary  string
-	Account string
+	Binary       string
+	Account      string
+	ExpectedPlan string
 	// Only set in integration tests with isolated credentials and a fake upstream.
 	offlineArgs []string
 }
@@ -104,7 +105,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 		return err
 	}
 	if len(r.offlineArgs) == 0 {
-		if err := s.verifyAccount(r.Account); err != nil {
+		if err := s.verifyAccount(r.Account, r.ExpectedPlan); err != nil {
 			return err
 		}
 	}

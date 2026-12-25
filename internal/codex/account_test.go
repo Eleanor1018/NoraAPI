@@ -18,7 +18,7 @@ func TestAccountSnapshot(t *testing.T) {
 {"id":3,"result":{"data":[{"id":"other"}],"nextCursor":"private"}}
 {"id":4,"result":{"data":[{"model":"target"}]}}
 `))
-	if err := s.verifyAccount("only@runner.invalid"); err != nil {
+	if err := s.verifyAccount("only@runner.invalid", ""); err != nil {
 		t.Fatal(err)
 	}
 	a := s.limits()
@@ -38,7 +38,7 @@ func TestAccountUnknownAndDenied(t *testing.T) {
 		`{"id":1,"result":{"account":{"type":"chatgpt","email":"different"}}}`: errMismatch,
 		`{"id":1,"error":{}}`:                                                  turn.ErrUnavailable,
 	} {
-		if got := newRPC(&bytes.Buffer{}, strings.NewReader(input)).verifyAccount("expected"); got != want {
+		if got := newRPC(&bytes.Buffer{}, strings.NewReader(input)).verifyAccount("expected", ""); got != want {
 			t.Fatalf("got %v want %v", got, want)
 		}
 	}
@@ -123,11 +123,21 @@ func TestCodexPlanWhitelist(t *testing.T) {
 	for _, name := range []string{"pro", "person@invalid.example"} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"id":1,"result":{"account":{"email":"owner","type":"chatgpt","planType":"`+name+`"}}}
 {"id":2,"result":{"rateLimits":{"planType":"sensitive"}}}`))
-		if err := s.verifyAccount("owner"); err != nil {
+		if err := s.verifyAccount("owner", ""); err != nil {
 			t.Fatal(err)
 		}
 		if a := s.limits(); a.Plan != account.Plan(name) || !a.Valid() {
 			t.Fatalf("unexpected plan %q", a.Plan)
+		}
+	}
+}
+
+func TestPinnedPlanBeforeTurn(t *testing.T) {
+	for _, plan := range []string{"free", "plus", "", "unknown"} {
+		msg := `{"id":1,"result":{"account":{"type":"chatgpt","email":"expected","planType":"` + plan + `"}}}`
+		err := newRPC(&bytes.Buffer{}, strings.NewReader(msg)).verifyAccount("expected", "free")
+		if (plan == "free" && err != nil) || (plan != "free" && err != errMismatch) {
+			t.Fatalf("plan %q: %v", plan, err)
 		}
 	}
 }

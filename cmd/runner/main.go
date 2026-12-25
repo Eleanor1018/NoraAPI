@@ -36,7 +36,11 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 		return nil, errors.New("subscription requires NORA_ACCOUNT_EMAIL")
 	}
 	if provider == "codex" {
-		return codex.Runner{Binary: "codex", Account: email}, nil
+		plan := os.Getenv("NORA_CODEX_PLAN")
+		if plan != account.Plan(plan) {
+			return nil, errors.New("unknown NORA_CODEX_PLAN")
+		}
+		return codex.Runner{Binary: "codex", Account: email, ExpectedPlan: plan}, nil
 	}
 	keyName := "ANTHROPIC_API_KEY"
 	if provider == "gemini" {
@@ -82,6 +86,11 @@ func run() {
 		a, err = cli.Probe(startup, id.Model, func(account.Snapshot) {})
 		if err == nil && a.Login != account.Verified {
 			err = errors.New("could not verify the subscription login")
+		}
+		if err == nil && *provider == "codex" && os.Getenv("NORA_CODEX_PLAN") != "" {
+			if a.Plan != os.Getenv("NORA_CODEX_PLAN") || a.Blocked() || a.Listed == nil || !*a.Listed {
+				err = errors.New("could not confirm the requested Codex plan, allowance and model")
+			}
 		}
 	}
 	cancel()

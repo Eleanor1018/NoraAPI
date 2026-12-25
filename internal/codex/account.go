@@ -13,7 +13,7 @@ var (
 	errMismatch = account.ErrMismatch
 )
 
-func (s *rpc) verifyAccount(expected string) error {
+func (s *rpc) verifyAccount(expected, plan string) error {
 	var auth struct {
 		Account          *struct{ Type, Email, PlanType string }
 		WorkspaceRouting struct{ ChatGPTAccountID string }
@@ -28,6 +28,9 @@ func (s *rpc) verifyAccount(expected string) error {
 		return errMismatch
 	}
 	s.plan = account.Plan(auth.Account.PlanType)
+	if plan != "" && plan != s.plan {
+		return errMismatch
+	}
 	s.accountID = auth.WorkspaceRouting.ChatGPTAccountID
 	return nil
 }
