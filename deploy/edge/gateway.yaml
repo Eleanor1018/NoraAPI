@@ -1,0 +1,21 @@
+name: nora-edge
+services:
+  gateway:
+    image: ${NORA_GATEWAY_IMAGE:?set NORA_GATEWAY_IMAGE}
+    command: ["-listen", ":8080", "-web", "/web", "-config", "/etc/nora/gateway.json", "-db", "/state/nora.db"]
+    ports:
+      - "127.0.0.1:18081:8080"
+    env_file: ./gateway.env
+    volumes:
+      - ./control.json:/etc/nora/gateway.json:ro
+      - gateway_state:/state
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 630s
+    mem_limit: 768m
+    cpus: 1
+    pids_limit: 128
+volumes:
+  gateway_state:

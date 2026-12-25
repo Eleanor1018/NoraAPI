@@ -1,0 +1,24 @@
+name: nora-codex
+services:
+  runner:
+    image: ${NORA_RUNNER_IMAGE:?set NORA_RUNNER_IMAGE}
+    command: ["-provider", "codex", "-connect", "${NORA_GATEWAY_ORIGIN:?set HTTPS gateway origin}"]
+    env_file: ./runner.env
+    environment:
+      NORA_AUTH_MODE: subscription
+      CODEX_HOME: /state/codex
+    volumes:
+      - codex_state:/state
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 630s
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 256
+volumes:
+  codex_state:
