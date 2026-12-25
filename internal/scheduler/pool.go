@@ -30,9 +30,12 @@ const (
 )
 
 type Worker struct {
+	Models           []string          `json:"models,omitempty"` // All public names on a shared API. Model remains the first for older clients.
+	Version          uint64            `json:"-"`
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
+	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
 	limitedUntil     time.Time
@@ -68,6 +71,7 @@ type ticket struct {
 	affinity   bool
 	rejection  string
 	worker     *Worker
+	version    uint64
 	err        error
 }
 
@@ -107,12 +111,8 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
 		if w.Kind == API {
 			w.AuthMode = account.APIKey
-			w.Capacity = max(1, spec.Capacity)
 			w.Healthy = true
-			if spec.RPM > 0 {
-				w.RPM = spec.RPM
-				p.rates[w.ID] = rate.NewLimiter(rate.Limit(w.RPM)/60, min(w.RPM, w.Capacity))
-			}
+			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
 			if w.Provider == "" {
@@ -174,7 +174,7 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 			}
 		}
 		// A clean transport carrying a model error is neutral for endpoint health.
-		if w.Kind == API && finished && ctx.Err() == nil && (err != nil || successful) {
+		if w.Kind == API && t.version == w.Version && finished && ctx.Err() == nil && (err != nil || successful) {
 			w.recordAPI(err, time.Now().UTC())
 		}
 		if w.AuthMode == account.Subscription && errors.Is(err, turn.ErrQuota) {
@@ -245,7 +245,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 
 func (p *Pool) release(t *ticket) {
 	t.worker.Active--
-	t.worker.Busy = false
+	t.worker.Busy = t.worker.Active >= t.worker.Capacity
 	p.seats[t.seat].Active--
 	delete(p.active, t.thread)
 }
@@ -333,7 +333,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		t.err = turn.ErrBusy
 		return true
 	}
-	t.worker = best
+	t.worker, t.version = best, best.Version
 	t.affinity = best == preferred
 	best.Active++
 	best.Busy = best.Active == best.Capacity
@@ -421,7 +421,8 @@ func (p *Pool) Drain(id string, drain bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
-	if w == nil || w.Pending {
+	// A drained channel may be awaiting verification when restored.
+	if w == nil || (w.Pending && w.Version == 0) {
 		return false
 	}
 	w.Draining = drain
@@ -458,8 +459,10 @@ func (p *Pool) SetPaused(id, provider string, paused bool) bool {
 }
 
 func (p *Pool) addRoute(w *Worker) {
-	r := route{w.Seat, w.Model}
-	p.routes[r] = append(p.routes[r], w)
+	for _, model := range w.models() {
+		r := route{w.Seat, model}
+		p.routes[r] = append(p.routes[r], w)
+	}
 }
 
 // Activate publishes a preauthorized binding, never a caller-provided URL.
@@ -467,7 +470,7 @@ func (p *Pool) Activate(id string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
-	if w == nil {
+	if w == nil || w.Version != 0 {
 		return false
 	}
 	if w.Pending {

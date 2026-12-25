@@ -180,7 +180,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
                 {worker.id}
               </div>
               <div className="mt-1 truncate text-xs text-muted-foreground">
-                {formatWorkerKind(worker.kind)} · {worker.model}
+                {formatWorkerKind(worker.kind)} · {worker.models.join('、')}
               </div>
             </div>
             <div className="text-center text-xs tabular-nums">

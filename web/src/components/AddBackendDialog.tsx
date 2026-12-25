@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Check, Copy, Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { ChannelModels } from '@/components/ChannelModels'
+import type { Channel, ModelMapping } from '@/lib/channels'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -40,6 +42,7 @@ import { cn } from '@/lib/utils'
 
 interface AddBackendDialogProps {
   open: boolean
+  channel?: Channel | null
   defaultSubscription?: boolean
   pending: WorkerStatus[]
   seats: SeatStatus[]
@@ -151,6 +154,7 @@ function extractApiOrigin(raw: string): string | null {
 
 export function AddBackendDialog({
   open,
+  channel,
   defaultSubscription = false,
   pending,
   seats,
@@ -158,13 +162,14 @@ export function AddBackendDialog({
   onActivate,
   onCreate,
 }: AddBackendDialogProps) {
+  const channelMode = channel !== undefined
   const initialTab = !defaultSubscription && pending.length ? 'pending' : 'create'
   const [activeTab, setActiveTab] = useState<DialogTab>(initialTab)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
-  const [kind, setKind] = useState<WorkerKind>('runner')
-  const [backendId, setBackendId] = useState('')
-  const [seatId, setSeatId] = useState('')
+  const [kind, setKind] = useState<WorkerKind>(channelMode ? 'api' : 'runner')
+  const [backendId, setBackendId] = useState(channel?.id ?? '')
+  const [seatId, setSeatId] = useState(channel?.seat ?? '')
   const [model, setModel] = useState('')
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
   const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
@@ -173,12 +178,12 @@ export function AddBackendDialog({
     : authChoice ?? (defaultSubscription ? 'subscription' : 'api_key')
   const [runnerConnection, setRunnerConnection] = useState<RunnerConnection>('reverse')
   const [runnerUrl, setRunnerUrl] = useState('')
-  const [apiProvider, setApiProvider] = useState('')
-  const [apiProtocol, setApiProtocol] = useState<ApiProtocol>('responses')
+  const [apiProvider, setApiProvider] = useState(channel?.provider ?? '')
+  const [apiProtocol, setApiProtocol] = useState<ApiProtocol>(channel?.protocol ?? 'responses')
   const [baseUrl, setBaseUrl] = useState('')
-  const [upstreamModel, setUpstreamModel] = useState('')
-  const [capacityInput, setCapacityInput] = useState('1')
-  const [rpmInput, setRpmInput] = useState('')
+  const [models, setModels] = useState<ModelMapping[]>(channel?.models ?? [{ model: '' }])
+  const [capacityInput, setCapacityInput] = useState(String(channel?.capacity ?? 1))
+  const [rpmInput, setRpmInput] = useState(channel?.rpm ? String(channel.rpm) : '')
   const [secret, setSecret] = useState('')
   const [secretGenerated, setSecretGenerated] = useState(false)
   const [showSecret, setShowSecret] = useState(false)
@@ -209,7 +214,7 @@ export function AddBackendDialog({
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true
       setActiveTab(initialTab)
-      setSeatId(seats[0]?.id ?? '')
+      setSeatId(channel?.seat ?? seats[0]?.id ?? '')
       setSubmitError(null)
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false
@@ -227,7 +232,7 @@ export function AddBackendDialog({
       setApiProvider('')
       setApiProtocol('responses')
       setBaseUrl('')
-      setUpstreamModel('')
+      setModels([{ model: '' }])
       setCapacityInput('1')
       setRpmInput('')
       setSecret('')
@@ -238,7 +243,7 @@ export function AddBackendDialog({
       setIsSubmitting(false)
       setSubmitError(null)
     }
-  }, [open, initialTab, seats])
+  }, [open, initialTab, seats, channel])
 
   useEffect(() => {
     if (!open || seats.length === 0) return
@@ -286,6 +291,10 @@ export function AddBackendDialog({
     if (submitError) setSubmitError(null)
     if (kind !== 'api' || !secret) return
 
+    if (channel && nextBaseUrl !== baseUrl) {
+      clearSecretState()
+      return
+    }
     const nextOrigin = extractApiOrigin(nextBaseUrl)
     if (secretOriginRef.current !== null) {
       if (nextOrigin !== secretOriginRef.current) {
@@ -358,14 +367,14 @@ export function AddBackendDialog({
     const modelName = model.trim()
 
     if (!IDENTIFIER_PATTERN.test(id)) {
-      setSubmitError('后端 ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
+      setSubmitError('ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
       return
     }
     if (!seat) {
       setSubmitError('请选择席位')
       return
     }
-    if (!IDENTIFIER_PATTERN.test(modelName)) {
+    if (kind === 'runner' && !IDENTIFIER_PATTERN.test(modelName)) {
       setSubmitError('公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
       return
     }
@@ -406,19 +415,34 @@ export function AddBackendDialog({
         return
       }
       const normalizedBaseUrl = validateApiBaseUrl(baseUrl)
-      if (!normalizedBaseUrl) {
+      if (!normalizedBaseUrl && (!channel || baseUrl.trim())) {
         setSubmitError('Base URL 需包含版本路径，例如 https://api.openai.com/v1')
         return
       }
-      if (!isValidSecretChars(secret)) {
-        setSubmitError('上游密钥不能为空且不能包含空白字符')
+      if ((!channel || secret || normalizedBaseUrl || channel.protocol !== apiProtocol) && !isValidSecretChars(secret)) {
+        setSubmitError(channel ? '更改地址或协议时请重新输入上游密钥' : '上游密钥不能为空且不能包含空白字符')
         return
       }
 
-      const trimmedUpstream = upstreamModel.trim()
-      if (trimmedUpstream && (trimmedUpstream.length > 256 || /\s/.test(trimmedUpstream))) {
-        setSubmitError('上游模型不能包含空白字符且不超过 256 位')
-        return
+      const mappings = models.map(({ model, upstream_model }) => ({
+        model: model.trim(), upstream_model: upstream_model?.trim() || undefined,
+      }))
+      const names = new Set<string>()
+      for (const mapping of mappings) {
+        if (!IDENTIFIER_PATTERN.test(mapping.model) || names.has(mapping.model)) {
+          setSubmitError('公开模型需为不重复的字母数字标识，可包含 ._-')
+          return
+        }
+        names.add(mapping.model)
+        const upstream = mapping.upstream_model ?? mapping.model
+        if (upstream.length > 256 || /\s/.test(upstream)) {
+          setSubmitError('上游模型不能包含空白字符且不超过 256 位')
+          return
+        }
+        if (apiProtocol === 'gemini' && (!IDENTIFIER_PATTERN.test(upstream) || upstream.includes('..'))) {
+          setSubmitError('请填写有效的 Gemini 模型名')
+          return
+        }
       }
 
       const trimmedCapacity = capacityInput.trim()
@@ -453,15 +477,15 @@ export function AddBackendDialog({
       payload = {
         id,
         seat,
-        model: modelName,
+        models: mappings,
+        version: channel?.version,
         kind: 'api',
         provider,
         protocol: apiProtocol,
         connection: 'direct',
-        base_url: normalizedBaseUrl,
+        base_url: normalizedBaseUrl ?? '',
         secret,
         capacity,
-        ...(trimmedUpstream ? { upstream_model: trimmedUpstream } : {}),
         ...(rpm !== undefined ? { rpm } : {}),
       }
     }
@@ -565,8 +589,12 @@ export function AddBackendDialog({
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>添加后端</DialogTitle>
-              <DialogDescription className="sr-only">选择待接入或新建后端</DialogDescription>
+              <DialogTitle>{channel ? '编辑渠道' : channelMode ? '新建渠道' : '添加后端'}</DialogTitle>
+              {channel ? (
+                <DialogDescription>保存后暂停调度，重新验证后可启用。在途请求继续完成。</DialogDescription>
+              ) : (
+                <DialogDescription className="sr-only">{channelMode ? '配置 API 连接和模型' : '选择待接入或新建后端'}</DialogDescription>
+              )}
             </DialogHeader>
 
         {showTabs ? (
@@ -688,7 +716,7 @@ export function AddBackendDialog({
                         <Badge variant="secondary" className="font-mono">
                           {item.provider || '—'}
                         </Badge>
-                        <span className="font-mono text-foreground">{item.model || '—'}</span>
+                        <span className="break-all font-mono text-foreground">{item.models.join('、') || '—'}</span>
                         <span>·</span>
                         <span>{item.auth_mode === 'subscription' ? '订阅登录' : '按量密钥'}</span>
                         <span>·</span>
@@ -742,7 +770,7 @@ export function AddBackendDialog({
           </>
         ) : (
           <form onSubmit={handleCreateSubmit} className="space-y-3.5" noValidate>
-            <div className="space-y-1.5">
+            {!channelMode && <div className="space-y-1.5">
               <span className="text-sm font-medium">类型</span>
               <div
                 role="radiogroup"
@@ -771,12 +799,12 @@ export function AddBackendDialog({
                   )
                 })}
               </div>
-            </div>
+            </div>}
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label htmlFor="backend-id" className="text-sm font-medium">
-                  后端 ID
+                  {channelMode ? '渠道 ID' : '后端 ID'}
                 </label>
                 <Input
                   id="backend-id"
@@ -790,7 +818,7 @@ export function AddBackendDialog({
                   autoCorrect="off"
                   autoCapitalize="off"
                   spellCheck={false}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !!channel}
                   className="font-mono"
                 />
               </div>
@@ -805,7 +833,7 @@ export function AddBackendDialog({
                     setSeatId(value)
                     if (submitError) setSubmitError(null)
                   }}
-                  disabled={isSubmitting || seats.length === 0}
+                  disabled={isSubmitting || !!channel || seats.length === 0}
                 >
                   <SelectTrigger id="backend-seat" aria-label="席位" className="w-full font-mono">
                     <SelectValue placeholder={seats.length === 0 ? '请先新建席位' : '选择席位'} />
@@ -820,26 +848,50 @@ export function AddBackendDialog({
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
-                <label htmlFor="backend-model" className="text-sm font-medium">
-                  公开模型
-                </label>
-                <Input
-                  id="backend-model"
-                  value={model}
-                  onChange={(event) => {
-                    setModel(event.target.value)
-                    if (submitError) setSubmitError(null)
-                  }}
-                  placeholder="例如 gpt-5.4"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  disabled={isSubmitting}
-                  className="font-mono"
-                />
-              </div>
+              {kind === 'runner' ? (
+                <div className="space-y-1.5">
+                  <label htmlFor="backend-model" className="text-sm font-medium">
+                    公开模型
+                  </label>
+                  <Input
+                    id="backend-model"
+                    value={model}
+                    onChange={(event) => {
+                      setModel(event.target.value)
+                      if (submitError) setSubmitError(null)
+                    }}
+                    placeholder="例如 gpt-5.4"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    disabled={isSubmitting}
+                    className="font-mono"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="backend-protocol" className="text-sm font-medium">
+                    协议
+                  </label>
+                  <Select
+                    value={apiProtocol}
+                    onValueChange={(value) => handleApiProtocolChange(value as ApiProtocol)}
+                    disabled={isSubmitting}
+                  >
+                    <SelectTrigger id="backend-protocol" aria-label="协议" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {API_PROTOCOLS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label htmlFor="backend-provider" className="text-sm font-medium">
@@ -974,37 +1026,6 @@ export function AddBackendDialog({
               </>
             ) : (
               <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label htmlFor="backend-protocol" className="text-sm font-medium">
-                      协议
-                    </label>
-                    <Select
-                      value={apiProtocol}
-                      onValueChange={(value) => handleApiProtocolChange(value as ApiProtocol)}
-                      disabled={isSubmitting}
-                    >
-                      <SelectTrigger id="backend-protocol" aria-label="协议" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {API_PROTOCOLS.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="text-sm font-medium">连接方式</span>
-                    <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-3 text-sm text-muted-foreground">
-                      直连
-                    </div>
-                  </div>
-                </div>
-
                 <div className="space-y-1.5">
                   <label htmlFor="backend-base-url" className="text-sm font-medium">
                     Base URL
@@ -1019,7 +1040,7 @@ export function AddBackendDialog({
                         secretOriginRef.current = extractApiOrigin(baseUrl)
                       }
                     }}
-                    placeholder={suggestedBaseUrl}
+                    placeholder={channel ? '留空保留原地址' : suggestedBaseUrl}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
@@ -1039,28 +1060,7 @@ export function AddBackendDialog({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="space-y-1.5">
-                    <label htmlFor="backend-upstream-model" className="text-sm font-medium">
-                      上游模型
-                    </label>
-                    <Input
-                      id="backend-upstream-model"
-                      value={upstreamModel}
-                      onChange={(event) => {
-                        setUpstreamModel(event.target.value)
-                        if (submitError) setSubmitError(null)
-                      }}
-                      placeholder="可选"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                      disabled={isSubmitting}
-                      className="font-mono"
-                    />
-                  </div>
-
+                <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <label htmlFor="backend-capacity" className="text-sm font-medium">
                       并发上限
@@ -1155,7 +1155,7 @@ export function AddBackendDialog({
                       kind === 'api' && nextSecret ? extractApiOrigin(baseUrl) : null
                     if (submitError) setSubmitError(null)
                   }}
-                  placeholder={kind === 'runner' ? '至少 32 位字符' : '输入上游密钥'}
+                  placeholder={kind === 'runner' ? '至少 32 位字符' : channel ? '留空保留原密钥' : '输入上游密钥'}
                   autoComplete="new-password"
                   autoCorrect="off"
                   autoCapitalize="off"
@@ -1177,6 +1177,8 @@ export function AddBackendDialog({
               </div>
             </div>
 
+            {kind === 'api' && <ChannelModels models={models} onChange={setModels} disabled={isSubmitting} />}
+
             {submitError ? (
               <p role="alert" className="text-sm text-destructive">
                 {submitError}
@@ -1188,7 +1190,7 @@ export function AddBackendDialog({
                 取消
               </Button>
               <Button type="submit" disabled={isSubmitting || seats.length === 0}>
-                {isSubmitting ? '创建中…' : '创建后端'}
+                {isSubmitting ? '保存中…' : channel ? '保存为待验证' : channelMode ? '创建渠道' : '创建后端'}
               </Button>
             </DialogFooter>
           </form>

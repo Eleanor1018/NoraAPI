@@ -63,7 +63,8 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 		}
 		g.mu.RLock()
-		route, ok := g.backends.Resolve(seat, model)
+		registry := g.backends
+		route, ok := registry.Resolve(seat, model)
 		g.mu.RUnlock()
 		if !ok || route.Protocol != protocol {
 			out.record.Reason = "model_unavailable"
@@ -75,32 +76,37 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			protocolError(w, r, turn.ErrInvalid)
 			return
 		}
-		// Canonicalize the top-level object. In particular duplicated 'model'
-		// keys can never authorize one model while forwarding another.
-		if protocol != backend.Gemini {
-			fields["model"], _ = json.Marshal(route.UpstreamModel)
-		}
-		body, err = json.Marshal(fields)
-		if err != nil {
-			protocolError(w, r, turn.ErrInvalid)
-			return
-		}
 		admitted := false
 		err = g.pool.RunObserved(r.Context(), seat, model, responses.SessionHint(r.Header), rec, func(id string) error {
 			admitted = true
 			g.mu.RLock()
 			authorized := g.keys[auth.Platform(r)] == seat
-			endpoint := g.backends.Endpoint(id)
+			target := g.backends.Target(seat, model, id)
+			current := target != nil && target == registry.Target(seat, model, id)
 			g.mu.RUnlock()
 			if !authorized {
 				out.record.Reason = "key_revoked"
 				publicError(out, r, 401)
 				return turn.ErrInvalid
 			}
+			if !current {
+				out.record.Reason = "model_unavailable"
+				protocolError(out, r, turn.ErrModel)
+				return turn.ErrInvalid
+			}
+			// Canonicalize duplicate model fields and bind the selected replica.
+			if protocol != backend.Gemini {
+				fields["model"], _ = json.Marshal(target.UpstreamModel)
+			}
+			payload, err := json.Marshal(fields)
+			if err != nil {
+				protocolError(out, r, turn.ErrInvalid)
+				return turn.ErrInvalid
+			}
 			if rec != nil && route.Kind == scheduler.API {
 				out.observer = observe.New(protocol)
 			}
-			execErr := endpoint.Execute(out, r, body, &out.record)
+			execErr := target.Execute(out, r, payload, &out.record)
 			if r.Context().Err() != nil && !errors.Is(execErr, turn.ErrQuota) {
 				execErr = r.Context().Err()
 			} else if execErr == nil {

@@ -162,7 +162,7 @@ export function WorkersSection({
       if (statusFilter === 'unhealthy' && w.healthy) return false
       return (
         !q ||
-        `${w.id} ${w.provider} ${w.model} ${w.seat} ${w.kind} ${w.protocol} ${w.connection}`
+        `${w.id} ${w.provider} ${w.models.join(' ')} ${w.seat} ${w.kind} ${w.protocol} ${w.connection}`
           .toLowerCase()
           .includes(q)
       )
@@ -403,7 +403,7 @@ export function WorkersSection({
                             {worker.provider || '—'}
                           </Badge>
                           <span className="font-mono text-xs text-foreground">
-                            {worker.model || '—'}
+                            {worker.models.join('、') || '—'}
                           </span>
                         </div>
                         <div className="text-[11px] text-muted-foreground">
@@ -514,7 +514,7 @@ export function WorkersSection({
                   </div>
                   <div className="min-w-0">
                     <span className="text-muted-foreground">模型</span>
-                    <p className="mt-0.5 truncate font-mono">{worker.model || '—'}</p>
+                    <p className="mt-0.5 truncate font-mono">{worker.models.join('、') || '—'}</p>
                   </div>
                   <div className="min-w-0">
                     <span className="text-muted-foreground">连接 / 协议</span>

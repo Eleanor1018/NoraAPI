@@ -64,7 +64,7 @@ function buildFilterOptions(
       filters.seat,
     ]),
     models: toOptions([
-      ...status.workers.map((worker) => worker.model),
+      ...status.workers.flatMap((worker) => worker.models),
       ...(data?.by_model ?? []).map((item) => item.model),
       filters.model,
     ]),

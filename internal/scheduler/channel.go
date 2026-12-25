@@ -1,0 +1,85 @@
+package scheduler
+
+import (
+	"slices"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+func (w *Worker) models() []string {
+	if len(w.Models) == 0 {
+		return []string{w.Model}
+	}
+	return w.Models
+}
+
+// ReplaceAPI changes a validated connection in place. Old leases still own
+// their slots, including when capacity shrinks. Neither a model edit nor a
+// disable/enable cycle refills the connection's token bucket.
+func (p *Pool) ReplaceAPI(spec Worker) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[spec.ID]
+	if !w.Pending {
+		for _, model := range w.models() {
+			r := route{w.Seat, model}
+			peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
+			if len(peers) == 0 {
+				delete(p.routes, r)
+			} else {
+				p.routes[r] = peers
+			}
+		}
+	}
+	p.configureAPI(w, spec)
+	if !w.Pending {
+		p.addRoute(w)
+	}
+	p.dispatch()
+}
+
+func (p *Pool) configureAPI(w *Worker, spec Worker) {
+	w.Provider, w.Protocol = spec.Provider, spec.Protocol
+	w.Model, w.Models, w.Version = spec.Model, spec.Models, spec.Version
+	w.Pending, w.Capacity, w.RPM = spec.Pending, max(1, spec.Capacity), spec.RPM
+	w.Busy = w.Active >= w.Capacity
+	if w.RPM == 0 {
+		delete(p.rates, w.ID)
+	} else if limiter := p.rates[w.ID]; limiter != nil {
+		limiter.SetLimit(rate.Limit(w.RPM) / 60)
+		limiter.SetBurst(min(w.RPM, w.Capacity))
+	} else {
+		p.rates[w.ID] = rate.NewLimiter(rate.Limit(w.RPM)/60, min(w.RPM, w.Capacity))
+	}
+}
+
+// TryCheck reserves a pending API directly. A paid trial never joins a
+// business queue or falls through to another replica of the selected model.
+func (p *Pool) TryCheck(id string, version uint64) (release func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	if w == nil || w.Kind != API || !w.Pending || w.Version != version || w.Busy || w.testing {
+		return nil
+	}
+	s := p.seats[w.Seat]
+	now := time.Now()
+	if s.Active >= s.Capacity || now.Before(w.limitedUntil) {
+		return nil
+	}
+	if limiter := p.rates[id]; limiter != nil && !limiter.AllowN(now, 1) {
+		return nil
+	}
+	s.Active++
+	w.Active++
+	w.Busy, w.testing = w.Active >= w.Capacity, true
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		s.Active--
+		w.Active--
+		w.Busy, w.testing = w.Active >= w.Capacity, false
+		p.dispatch()
+	}
+}

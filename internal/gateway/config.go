@@ -41,22 +41,28 @@ type Config struct {
 	} `json:"workers"`
 }
 
-type BackendConfig struct {
-	AuthMode      string `json:"auth_mode,omitempty"`
-	BaseURL       string `json:"base_url"`
-	UpstreamModel string `json:"upstream_model"`
-	Capacity      int    `json:"capacity"`
-	RPM           int    `json:"rpm"`
-	ID            string `json:"id"`
-	Seat          string `json:"seat"`
+type ModelMapping struct {
 	Model         string `json:"model"`
-	Kind          string `json:"kind"`
-	Provider      string `json:"provider"`
-	Protocol      string `json:"protocol"`
-	Connection    string `json:"connection"`
-	URL           string `json:"url"`
-	SecretEnv     string `json:"secret_env"`
-	Pending       bool   `json:"pending"`
+	UpstreamModel string `json:"upstream_model,omitempty"`
+}
+
+type BackendConfig struct {
+	Models        []ModelMapping `json:"models,omitempty"`
+	AuthMode      string         `json:"auth_mode,omitempty"`
+	BaseURL       string         `json:"base_url"`
+	UpstreamModel string         `json:"upstream_model"`
+	Capacity      int            `json:"capacity"`
+	RPM           int            `json:"rpm"`
+	ID            string         `json:"id"`
+	Seat          string         `json:"seat"`
+	Model         string         `json:"model"`
+	Kind          string         `json:"kind"`
+	Provider      string         `json:"provider"`
+	Protocol      string         `json:"protocol"`
+	Connection    string         `json:"connection"`
+	URL           string         `json:"url"`
+	SecretEnv     string         `json:"secret_env"`
+	Pending       bool           `json:"pending"`
 }
 
 type Gateway struct {
@@ -133,7 +139,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 		cfg.Backends = append(cfg.Backends, BackendConfig{ID: w.ID, Seat: w.Seat, Model: w.Model, Kind: scheduler.Runner, Provider: "codex", Protocol: backend.Responses, Connection: "http", URL: w.URL, SecretEnv: w.SecretEnv})
 	}
 	for _, b := range cfg.Backends {
-		if !identifier.MatchString(b.ID) || !identifier.MatchString(b.Model) || !identifier.MatchString(b.Provider) || !owners[b.Seat] {
+		if !identifier.MatchString(b.ID) || !identifier.MatchString(b.Provider) || !owners[b.Seat] {
 			return nil, errors.New("invalid backend ID, provider, model or seat binding")
 		}
 		minimum := 32
@@ -184,22 +190,37 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 		if b.Protocol != backend.Responses && b.Protocol != backend.Chat && b.Protocol != backend.Anthropic && b.Protocol != backend.Gemini {
 			return spec, errors.New("unsupported API protocol")
 		}
-		if b.UpstreamModel != "" {
-			if len(b.UpstreamModel) > 256 || strings.ContainsAny(b.UpstreamModel, " \r\n\t") {
-				return spec, errors.New("invalid upstream model")
-			}
-			route.UpstreamModel = b.UpstreamModel
-		}
 		spec.Connection, spec.Capacity, spec.RPM = "direct", b.Capacity, b.RPM
-		if b.Protocol == backend.Gemini && (!identifier.MatchString(route.UpstreamModel) || strings.Contains(route.UpstreamModel, "..")) {
-			return spec, errors.New("invalid Gemini model")
+		if len(b.Models) > 0 && (b.Model != "" || b.UpstreamModel != "") {
+			return spec, errors.New("use either model or models")
 		}
-		direct, err := backend.Direct(b.BaseURL, token, route)
+		direct, err := backend.DirectClient(b.BaseURL, token, b.Protocol)
 		if err != nil {
 			return spec, err
 		}
-		ep = direct
+		targets := make(map[string]backend.Target)
+		for _, mapping := range b.mappings() {
+			model := mapping.Model
+			if !identifier.MatchString(model) || targets[model].Execute != nil {
+				return spec, errors.New("invalid or duplicate public model")
+			}
+			upstream := mapping.UpstreamModel
+			if upstream == "" {
+				upstream = model
+			}
+			if len(upstream) > 256 || strings.ContainsAny(upstream, " \r\n\t") || (b.Protocol == backend.Gemini && (!identifier.MatchString(upstream) || strings.Contains(upstream, ".."))) {
+				return spec, errors.New("invalid upstream model")
+			}
+			route.UpstreamModel = upstream
+			targets[model] = backend.Target{Route: route, Endpoint: direct(upstream)}
+			spec.Models = append(spec.Models, model)
+		}
+		spec.Model = spec.Models[0]
+		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets)
 	case scheduler.Runner:
+		if !identifier.MatchString(b.Model) || len(b.Models) != 0 {
+			return spec, errors.New("runner requires a single public model")
+		}
 		if b.BaseURL != "" || b.UpstreamModel != "" || b.RPM != 0 || b.Capacity < 0 || b.Capacity > 1 {
 			return spec, errors.New("unexpected API fields on a runner")
 		}
@@ -239,4 +260,11 @@ func (g *Gateway) register(b BackendConfig, token string) (scheduler.Worker, err
 		return spec, errors.New("unknown backend kind")
 	}
 	return spec, g.backends.Register(b.ID, b.Seat, b.Model, route, ep)
+}
+
+func (b BackendConfig) mappings() []ModelMapping {
+	if len(b.Models) > 0 {
+		return b.Models
+	}
+	return []ModelMapping{{Model: b.Model, UpstreamModel: b.UpstreamModel}}
 }

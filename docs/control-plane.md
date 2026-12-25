@@ -29,7 +29,8 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 | 操作 | 请求 | 请求体示例或结果 |
 | --- | --- | --- |
 | 新建席位 | `POST /admin/api/seats` | `{"id":"seat-a","capacity":2}` |
-| 新建后端 | `POST /admin/api/backends` | 见下方示例，成功返回 201 与后端 ID |
+| 新建渠道 | `POST /admin/api/channels` | [直连 API 与模型映射](#渠道与模型)，创建后待验证 |
+| 新建后端 | `POST /admin/api/backends` | Runner 和旧版单模型接入，成功返回 201 与后端 ID |
 | 签发密钥 | `POST /admin/api/keys` | `{"seat":"seat-a","name":"MacBook Pro"}`。201 响应仅此一次包含 `key` |
 | 吊销密钥 | `DELETE /admin/api/keys/{id}` | 用状态接口返回的 ID，成功返回 204，可重复调用 |
 
@@ -45,7 +46,7 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 
 Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 仅接受 `subscription`。Claude Code 和 Gemini CLI 可显式选 `subscription`，省略时沿用 `api_key`。直连固定使用 `api_key`。同席位同公开模型的后端必须同认证方式。凭据类型冲突返回 400。接入订阅时只向网关提交 Runner Token，邮箱和官方登录目录只配置在 Runner 主机。详见[登录步骤](../deploy/README.md#接入-claude-和-gemini-订阅)。
 
-直连 API 后端在创建后立即可调度。网关只检查连接参数和路由一致性，真实调用才能验证供应商权限。管理接口只接收 `secret`，禁止从浏览器指定服务端环境变量。不要在反向代理、审计系统或调试工具记录请求体或签发响应。
+旧版客户端仍可用 `POST /admin/api/backends` 创建单模型直连 API，创建后立即可调度。管理台新建 API 统一使用下方待验证流程。管理接口只接收 `secret`，禁止从浏览器指定服务端环境变量。不要在反向代理、审计系统或调试工具记录请求体或签发响应。
 
 ```json
 {
@@ -58,6 +59,37 @@ Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 仅
 ```
 
 ID、提供方和公开模型名使用英文字母或数字开头，后续可用字母、数字、点、下划线和短横线，最长 128 字符。创建冲突返回 409。写库失败返回 503。超时后先核对状态，避免重复签发。若未取得一次性明文，吊销对应 Key 后重新签发。
+
+## 渠道与模型
+
+在 `/admin/#/channels` 新建渠道，配置同一席位下的公开模型。每个渠道共用一份凭据、并发上限、RPM 和故障冷却。上游模型留空时沿用公开名。同席位的同名副本须使用相同提供方、协议、后端类型和认证方式。选中副本后再应用该渠道的上游映射。使用日志按公开模型和渠道 ID 归属。
+
+`POST /admin/api/channels` 创建待验证渠道并返回 201。请求示例如下。
+
+```json
+{
+  "id":"vendor-a", "seat":"seat-a", "provider":"vendor",
+  "protocol":"responses", "base_url":"https://api.example.com/v1",
+  "capacity":2, "rpm":60, "secret":"<上游密钥>",
+  "models":[
+    {"model":"fast", "upstream_model":"vendor/fast"},
+    {"model":"full", "upstream_model":"vendor/full"}
+  ]
+}
+```
+
+以下路径相对 `/admin/api/channels/{id}`。每次成功变更都会返回最新版本，下次操作须提交该 `version`。遇到 409 请重新读取状态。试调用超时后先核对结果，避免重复计费。
+
+| 操作 | 方法和路径 | 请求与结果 |
+| --- | --- | --- |
+| 试调用 | `POST /test` | `{"version":1,"model":"fast","confirm_usage":true}`。只请求选定渠道和模型一次，可能产生按量费用。检查 `check.passed`，HTTP 200 也可能表示验证失败 |
+| 启用 | `POST /enable` | `{"version":2}`。当前版本成功验证一个模型后，显式启用该渠道全部路由 |
+| 编辑或换密 | `PUT` | 提交创建时的完整配置和 `version`。ID、席位不可修改。省略地址或密钥沿用原值。更改地址或协议须重新输入密钥。保存后回到待验证 |
+| 下线 | `POST /disable` | `{"version":3}`。撤回路由，保留配置，再次启用前需重新试调用 |
+
+试调用占用渠道和席位容量并消耗 RPM，限流或容量不足时返回 429。已启用的渠道需先下线或编辑再验证。健康探测、刷新页面和重启均不会发起试调用。写库失败时旧配置继续生效。撤回后已派发的请求仍按原绑定完成，队列中的请求不能使用已撤回的连接。
+
+状态接口的 `channels` 返回模型映射、容量、版本、状态和最近一次试调用的模型、时间与结果。管理台渠道依次可见 `pending`、`failed`、`verified`、`enabled` 或 `disabled`。部署清单中的静态 API 使用版本 0，保留原有预配置接入和排空操作。静态配置可用 `models` 数组替代单个 `model` 与 `upstream_model`，仍用 `secret_env` 注入凭据。Runner 保持单模型。
 
 ## 查看状态
 
@@ -90,7 +122,8 @@ ID、提供方和公开模型名使用英文字母或数字开头，后续可用
 | `healthy` / `last_seen` | Runner 的 healthy 表示身份匹配且无已知账号阻断，last_seen 是最近一次身份探测成功时间。API 在冷却期以外可调度，时间为最近一次成功转发，初始为空。网关不通过付费请求探活 |
 | `busy` / `active` / `capacity` | 已满、运行中、后端上限。席位并发是另一层上限 |
 | `rpm` | API 令牌桶每分钟补充量。0 表示不额外限速。突发量取 rpm 和 capacity 的较小值 |
-| `pending` | 已配置但尚未启用的后端，字段同 workers。不会接收模型请求，也不接受反向注册 |
+| `model` / `models` | API 实例通过 `models` 列出所有公开模型，`model` 保留首个名称供旧客户端读取 |
+| `pending` | 清单内待接入的后端，字段同 workers。管理台新建的未启用渠道仅在 `channels` 展示 |
 | `paused` / `paused_providers` | 当前席位是否有暂停的订阅、暂停厂商列表。其他厂商和按量路由正常调度 |
 
 ### 账号与订阅

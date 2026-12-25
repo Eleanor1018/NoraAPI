@@ -25,7 +25,10 @@ type seatSpec struct {
 
 type binding struct {
 	BackendConfig
-	Secret string `json:"secret"`
+	Secret   string        `json:"secret"`
+	Version  uint64        `json:"version,omitempty"`
+	Check    *channelCheck `json:"check,omitempty"`
+	Disabled bool          `json:"disabled,omitempty"`
 }
 
 type keyInfo struct {
@@ -97,6 +100,12 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 		if err != nil {
 			return err
 		}
+		if b.Version != 0 {
+			if b.Kind != scheduler.API || s.Activated[b.ID] || !b.validChannelState() {
+				return errors.New("invalid stored channel state")
+			}
+			spec.Version = b.Version
+		}
 		g.pool.Extend(nil, []scheduler.Worker{spec})
 		g.used[digest] = true
 	}
@@ -167,11 +176,13 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, k.keyInfo)
 	}
 	s := g.pool.Status()
+	channels := g.channelViews(&s)
 	g.mu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, 200, struct {
 		scheduler.Status
-		Keys    []keyInfo `json:"keys"`
-		Storage string    `json:"storage"`
-	}{s, keys, g.db.Kind()})
+		Channels []channelView `json:"channels"`
+		Keys     []keyInfo     `json:"keys"`
+		Storage  string        `json:"storage"`
+	}{s, channels, keys, g.db.Kind()})
 }
