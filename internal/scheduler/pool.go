@@ -258,7 +258,17 @@ func (p *Pool) release(t *ticket) {
 func (p *Pool) try(t *ticket, queued bool) bool {
 	workers := p.routes[t.route]
 	t.candidates = len(workers)
-	if len(workers) == 0 {
+	// A newly installed credential cannot serve older tickets. Check for
+	// withdrawal before waiting on another stream from the same session.
+	changed := queued && t.cutoff != p.revision
+	if changed {
+		for _, w := range workers {
+			if w.registered > t.cutoff {
+				t.candidates--
+			}
+		}
+	}
+	if t.candidates == 0 {
 		t.rejection = "model_unavailable"
 		t.err = turn.ErrModel
 		return true
@@ -278,10 +288,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
-		// A pending replica may become eligible while we wait. A new or
-		// replaced binding must not consume this ticket or its RPM token.
-		if queued && w.registered > t.cutoff {
-			t.candidates--
+		if changed && w.registered > t.cutoff {
 			continue
 		}
 		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
@@ -308,14 +315,13 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			throttled = true
 			continue
 		}
-		if w == preferred || best == nil || (best != preferred && lessLoaded(w, best)) {
+		if w == preferred {
+			best = w
+			break
+		}
+		if best == nil || lessLoaded(w, best) {
 			best = w
 		}
-	}
-	if t.candidates == 0 {
-		t.rejection = "model_unavailable"
-		t.err = turn.ErrModel
-		return true
 	}
 	if !available {
 		// A brief probe failure must not flush an existing queue. Its

@@ -91,3 +91,33 @@ func TestReplaceAPIClearsOnlyOldConnectionHealth(t *testing.T) {
 		t.Fatal("replacement inherited original connection health")
 	}
 }
+
+func TestWithdrawalWakesWaiterBehindActiveSession(t *testing.T) {
+	spec := Worker{ID: "old", Kind: API, Seat: "a", Model: "m", Capacity: 1, Version: 1}
+	p := New([]Seat{{ID: "a", Capacity: 2}}, []Worker{spec}, 2, 5*time.Second)
+	err := p.Run(t.Context(), "a", "m", "session", func(string) error {
+		done := make(chan error, 1)
+		go func() { done <- p.Run(t.Context(), "a", "m", "session", accept) }()
+		for deadline := time.Now().Add(time.Second); p.Status().Queued != 1; {
+			if time.Now().After(deadline) {
+				t.Fatal("session did not queue")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		spec.ID = "new"
+		p.Extend(nil, []Worker{spec})
+		p.SetAPIState("old", 2, true)
+		select {
+		case err := <-done:
+			if err != turn.ErrModel {
+				t.Fatal("old request used a new connection", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("withdrawal waited for a stream to finish")
+		}
+		return nil
+	})
+	if err != nil || p.Run(t.Context(), "a", "m", "session", accept) != nil {
+		t.Fatal("fresh request could not use the replacement")
+	}
+}
