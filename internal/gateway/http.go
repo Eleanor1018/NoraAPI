@@ -78,8 +78,13 @@ func reject(w http.ResponseWriter, code int) {
 func (g *Gateway) client(seat string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		names, ok := g.visibleModels(auth.Platform(r), "")
+		if !ok {
+			publicError(w, r, 401)
+			return
+		}
 		data := []map[string]any{}
-		for _, m := range g.pool.Models(seat) {
+		for _, m := range names {
 			data = append(data, map[string]any{"object": "model", "id": m, "owned_by": "noraapi", "created": 0})
 		}
 		respond(w, 200, map[string]any{"object": "list", "data": data})
@@ -93,14 +98,15 @@ func (g *Gateway) client(seat string) http.Handler {
 		mux.HandleFunc("POST "+prefix+"/models/{operation}", g.dispatch(seat, backend.Gemini))
 	}
 	mux.HandleFunc("GET /v1beta/models", func(w http.ResponseWriter, r *http.Request) {
-		models := []map[string]any{}
-		g.mu.RLock()
-		for _, name := range g.pool.Models(seat) {
-			if route, ok := g.backends.Resolve(seat, name); ok && route.Protocol == backend.Gemini {
-				models = append(models, map[string]any{"name": "models/" + name, "displayName": name, "supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"}})
-			}
+		names, ok := g.visibleModels(auth.Platform(r), backend.Gemini)
+		if !ok {
+			publicError(w, r, 401)
+			return
 		}
-		g.mu.RUnlock()
+		models := []map[string]any{}
+		for _, name := range names {
+			models = append(models, map[string]any{"name": "models/" + name, "displayName": name, "supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"}})
+		}
 		respond(w, 200, map[string]any{"models": models})
 	})
 	return mux
@@ -112,7 +118,10 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux.HandleFunc("GET /admin/api/requests", g.listRequests)
 	mux.HandleFunc("GET /admin/api/metrics", g.metrics)
 	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
+	mux.HandleFunc("POST /admin/api/projects", g.createProject)
+	mux.HandleFunc("PUT /admin/api/projects/{id}", g.updateProject)
 	mux.HandleFunc("POST /admin/api/keys", g.issueKey)
+	mux.HandleFunc("PUT /admin/api/keys/{id}", g.updatePolicy)
 	mux.HandleFunc("DELETE /admin/api/keys/{id}", g.revokeKey)
 	mux.HandleFunc("POST /admin/api/backends", g.createBackend)
 	mux.HandleFunc("POST /admin/api/channels", g.saveChannel)
@@ -133,7 +142,10 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	public := func(w http.ResponseWriter, r *http.Request) {
 		digest := auth.Platform(r)
 		g.mu.RLock()
-		h := g.clients[g.keys[digest]]
+		var h http.Handler
+		if k, _ := g.authorize(digest, ""); k != nil {
+			h = g.clients[k.Seat]
+		}
 		g.mu.RUnlock()
 		if h == nil {
 			publicError(w, r, 401)

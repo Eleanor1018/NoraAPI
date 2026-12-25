@@ -13,6 +13,7 @@ import { MetricTile, resources, share } from '@/components/metrics/MetricTile'
 import { TrendChart } from '@/components/metrics/TrendChart'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { activeKeyCount } from '@/lib/key-policy'
 import { formatCount } from '@/lib/format'
 import type { PanelProps } from '@/lib/metrics'
 import { getSummaryTokens } from '@/lib/request-format'
@@ -44,7 +45,7 @@ export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
       route: 'keys',
       icon: KeyRound,
       label: '密钥',
-      value: `${formatCount(status.keys.filter((key) => !key.revoked).length)} 有效`,
+      value: `${formatCount(activeKeyCount(status))} 有效`,
       extra: '',
     },
   ] as const

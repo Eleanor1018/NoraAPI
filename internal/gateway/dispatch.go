@@ -62,36 +62,21 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				return
 			}
 		}
-		g.mu.RLock()
-		registry := g.backends
-		route, ok := registry.Resolve(seat, model)
-		g.mu.RUnlock()
-		if !ok || route.Protocol != protocol {
-			out.record.Reason = "model_unavailable"
-			protocolError(w, r, turn.ErrModel)
+		digest := auth.Platform(r)
+		a, reason := g.admit(digest, model, protocol, fields)
+		if reason != "" {
+			out.deny(r, reason)
 			return
 		}
+		defer g.releaseKey(a.key)
+		route := a.route
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
-		if route.Kind == scheduler.API && !foreground(fields, protocol) {
-			protocolError(w, r, turn.ErrInvalid)
-			return
-		}
 		admitted := false
-		err = g.pool.RunObserved(r.Context(), seat, model, responses.SessionHint(r.Header), rec, func(id string) error {
+		err = g.pool.RunObserved(r.Context(), seat, model, a.key.session(responses.SessionHint(r.Header)), rec, func(id string) error {
 			admitted = true
-			g.mu.RLock()
-			authorized := g.keys[auth.Platform(r)] == seat
-			target := g.backends.Target(seat, model, id)
-			current := target != nil && target == registry.Target(seat, model, id)
-			g.mu.RUnlock()
-			if !authorized {
-				out.record.Reason = "key_revoked"
-				publicError(out, r, 401)
-				return turn.ErrInvalid
-			}
-			if !current {
-				out.record.Reason = "model_unavailable"
-				protocolError(out, r, turn.ErrModel)
+			target, reason := g.dispatchTarget(a, digest, model, protocol, id)
+			if reason != "" {
+				out.deny(r, reason)
 				return turn.ErrInvalid
 			}
 			// Canonicalize duplicate model fields and bind the selected replica.

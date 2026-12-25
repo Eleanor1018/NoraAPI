@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,9 +33,11 @@ type binding struct {
 }
 
 type keyInfo struct {
+	keyPolicy
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Seat    string    `json:"seat"`
+	Project string    `json:"project,omitempty"`
 	Created time.Time `json:"created_at"`
 	Revoked bool      `json:"revoked"`
 }
@@ -48,6 +51,7 @@ type overlay struct {
 	Seats           []seatSpec
 	Backends        []binding
 	Keys            []issuedKey
+	Projects        map[string]project
 	Activated       map[string]bool
 	Draining        map[string]bool
 	Paused          map[string]bool `json:",omitempty"` // Pre-v0.7 only Codex could pause a seat.
@@ -62,7 +66,7 @@ type control struct {
 }
 
 func (s overlay) clone() overlay {
-	return overlay{Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
+	return overlay{Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
 		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
@@ -81,14 +85,21 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	for id := range owners {
 		g.clients[id] = g.client(id)
 	}
+	if s.Projects == nil {
+		s.Projects = map[string]project{}
+	}
+	for id, p := range s.Projects {
+		if id != p.ID || !identifier.MatchString(id) || !owners[p.Seat] || !validName(p.Name) {
+			return errors.New("invalid stored project")
+		}
+	}
 	for _, k := range s.Keys {
-		if !owners[k.Seat] || g.used[k.Digest] {
+		if !owners[k.Seat] || !k.valid() || g.used[k.Digest] || (k.Project != "" && s.Projects[k.Project].Seat != k.Seat) {
 			return errors.New("stored key conflicts with deployment inventory")
 		}
 		g.used[k.Digest] = true
 		if !k.Revoked {
-			g.keys[k.Digest] = k.Seat
-			g.keyIDs[k.Digest] = k.ID
+			g.keys[k.Digest] = newAccessKey(k.keyInfo)
 		}
 	}
 	for _, b := range s.Backends {
@@ -171,10 +182,24 @@ func (g *Gateway) commit(ctx context.Context, next overlay, publish func()) erro
 
 func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
-	keys := make([]keyInfo, 0, len(g.state.Keys))
-	for _, k := range g.state.Keys {
-		keys = append(keys, k.keyInfo)
+	type keyStatus struct {
+		keyInfo
+		Expired bool `json:"expired"`
+		Active  int  `json:"active"`
 	}
+	now := time.Now()
+	keys := make([]keyStatus, 0, len(g.state.Keys))
+	for _, k := range g.state.Keys {
+		info := keyStatus{keyInfo: k.keyInfo, Expired: k.expired(now)}
+		if live := g.keys[k.Digest]; live != nil {
+			info.Active = live.active
+		}
+		keys = append(keys, info)
+	}
+	projects := slices.AppendSeq(make([]project, 0, len(g.state.Projects)), maps.Values(g.state.Projects))
+	slices.SortFunc(projects, func(a, b project) int {
+		return cmp.Or(cmp.Compare(a.Seat, b.Seat), cmp.Compare(a.Name, b.Name))
+	})
 	s := g.pool.Status()
 	channels := g.channelViews(&s)
 	g.mu.RUnlock()
@@ -182,7 +207,8 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, struct {
 		scheduler.Status
 		Channels []channelView `json:"channels"`
-		Keys     []keyInfo     `json:"keys"`
+		Projects []project     `json:"projects"`
+		Keys     []keyStatus   `json:"keys"`
 		Storage  string        `json:"storage"`
-	}{s, channels, keys, g.db.Kind()})
+	}{s, channels, projects, keys, g.db.Kind()})
 }

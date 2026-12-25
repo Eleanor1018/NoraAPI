@@ -65,7 +65,9 @@ func (g *Gateway) begin(w http.ResponseWriter, r *http.Request, seat, protocol s
 	rec := telemetry.Record{ID: rand.Text(), StartedAt: time.Now(), Seat: seat, Protocol: protocol, Outcome: telemetry.Rejected, Transport: "rejected", Reason: "invalid_request"}
 	digest := auth.Platform(r)
 	g.mu.RLock()
-	rec.KeyID = g.keyIDs[digest]
+	if k := g.keys[digest]; k != nil {
+		rec.KeyID = k.ID
+	}
 	g.mu.RUnlock()
 	w.Header().Set("X-Request-ID", rec.ID)
 	return &responseWriter{ResponseWriter: w, record: rec}
