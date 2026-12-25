@@ -45,17 +45,17 @@ type Target struct {
 }
 
 type Registry struct {
-	routes    map[key]map[string]*Target
-	endpoints map[string]Endpoint
+	routes map[key]map[string]*Target
+	probes map[string]Probe
 }
 
 func NewRegistry() *Registry {
-	return &Registry{routes: make(map[key]map[string]*Target), endpoints: make(map[string]Endpoint)}
+	return &Registry{routes: make(map[key]map[string]*Target), probes: make(map[string]Probe)}
 }
 
 // Clone makes a staging registry. Only publish it after the control write commits.
 func (r *Registry) Clone() *Registry {
-	return &Registry{routes: maps.Clone(r.routes), endpoints: maps.Clone(r.endpoints)}
+	return &Registry{routes: maps.Clone(r.routes), probes: maps.Clone(r.probes)}
 }
 
 // Register is called on an unpublished registry.
@@ -65,20 +65,15 @@ func (r *Registry) Register(id, seat, model string, route Route, endpoint Endpoi
 
 // Only the changed model indexes are copied from the previous registry.
 func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) error {
-	if _, ok := r.endpoints[id]; ok || len(targets) == 0 {
+	if r.Has(id) || len(targets) == 0 {
 		return errors.New("duplicate or invalid backend")
 	}
 	for model, target := range targets {
 		if target.Execute == nil {
 			return errors.New("invalid backend")
 		}
-		if prior, ok := r.Resolve(seat, model); ok {
-			if prior.Kind == "api" {
-				prior.UpstreamModel = target.UpstreamModel
-			}
-			if prior != target.Route {
-				return errors.New("ambiguous backend route: use distinct public model names")
-			}
+		if prior, ok := r.Resolve(seat, model); ok && prior != target.policy() {
+			return errors.New("ambiguous backend route: use distinct public model names")
 		}
 	}
 	for model, target := range targets {
@@ -88,13 +83,13 @@ func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) er
 			index = make(map[string]*Target)
 		}
 		index[id] = &target
-		r.routes[k], r.endpoints[id] = index, target.Endpoint
+		r.routes[k], r.probes[id] = index, target.Probe
 	}
 	return nil
 }
 
 func (r *Registry) Remove(id string) {
-	delete(r.endpoints, id)
+	delete(r.probes, id)
 	for k, targets := range r.routes {
 		if targets[id] == nil {
 			continue
@@ -108,11 +103,18 @@ func (r *Registry) Remove(id string) {
 	}
 }
 
+func (route Route) policy() Route {
+	if route.Kind == "api" {
+		route.UpstreamModel = ""
+	}
+	return route
+}
+
 // Resolve identifies the common routing policy. Select the actual upstream
 // model only after the scheduler has leased a specific backend.
 func (r *Registry) Resolve(seat, model string) (Route, bool) {
 	for _, target := range r.routes[key{seat, model}] {
-		return target.Route, true
+		return target.policy(), true
 	}
 	return Route{}, false
 }
@@ -121,13 +123,18 @@ func (r *Registry) Target(seat, model, id string) *Target {
 	return r.routes[key{seat, model}][id]
 }
 
-func (r *Registry) Endpoint(id string) Endpoint { return r.endpoints[id] }
+func (r *Registry) Has(id string) bool {
+	_, ok := r.probes[id]
+	return ok
+}
+
+func (r *Registry) Probe(id string) Probe { return r.probes[id] }
 
 func (r *Registry) Probes() map[string]Probe {
 	probes := make(map[string]Probe)
-	for id, e := range r.endpoints {
-		if e.Probe != nil {
-			probes[id] = e.Probe
+	for id, probe := range r.probes {
+		if probe != nil {
+			probes[id] = probe
 		}
 	}
 	return probes

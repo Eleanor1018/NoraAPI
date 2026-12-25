@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -113,5 +114,48 @@ func TestChannelSafeChange(t *testing.T) {
 	status := call(h, "GET", "/admin/api/status", "ADMIN", "").Body.String()
 	if strings.Contains(status, "vendor.invalid") || strings.Contains(status, "private-") || !strings.Contains(status, `"state":"disabled"`) || !strings.Contains(status, `"pending":[]`) {
 		t.Fatal("unsafe status or legacy activation")
+	}
+}
+
+func TestReplicaSpecificMappingAndSharedCooldown(t *testing.T) {
+	tokens(t)
+	t.Setenv("UPSTREAM", "first-credential")
+	t.Setenv("OTHER", "second-credential")
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Model string }
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("request")
+			return
+		}
+		switch calls.Add(1) {
+		case 1:
+			if body.Model != "org/first" || r.Header.Get("Authorization") != "Bearer first-credential" {
+				t.Error("wrong first target")
+			}
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(429)
+		case 2:
+			if body.Model != "org/second" || r.Header.Get("Authorization") != "Bearer second-credential" {
+				t.Error("wrong second target")
+			}
+			respond(w, 200, map[string]string{"status": "completed"})
+		default:
+			t.Error("cooldown did not cover sibling models")
+		}
+	}))
+	defer up.Close()
+	entry := fmt.Sprintf(apiEntry, up.URL)
+	first := strings.Replace(strings.Replace(entry, `"model":"paid"`, `"models":[{"model":"paid","upstream_model":"org/first"},{"model":"other"}]`, 1), `"upstream_model":"org/model",`, "", 1)
+	second := strings.NewReplacer(`"direct"`, `"second"`, "UPSTREAM", "OTHER", "org/model", "org/second").Replace(entry)
+	cfg := strings.Replace(fmt.Sprintf(apiOnly, up.URL), entry, first+","+second, 1)
+	g, err := Load(strings.NewReader(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	run := func(name string) int { return call(h, "POST", "/v1/responses", "KEY", `{"model":"`+name+`"}`).Code }
+	if run("paid") != 429 || calls.Load() != 1 || run("other") != 429 || calls.Load() != 1 || run("paid") != 200 || calls.Load() != 2 {
+		t.Fatal("shared health or replica dispatch failed")
 	}
 }

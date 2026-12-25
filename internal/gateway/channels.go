@@ -182,7 +182,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		b := s.channel(id)
 		status := 200
 		if creating {
-			if g.backends.Endpoint(id).Execute != nil {
+			if g.backends.Has(id) {
 				return nil, 409
 			}
 			s.Backends = append(s.Backends, binding{})

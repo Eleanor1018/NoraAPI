@@ -36,7 +36,7 @@ func (g *Gateway) createBackend(w http.ResponseWriter, r *http.Request) {
 		if g.clients[b.Seat] == nil {
 			return nil, 404
 		}
-		if g.used[digest] || g.backends.Endpoint(b.ID).Execute != nil {
+		if g.used[digest] || g.backends.Has(b.ID) {
 			return nil, 409
 		}
 		// Build a detached registry first. Failed validation or storage writes
@@ -51,7 +51,7 @@ func (g *Gateway) createBackend(w http.ResponseWriter, r *http.Request) {
 			g.backends, g.reverse = draft.backends, draft.reverse
 			g.used[digest] = true
 			g.pool.Extend(nil, []scheduler.Worker{spec})
-			if probe := g.backends.Endpoint(b.ID).Probe; probe != nil && g.monitor != nil {
+			if probe := g.backends.Probe(b.ID); probe != nil && g.monitor != nil {
 				g.watch(g.monitor, b.ID, probe)
 			}
 		}, 201
@@ -110,7 +110,7 @@ func (g *Gateway) operatorAction(w http.ResponseWriter, r *http.Request) {
 			}
 			return func() { g.pool.SetPaused(id, provider, false) }, 204
 		default:
-			if g.backends.Endpoint(id).Execute == nil {
+			if !g.backends.Has(id) {
 				return nil, 404
 			}
 			if g.pool.Enabled(id) {
