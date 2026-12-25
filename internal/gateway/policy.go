@@ -81,9 +81,14 @@ func (g *Gateway) applyPolicy(k *keyInfo, input policyInput) bool {
 		if input.AllModels {
 			return false
 		}
-		allowed := g.pool.Models(k.Seat)
+		published := g.pool.Models(k.Seat)
 		for _, model := range input.Models {
-			if _, ok := slices.BinarySearch(allowed, model); !ok {
+			// Only an explicit grant may survive withdrawal. A seat-wide
+			// key has no stored names to carry over into a new allowlist.
+			if _, retained := slices.BinarySearch(k.Models, model); retained {
+				continue
+			}
+			if _, ok := slices.BinarySearch(published, model); !ok {
 				return false
 			}
 		}
