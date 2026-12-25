@@ -256,3 +256,35 @@ func TestTightenLimitsWhileWaiting(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchRejectsReplacedRoute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reject := func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error {
+			t.Error("stale route dispatched")
+			return nil
+		}
+		g := policyGateway(t, reject)
+		h := g.Handler(nil)
+		newKey(t, h, "ONE", `"models":["a"]`)
+		done := make(chan int, 1)
+		err := g.pool.Run(t.Context(), "s", "a", "thread", func(string) error {
+			go func() { done <- policyRequest(t.Context(), h, "ONE", "a", "thread") }()
+			synctest.Wait()
+			if g.pool.Status().Queued != 1 {
+				t.Fatal("not queued")
+			}
+			next := backend.NewRegistry()
+			route := backend.Route{Kind: scheduler.API, Protocol: backend.Responses, Provider: "test", UpstreamModel: "replacement"}
+			if err := next.Register("a", "s", "a", route, backend.Endpoint{Execute: reject}); err != nil {
+				t.Fatal(err)
+			}
+			g.mu.Lock()
+			g.backends = next
+			g.mu.Unlock()
+			return nil
+		})
+		if err != nil || <-done != 404 {
+			t.Fatal("old body accepted on new route")
+		}
+	})
+}

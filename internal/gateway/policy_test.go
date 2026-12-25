@@ -6,10 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
 )
 
 func TestKeyModelIntersectionAcrossProtocols(t *testing.T) {
@@ -139,5 +142,60 @@ func TestQueuedCredentialRecheckedBeforeDispatch(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestLegacyKeyAndRetiredModelRestore(t *testing.T) {
+	tokens(t)
+	t.Setenv("LEGACY", strings.Repeat("legacy", 8))
+	digest, _ := json.Marshal(auth.Key(os.Getenv("LEGACY")))
+	// Before projects, a persisted key had no policy fields or project map.
+	legacy := []byte(`{"Keys":[{"id":"k-old","name":"工作站","seat":"s","created_at":"2025-02-01T00:00:00Z","revoked":false,"Digest":` + string(digest) + `}]}`)
+	g, err := LoadState(strings.NewReader(config), nil, legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	if !strings.Contains(call(h, "GET", "/v1/models", "LEGACY", "").Body.String(), `"id":"model"`) {
+		t.Fatal("lost legacy seat permissions")
+	}
+	body := `{"models":["model"],"rpm":10,"max_concurrency":2,"expires_at":"2099-01-01T00:00:00Z"}`
+	if call(h, "PUT", "/admin/api/keys/k-old", "ADMIN", body).Code != 204 {
+		t.Fatal("upgrade policy")
+	}
+	data, err := g.state.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(config, `"model":"model"`, `"model":"other"`, 1)
+	g, err = LoadState(strings.NewReader(changed), nil, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = g.Handler(nil)
+	if !strings.Contains(call(h, "GET", "/v1/models", "LEGACY", "").Body.String(), `"data":[]`) ||
+		!strings.Contains(call(h, "GET", "/v1/models", "KEY", "").Body.String(), `"id":"other"`) {
+		t.Fatal("a withdrawn grant widened on restart or restricted the static key")
+	}
+	k := g.keys[auth.Key(os.Getenv("LEGACY"))]
+	if k.MaxConcurrency != 2 || k.RPM != 10 || k.ExpiresAt == nil || k.active != 0 || k.limiter != nil {
+		t.Fatal("policy lost or transient counters restored")
+	}
+}
+
+func TestPolicyWriteFailureKeepsPermissions(t *testing.T) {
+	tokens(t)
+	g, h := loadDB(t, filepath.Join(t.TempDir(), "policy.db"))
+	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":2}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	id := newKey(t, h, "ONE", `"max_concurrency":1,"rpm":5`)
+	g.db.Close()
+	if call(h, "PUT", "/admin/api/keys/"+id, "ADMIN", `{"max_concurrency":3,"rpm":0}`).Code != 503 {
+		t.Fatal("storage failure hidden")
+	}
+	k := g.keys[auth.Key(os.Getenv("ONE"))]
+	if k.MaxConcurrency != 1 || k.RPM != 5 || g.state.Keys[0].RPM != 5 {
+		t.Fatal("published uncommitted policy")
 	}
 }
