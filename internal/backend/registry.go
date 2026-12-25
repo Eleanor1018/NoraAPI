@@ -20,7 +20,7 @@ const (
 )
 
 // A public model on a seat has exactly one protocol and billing path.
-// Multiple replicas must agree on the provider and the physical model.
+// API replicas may have different vendor names for that public model.
 type Route struct {
 	Kind, Protocol, Provider, UpstreamModel, AuthMode string
 }
@@ -38,13 +38,19 @@ type Endpoint struct {
 	Probe   Probe // nil for APIs without a non-billable probe
 }
 
+// Targets are immutable. Dispatch can hold a target across a registry swap.
+type Target struct {
+	Route
+	Endpoint
+}
+
 type Registry struct {
-	routes    map[key]Route
+	routes    map[key]map[string]*Target
 	endpoints map[string]Endpoint
 }
 
 func NewRegistry() *Registry {
-	return &Registry{routes: make(map[key]Route), endpoints: make(map[string]Endpoint)}
+	return &Registry{routes: make(map[key]map[string]*Target), endpoints: make(map[string]Endpoint)}
 }
 
 // Clone makes a staging registry. Only publish it after the control write commits.
@@ -54,20 +60,65 @@ func (r *Registry) Clone() *Registry {
 
 // Register is called on an unpublished registry.
 func (r *Registry) Register(id, seat, model string, route Route, endpoint Endpoint) error {
-	if _, ok := r.endpoints[id]; ok || endpoint.Execute == nil {
+	return r.RegisterModels(id, seat, map[string]Target{model: {route, endpoint}})
+}
+
+// Only the changed model indexes are copied from the previous registry.
+func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) error {
+	if _, ok := r.endpoints[id]; ok || len(targets) == 0 {
 		return errors.New("duplicate or invalid backend")
 	}
-	k := key{seat, model}
-	if prior, ok := r.routes[k]; ok && prior != route {
-		return errors.New("ambiguous backend route: use distinct public model names")
+	for model, target := range targets {
+		if target.Execute == nil {
+			return errors.New("invalid backend")
+		}
+		if prior, ok := r.Resolve(seat, model); ok {
+			if prior.Kind == "api" {
+				prior.UpstreamModel = target.UpstreamModel
+			}
+			if prior != target.Route {
+				return errors.New("ambiguous backend route: use distinct public model names")
+			}
+		}
 	}
-	r.routes[k], r.endpoints[id] = route, endpoint
+	for model, target := range targets {
+		k := key{seat, model}
+		index := maps.Clone(r.routes[k])
+		if index == nil {
+			index = make(map[string]*Target)
+		}
+		index[id] = &target
+		r.routes[k], r.endpoints[id] = index, target.Endpoint
+	}
 	return nil
 }
 
+func (r *Registry) Remove(id string) {
+	delete(r.endpoints, id)
+	for k, targets := range r.routes {
+		if targets[id] == nil {
+			continue
+		}
+		if len(targets) == 1 {
+			delete(r.routes, k)
+		} else {
+			r.routes[k] = maps.Clone(targets)
+			delete(r.routes[k], id)
+		}
+	}
+}
+
+// Resolve identifies the common routing policy. Select the actual upstream
+// model only after the scheduler has leased a specific backend.
 func (r *Registry) Resolve(seat, model string) (Route, bool) {
-	route, ok := r.routes[key{seat, model}]
-	return route, ok
+	for _, target := range r.routes[key{seat, model}] {
+		return target.Route, true
+	}
+	return Route{}, false
+}
+
+func (r *Registry) Target(seat, model, id string) *Target {
+	return r.routes[key{seat, model}][id]
 }
 
 func (r *Registry) Endpoint(id string) Endpoint { return r.endpoints[id] }
