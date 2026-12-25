@@ -475,7 +475,16 @@ test.describe('custom dashboard range', () => {
       await button('全部时间').click()
       await apply({})
       await expect(logPicker).toContainText('全部时间')
+
+      // An initially unbounded query must not silently add a second timestamp.
+      await logPicker.click()
+      await expect(dialog.getByLabel('结束时间', { exact: true })).toHaveValue('')
+      await dialog.getByLabel('选择年份').selectOption('2025')
+      await dialog.getByLabel('选择月份').selectOption('2')
+      await dialog.locator('[data-day="2025-03-10"] button').click()
+      await apply({ since: '2025-03-09T16:00:00.000Z' })
       await page.getByRole('button', { name: '重置' }).click()
+      await expect(logPicker).toContainText('全部时间')
       await expect.poll(() => query).toEqual(pagination)
       await expect(page.getByLabel('请求 ID 筛选')).toHaveValue('')
     })

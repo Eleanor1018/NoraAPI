@@ -69,10 +69,10 @@ export function TimeRangePicker(props: PickerProps) {
           variant="outline"
           aria-label={logs ? '时间筛选' : '统计时段'}
           aria-description={label}
-          className="h-auto min-h-10 max-w-full shrink gap-2.5 px-4 text-[13px]"
+          className="h-auto min-h-10 max-w-full shrink gap-2 px-3 text-xs sm:gap-2.5 sm:px-4 sm:text-[13px]"
         >
           <CalendarRange className="text-primary" aria-hidden />
-          <span className="whitespace-normal tabular-nums">{label}</span>
+          <span className="text-balance whitespace-normal tabular-nums">{label}</span>
           {snapshot && typeof value === 'string' && (
             <span className="hidden border-l pl-2.5 font-normal text-muted-foreground tabular-nums @sm/content:inline">
               {rangeLabel(snapshot)}
@@ -100,7 +100,7 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
   onChange: (value: LogRange) => void
 }) {
   const [end] = useState(() => (typeof value === 'string' && snapshot ? Date.parse(snapshot.until) : Date.now()))
-  const [preset, setPreset] = useState(() => typeof value === 'string' && value !== 'all' ? value : null)
+  const [preset, setPreset] = useState(typeof value === 'string' && value !== 'all' ? value : null)
   const [draft, setDraft] = useState(() => {
     if (typeof value !== 'string') return value
     return value === 'all' ? unlimited : relativeRange(value, end)
