@@ -122,16 +122,21 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 }
 
 func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
-	var start struct{ Thread struct{ ID string } }
+	var start struct {
+		Model  string
+		Thread struct{ ID string }
+	}
 	err := s.call("thread/start", object{
-		"model": req.Model, "ephemeral": true, "isolatedDynamicTools": true,
+		"model": req.Model, "allowProviderModelFallback": false,
+		"ephemeral": true, "isolatedDynamicTools": true,
 		"baseInstructions": req.Instructions, "developerInstructions": "",
 		"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
 	}, &start)
 	if err != nil {
 		return err
 	}
-	if start.Thread.ID == "" {
+	// Do not hand conversation history to an unexpected model.
+	if start.Thread.ID == "" || start.Model != req.Model {
 		return turn.ErrUnavailable
 	}
 	id := start.Thread.ID

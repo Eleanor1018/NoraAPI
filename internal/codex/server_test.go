@@ -259,3 +259,25 @@ func TestExclusiveHome(t *testing.T) {
 		t.Fatal("duplicate state ownership")
 	}
 }
+
+func TestNoModelFallbackBeforeHistory(t *testing.T) {
+	for _, resolved := range []string{"", "different"} {
+		var calls bytes.Buffer
+		r := newRPC(&calls, strings.NewReader(`{"id":1,"result":{"thread":{"id":"t"},"model":"`+resolved+`"}}`))
+		err := r.runTurn(turn.Request{Model: "requested"}, &catalog{}, []json.RawMessage{json.RawMessage(`"local-history"`)}, nil)
+		if !errors.Is(err, turn.ErrUnavailable) {
+			t.Fatalf("model %q: %v", resolved, err)
+		}
+		var first struct {
+			Method string
+			Params struct {
+				Model                      string
+				AllowProviderModelFallback *bool
+			}
+		}
+		if json.Unmarshal(calls.Bytes(), &first) != nil || first.Method != "thread/start" ||
+			first.Params.Model != "requested" || first.Params.AllowProviderModelFallback == nil || *first.Params.AllowProviderModelFallback {
+			t.Fatal("expected a single thread/start with model fallback disabled")
+		}
+	}
+}
