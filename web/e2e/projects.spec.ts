@@ -76,6 +76,14 @@ for (const width of [1440, 390]) {
     await expect(dialog).toContainText('Codex CLI')
     await expect(dialog).toContainText(new URL(page.url()).origin + '/v1')
     await expect(dialog).not.toContainText('demo-chat')
+    const address = dialog.getByLabel('网关地址')
+    for (const value of ['http://client.invalid', 'https://user@client.invalid', 'https://client.invalid/v1?key=x']) {
+      await address.fill(value)
+      await expect(dialog.getByRole('alert')).toBeVisible()
+      await expect(button('复制配置')).toHaveCount(0)
+    }
+    await address.fill('https://client.invalid/')
+    await expect(dialog).toContainText('https://client.invalid/v1')
     await dialog.getByLabel('接入模型').click()
     await expect(page.getByRole('option')).toHaveCount(1)
     await page.keyboard.press('Escape')

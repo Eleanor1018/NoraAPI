@@ -5,14 +5,31 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ApiKeyStatus, WorkerStatus } from '@/lib/api'
 import { formatWorkerProtocol } from '@/lib/format'
 import { seatModels } from '@/lib/key-policy'
 
+// The admin console can be reached over a local tunnel while clients use
+// a separate public HTTPS origin. Never copy credentials, paths or queries.
+function gatewayOrigin(address: string) {
+  try {
+    const url = new URL(address)
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return null
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
+    if (!/^[a-z0-9.:[\]_-]+$/i.test(url.host)) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
 // Templates receive only public route metadata. No credential is interpolated.
-function clientConfig({ protocol, model, provider }: Pick<WorkerStatus, 'protocol' | 'model' | 'provider'>) {
-  const origin = window.location.origin
+function clientConfig(
+  { protocol, model, provider }: Pick<WorkerStatus, 'protocol' | 'model' | 'provider'>, origin: string,
+) {
   const base = JSON.stringify(origin + '/v1')
   const key = '"${NORA_CLIENT_KEY:?}"'
   if (protocol === 'responses' && provider === 'codex') {
@@ -59,13 +76,13 @@ export function ClientDialog({ item, workers, onClose }: {
   onClose: () => void
 }) {
   const models = seatModels(workers, item.seat).filter(w => !item.models || item.models.includes(w.model))
+  const [address, setAddress] = useState(window.location.origin)
   const [model, setModel] = useState(models[0]?.model ?? '')
   const [copied, setCopied] = useState('')
   const [failed, setFailed] = useState(false)
   const route = models.find(w => w.model === model)
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
-  const safe = (location.protocol === 'https:' || local) && !location.origin.includes("'")
-  const config = route && safe ? clientConfig(route) : null
+  const origin = gatewayOrigin(address)
+  const config = route && origin ? clientConfig(route, origin) : null
 
   async function copy() {
     if (!config) return
@@ -85,8 +102,15 @@ export function ClientDialog({ item, workers, onClose }: {
           <DialogTitle>客户端接入</DialogTitle>
           <DialogDescription className="break-all">{item.name} · {item.seat}</DialogDescription>
         </DialogHeader>
-        {!safe ? <p className="text-sm">请使用 HTTPS 或本机回环地址打开管理台。</p>
-          : !models.length ? <p className="text-sm text-muted-foreground">暂无已授权的公开模型</p> : (
+        <div className="space-y-1.5">
+          <label htmlFor="client-origin" className="text-sm font-medium">网关地址</label>
+          <Input id="client-origin" type="url" value={address} autoComplete="off" spellCheck={false}
+            aria-invalid={!origin} onChange={e => { setAddress(e.target.value); setFailed(false) }} />
+          {!origin && (
+            <p role="alert" className="text-xs text-destructive">请输入 HTTPS 或本机回环地址，不含路径和参数。</p>
+          )}
+        </div>
+        {!models.length ? <p className="text-sm text-muted-foreground">暂无已授权的公开模型</p> : (
             <Select value={route ? model : ''} onValueChange={id => { setModel(id); setFailed(false) }}>
               <SelectTrigger aria-label="接入模型" className="w-full">
                 <SelectValue placeholder="选择模型" />
