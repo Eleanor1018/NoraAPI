@@ -38,6 +38,7 @@ func TestKeyModelIntersectionAcrossProtocols(t *testing.T) {
 		}
 	}
 	for _, options := range []string{
+		`"max_concurrency":-1`, `"max_concurrency":65537`, `"rpm":-1`, `"rpm":10000001`,
 		`"models":[]`, `"models":["gemini","gemini"]`, `"models":["google-model"]`,
 		`"models":["missing"]`, `"models":["model"],"all_models":true`,
 		`"expires_at":"2024-01-01T00:00:00Z"`, `"expires_at":"9999-01-01T00:00:00+24:00"`,

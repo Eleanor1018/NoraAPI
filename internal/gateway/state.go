@@ -39,10 +39,6 @@ type keyInfo struct {
 	Revoked bool      `json:"revoked"`
 }
 
-type accessKey struct {
-	keyInfo
-}
-
 type issuedKey struct {
 	keyInfo
 	Digest auth.Digest

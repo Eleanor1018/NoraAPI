@@ -1,24 +1,31 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"golang.org/x/time/rate"
 )
 
 type keyPolicy struct {
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	Models    []string   `json:"models,omitempty"`
+	MaxConcurrency int        `json:"max_concurrency,omitempty"`
+	RPM            int        `json:"rpm,omitempty"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	Models         []string   `json:"models,omitempty"`
 }
 
 type policyInput struct {
-	ExpiresAt *string  `json:"expires_at"`
-	Models    []string `json:"models"`
-	AllModels bool     `json:"all_models"`
+	MaxConcurrency *int     `json:"max_concurrency"`
+	RPM            *int     `json:"rpm"`
+	ExpiresAt      *string  `json:"expires_at"`
+	Models         []string `json:"models"`
+	AllModels      bool     `json:"all_models"`
 }
 
 func (p keyPolicy) expired(now time.Time) bool {
@@ -36,6 +43,9 @@ func (p keyPolicy) allows(model string) bool {
 // Policies name public models only. Withdrawn models stay on a stored
 // allowlist so restoring state can never implicitly grant seat-wide access.
 func (p keyPolicy) valid() bool {
+	if p.MaxConcurrency < 0 || p.MaxConcurrency > 65536 || p.RPM < 0 || p.RPM > 10000000 {
+		return false
+	}
 	if p.Models != nil && len(p.Models) == 0 {
 		return false
 	}
@@ -48,6 +58,12 @@ func (p keyPolicy) valid() bool {
 }
 
 func (g *Gateway) applyPolicy(k *keyInfo, input policyInput) bool {
+	if input.MaxConcurrency != nil {
+		k.MaxConcurrency = *input.MaxConcurrency
+	}
+	if input.RPM != nil {
+		k.RPM = *input.RPM
+	}
 	if input.ExpiresAt != nil {
 		k.ExpiresAt = nil
 		if *input.ExpiresAt != "" {
@@ -95,7 +111,7 @@ func (g *Gateway) authorize(digest auth.Digest, model string) (*accessKey, strin
 	return k, ""
 }
 
-func (k keyInfo) session(hint string) string {
+func (k *accessKey) session(hint string) string {
 	if hint == "" || k.Project == "" {
 		return hint
 	}
@@ -135,9 +151,52 @@ func (g *Gateway) resolveKey(digest auth.Digest, model, protocol, id string) (*a
 	return k, route, ""
 }
 
+// Counters live only in this process. g.mu serializes reservations with
+// policy updates. Releasing an in-flight request never resurrects a revoked key.
+type accessKey struct {
+	keyInfo
+	active  int
+	limiter *rate.Limiter
+}
+
+func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[string]json.RawMessage) (*accessKey, backend.Route, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	k, route, reason := g.resolveKey(digest, model, protocol, "")
+	if reason != "" {
+		return nil, route, reason
+	}
+	if route.Kind == scheduler.API && !foreground(fields, protocol) {
+		return nil, route, "invalid_request"
+	}
+	if k.MaxConcurrency > 0 && k.active >= k.MaxConcurrency {
+		return nil, route, "key_concurrency"
+	}
+	if k.RPM > 0 {
+		if k.limiter == nil {
+			k.limiter = rate.NewLimiter(rate.Limit(k.RPM)/60, k.RPM)
+		}
+		if !k.limiter.Allow() {
+			return nil, route, "key_rate_limited"
+		}
+	}
+	k.active++
+	return k, route, ""
+}
+
+func (g *Gateway) releaseKey(k *accessKey) {
+	g.mu.Lock()
+	k.active--
+	g.mu.Unlock()
+}
+
 func (w *responseWriter) deny(r *http.Request, reason string) {
 	w.record.Reason = reason
 	switch reason {
+	case "key_concurrency", "key_rate_limited":
+		protocolError(w, r, turn.ErrBusy)
+	case "invalid_request":
+		protocolError(w, r, turn.ErrInvalid)
 	case "model_unavailable":
 		protocolError(w, r, turn.ErrModel)
 	default:

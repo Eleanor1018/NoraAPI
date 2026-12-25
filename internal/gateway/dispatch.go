@@ -63,18 +63,13 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 		}
 		digest := auth.Platform(r)
-		g.mu.RLock()
-		k, route, reason := g.resolveKey(digest, model, protocol, "")
-		g.mu.RUnlock()
+		k, route, reason := g.admit(digest, model, protocol, fields)
 		if reason != "" {
 			out.deny(r, reason)
 			return
 		}
+		defer g.releaseKey(k)
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
-		if route.Kind == scheduler.API && !foreground(fields, protocol) {
-			protocolError(w, r, turn.ErrInvalid)
-			return
-		}
 		// Canonicalize the top-level object. In particular duplicated 'model'
 		// keys can never authorize one model while forwarding another.
 		if protocol != backend.Gemini {

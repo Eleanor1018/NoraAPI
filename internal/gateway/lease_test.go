@@ -1,0 +1,171 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// Real HTTP handlers and scheduler, with no outbound transport or wall timers.
+func policyGateway(t *testing.T, execute backend.Execute) *Gateway {
+	t.Helper()
+	tokens(t)
+	g, err := Load(strings.NewReader(bootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if call(g.Handler(nil), "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":8}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	for _, id := range []string{"a", "b"} {
+		route := backend.Route{Kind: scheduler.API, Protocol: backend.Responses, Provider: "test", UpstreamModel: id}
+		if err := g.backends.Register(id, "s", id, route, backend.Endpoint{Execute: execute}); err != nil {
+			t.Fatal(err)
+		}
+		g.pool.Extend(nil, []scheduler.Worker{{ID: id, Kind: scheduler.API, Seat: "s", Model: id, Capacity: 4}})
+	}
+	return g
+}
+
+func policyRequest(ctx context.Context, h http.Handler, key, model, hint string) int {
+	r := httptest.NewRequestWithContext(ctx, "POST", "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":%q,"input":"hi","stream":true}`, model)))
+	r.Header.Set("Authorization", "Bearer "+os.Getenv(key))
+	r.Header.Set("Thread-Id", hint)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+func TestKeyLeaseCoversStreamCancellationAndFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var hits int
+		g := policyGateway(t, func(w http.ResponseWriter, r *http.Request, b []byte, rec *telemetry.Record) error {
+			hits++
+			switch hits {
+			case 1:
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {}\n\n")
+				<-r.Context().Done()
+				return r.Context().Err()
+			case 2:
+				return turn.ErrUpstreamInvalid
+			}
+			fmt.Fprint(w, `{"status":"completed"}`)
+			return nil
+		})
+		h := g.Handler(nil)
+		id := newKey(t, h, "ONE", `"max_concurrency":1`)
+		newKey(t, h, "TWO", `"max_concurrency":1`)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan int, 1)
+		go func() { done <- policyRequest(ctx, h, "ONE", "a", "thread") }()
+		synctest.Wait()
+		if g.pool.Status().Seats[0].Active != 1 {
+			t.Fatal("missing stream lease")
+		}
+		blocked := make(chan int, 32)
+		for range cap(blocked) {
+			go func() { blocked <- policyRequest(t.Context(), h, "ONE", "b", "") }()
+		}
+		for range cap(blocked) {
+			if <-blocked != 429 {
+				t.Fatal("concurrency bypass")
+			}
+		}
+		if policyRequest(t.Context(), h, "TWO", "a", "") != 400 || policyRequest(t.Context(), h, "TWO", "b", "") != 200 {
+			t.Fatal("sibling affected or lease lost after upstream error")
+		}
+		cancel()
+		if <-done != 200 || policyRequest(t.Context(), h, "ONE", "a", "") != 200 || hits != 4 {
+			t.Fatal("lease not returned on stream abort")
+		}
+		page := requestLog(t, h, "?key_id="+id+"&outcome=rejected", os.Getenv("ONE"))
+		if page.Total != cap(blocked) || page.Items[0].Reason != "key_concurrency" {
+			t.Fatal("concurrency rejection attribution")
+		}
+	})
+}
+
+func TestRPMSharedAcrossModelsAndRefilled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := policyGateway(t, func(w http.ResponseWriter, r *http.Request, b []byte, rec *telemetry.Record) error {
+			fmt.Fprint(w, `{"status":"completed"}`)
+			return nil
+		})
+		h := g.Handler(nil)
+		newKey(t, h, "ONE", `"rpm":1`)
+		newKey(t, h, "TWO", `"rpm":1`)
+		run := func(key, model string) int { return policyRequest(t.Context(), h, key, model, "") }
+		if run("ONE", "missing") != 404 || run("ONE", "a") != 200 || run("ONE", "b") != 429 || run("TWO", "a") != 200 {
+			t.Fatal("wrong RPM scope")
+		}
+		time.Sleep(59 * time.Second)
+		if run("ONE", "b") != 429 || call(h, "GET", "/v1/models", "ONE", "").Code != 200 {
+			t.Fatal("refilled early or discovery charged")
+		}
+		time.Sleep(time.Second)
+		if run("ONE", "b") != 200 {
+			t.Fatal("not refilled")
+		}
+	})
+}
+
+func TestProjectSessionIsolationAndQueueCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		g := policyGateway(t, func(w http.ResponseWriter, r *http.Request, b []byte, rec *telemetry.Record) error {
+			<-release
+			fmt.Fprint(w, `{"status":"completed"}`)
+			return nil
+		})
+		h := g.Handler(nil)
+		a, b := newProject(t, h, "项目一"), newProject(t, h, "项目二")
+		for name, id := range map[string]string{"A": a, "A2": a, "B": b} {
+			newKey(t, h, name, fmt.Sprintf(`"project":%q,"max_concurrency":1`, id))
+		}
+		start := func(ctx context.Context, key string) chan int {
+			done := make(chan int, 1)
+			go func() { done <- policyRequest(ctx, h, key, "a", "same") }()
+			synctest.Wait()
+			return done
+		}
+		first := start(t.Context(), "A")
+		ctx, cancel := context.WithCancel(t.Context())
+		same := start(ctx, "A2")
+		other := start(t.Context(), "B")
+		if s := g.pool.Status(); s.Queued != 1 || s.Seats[0].Active != 2 {
+			t.Fatal("session isolation")
+		}
+		cancel()
+		<-same
+		if g.pool.Status().Queued != 0 {
+			t.Fatal("wrong project queued")
+		}
+		close(release)
+		if <-first != 200 || <-other != 200 || <-start(t.Context(), "A2") != 200 {
+			t.Fatal("queue cancellation leaked capacity")
+		}
+		log := requestLog(t, h, "?outcome=completed")
+		var affinity int
+		for _, item := range log.Items {
+			if item.Affinity {
+				affinity++
+			}
+		}
+		if len(log.Items) != 3 || affinity != 1 || !log.Items[0].Affinity {
+			t.Fatal("cross-project affinity or missing shared affinity")
+		}
+	})
+}
