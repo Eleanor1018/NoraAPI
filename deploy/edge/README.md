@@ -1,0 +1,55 @@
+# 网关与 Codex Runner 分机部署
+
+目标是一个私有管理台、一个获授权的免费账号和一个可用模型。先确定两台主机各自的访问权限，Runner 所在环境须能直接使用官方服务。两边分别从同一提交构建根目录 Dockerfile 的 `gateway` 和 `runner` 目标，或导入对应镜像。每台主机用独立部署目录保存本机的 Compose 文件、配置和凭据。
+
+## 网关
+
+复制 [gateway.yaml](gateway.yaml) 和 [control.json](../control.json) 到同一目录。在该目录的 `.env` 指定 `NORA_GATEWAY_IMAGE`。首次部署生成凭据，升级时保留原值。
+
+```sh
+(umask 077
+ set -eC
+ admin=$(openssl rand -hex 32)
+ master=$(openssl rand -hex 32)
+ printf 'NORA_ADMIN_KEY=%s\nNORA_MASTER_KEY=%s\n' "$admin" "$master" > gateway.env)
+docker compose -f gateway.yaml up -d
+curl -f http://127.0.0.1:18081/healthz
+```
+
+备份时将主密钥和数据库分开存放。通过 SSH 转发访问管理台，使用服务器上的运维令牌。公网不要暴露 18081。
+
+```sh
+ssh -NT -L 127.0.0.1:18081:127.0.0.1:18081 user@gateway-host
+```
+
+将 [Nginx 示例](nginx.conf.example) 中的域名、证书路径及实例 ID 换成实际值。先用 HTTP 的 ACME 路径签发证书，再启用 HTTPS，检查 `nginx -t` 并配置续期后重载。若已有默认站点，沿用其监听配置。不要将其他路径回退到网关。验证公网上 `/admin/` 返回 404，未授权访问 `/v1/models` 返回 401。
+
+## 独立 Runner
+
+在另一台主机的部署目录放 [runner.yaml](runner.yaml)。在 `.env` 设置 `NORA_RUNNER_IMAGE` 和 `NORA_GATEWAY_ORIGIN=https://api-test.example.com`，后者不含 `/v1`。首次创建空的 `runner.env`，停机状态下由账号持有人在官方页面完成设备授权。不要共享验证码、挂载桌面配置或复制登录文件。
+
+```sh
+(umask 077; set -C; : > runner.env)
+docker compose -f runner.yaml run --rm --no-deps --entrypoint codex runner \
+  -c 'cli_auth_credentials_store="file"' login --device-auth
+```
+
+在该主机的 `runner.env` 填入 `NORA_ACCOUNT_EMAIL`、`NORA_WORKER_ID=codex-test-01`、`NORA_SEAT=codex-test` 和 `NORA_MODEL`。仅选择当前账号可用的真实模型 ID。此模板设置 `NORA_CODEX_PLAN=free`，每轮核对官方 CLI 返回的账号与套餐。预检要求限额快照可核实、未报告封锁且模型在 CLI 的清单中。预检不产生推理。
+
+```sh
+docker compose -f runner.yaml run --rm --no-deps runner -provider codex -verify
+```
+
+在管理台创建容量为 1 的席位，添加同 ID、席位和模型的 Codex 订阅反向 Runner。将独立的实例密钥作为 `NORA_WORKER_KEY` 写入该主机的 `runner.env`，权限 0600。执行 `docker compose -f runner.yaml up -d`，确认实例已连接且账号已核验。停止或更新时保留两个独立数据卷。
+
+## 从客户端验收
+
+为这个席位创建独立项目，签发短期平台 Key，只允许刚才的一个公开模型。将平台 Key 注入本机的 `NORA_CLIENT_KEY` 环境变量。使用[客户端说明](../README.md#用管理台接通-codex)先验证短文本和流式输出，再在仓库执行以下测试。它会消耗该账号额度，使用隔离的本机 CLI 目录，不使用服务器登录文件。
+
+```sh
+: "${NORA_MODEL:?set the registered public model}"
+NORA_DEPLOYED_TEST=1 NORA_TEST_ORIGIN=https://api-test.example.com \
+  NORA_MODEL="$NORA_MODEL" go test -count=1 -v -run '^TestDeployedCLI$' ./internal/codex
+```
+
+测试先核对授权模型列表，再让本机 Codex 读取临时目录的随机标记并检查最终回复。继续手动中止一条流，确认实例释放。用第二台设备和独立项目复测，吊销第一把 Key 后确认第二把仍可用。记录版本、计费路径和结论即可。
