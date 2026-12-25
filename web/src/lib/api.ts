@@ -97,15 +97,13 @@ export interface CreateRunnerBackendInput {
 export interface CreateApiBackendInput {
   id: string
   seat: string
-  model: string
   kind: 'api'
   provider: string
   protocol: ApiProtocol
   connection: 'direct'
   base_url: string
   secret: string
-  upstream_model?: string
-  models?: ModelMapping[]
+  models: ModelMapping[]
   version?: number
   capacity: number
   rpm?: number
@@ -560,7 +558,7 @@ export function createBackend(
 ): Promise<{ id: string }> {
   if (input.kind === 'api') {
     const { id, seat, provider, protocol, capacity, rpm, base_url, secret, version } = input
-    const models = input.models ?? [{ model: input.model, upstream_model: input.upstream_model }]
+    const models = input.models
     const body = { id, seat, provider, protocol, capacity, rpm, base_url, secret, models, version }
     const path = version ? `/admin/api/channels/${encodeURIComponent(id)}` : '/admin/api/channels'
     return adminRequest(token, path, { method: version ? 'PUT' : 'POST', body, signal }, readChannel)
