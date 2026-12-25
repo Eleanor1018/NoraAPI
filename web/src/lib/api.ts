@@ -1,3 +1,4 @@
+import { parseChannel, type Channel, type ChannelAction, type ModelMapping } from './channels'
 import { parseAccount, type RunnerAccount } from './runner-account'
 
 export type RunnerAuthMode = 'subscription' | 'api_key'
@@ -21,6 +22,7 @@ export interface WorkerStatus {
   connection: WorkerConnection
   provider: string
   model: string
+  models: string[]
   seat: string
   healthy: boolean
   online: boolean
@@ -56,6 +58,7 @@ export interface IssuedApiKey extends ApiKeyStatus {
 }
 
 export interface GatewayStatus {
+  channels: Channel[]
   storage: StorageMode | null
   workers: WorkerStatus[]
   pending: WorkerStatus[]
@@ -102,6 +105,8 @@ export interface CreateApiBackendInput {
   base_url: string
   secret: string
   upstream_model?: string
+  models?: ModelMapping[]
+  version?: number
   capacity: number
   rpm?: number
 }
@@ -198,6 +203,9 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   const lastSeen =
     typeof lastSeenRaw === 'string' && lastSeenRaw.trim().length > 0 ? lastSeenRaw.trim() : null
 
+  const model = toStringOrEmpty(raw.model)
+  const models = Array.isArray(raw.models) ? raw.models.filter((m): m is string => typeof m === 'string' && !!m) : []
+
   return {
     id,
     kind,
@@ -205,7 +213,8 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     connection,
     provider,
     auth_mode: subscription ? 'subscription' : 'api_key',
-    model: toStringOrEmpty(raw.model),
+    model,
+    models: models.length ? models : [model],
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
     online: Boolean(raw.online ?? raw.healthy),
@@ -287,6 +296,9 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   const keys = keysRaw.map(parseApiKey).filter((item): item is ApiKeyStatus => item !== null)
 
   return {
+    channels: Array.isArray(raw.channels)
+      ? raw.channels.map(parseChannel).filter((item): item is Channel => item !== null)
+      : [],
     storage: parseStorageMode(raw.storage),
     workers,
     pending,
@@ -368,8 +380,9 @@ async function fetchWithTimeout<T>(
   init: RequestInit,
   signal: AbortSignal | undefined,
   read: (response: Response) => T | Promise<T>,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const deadline = AbortSignal.timeout(timeoutMs)
   const combined = signal ? AbortSignal.any([deadline, signal]) : deadline
   try {
     const response = await fetch(url, { ...init, credentials: 'omit', signal: combined })
@@ -449,24 +462,26 @@ interface AdminRequest {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE'
   signal?: AbortSignal
   body?: unknown
+  timeoutMs?: number
 }
 
 function adminRequest<T>(
   token: string,
   url: string,
-  { method, signal, body }: AdminRequest,
+  { method, signal, body, timeoutMs }: AdminRequest,
   read: (response: Response) => T | Promise<T>,
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json', Authorization: `Bearer ${token}` })
   if (body !== undefined) headers.set('Content-Type', 'application/json')
   return fetchWithTimeout(
     url,
-    { method, cache: 'no-store', headers, body: JSON.stringify(body) },
+    { method, cache: 'no-store', redirect: 'error', headers, body: JSON.stringify(body) },
     signal,
     async (response) => {
       await checkAdminResponse(response)
       return read(response)
     },
+    timeoutMs,
   )
 }
 
@@ -543,34 +558,25 @@ export function createBackend(
   input: CreateBackendInput,
   signal?: AbortSignal,
 ): Promise<{ id: string }> {
-  const payload: Record<string, unknown> =
-    input.kind === 'runner'
-      ? {
-          id: input.id,
-          seat: input.seat,
-          model: input.model,
-          kind: 'runner',
-          auth_mode: input.auth_mode,
-          provider: input.provider,
-          protocol: 'responses',
-          connection: input.connection,
-          ...(input.connection === 'http' && input.url ? { url: input.url } : {}),
-          secret: input.secret,
-        }
-      : {
-          id: input.id,
-          seat: input.seat,
-          model: input.model,
-          kind: 'api',
-          provider: input.provider,
-          protocol: input.protocol,
-          connection: 'direct',
-          base_url: input.base_url,
-          secret: input.secret,
-          capacity: input.capacity,
-          ...(input.upstream_model ? { upstream_model: input.upstream_model } : {}),
-          ...(input.rpm !== undefined ? { rpm: input.rpm } : {}),
-        }
+  if (input.kind === 'api') {
+    const { id, seat, provider, protocol, capacity, rpm, base_url, secret, version } = input
+    const models = input.models ?? [{ model: input.model, upstream_model: input.upstream_model }]
+    const body = { id, seat, provider, protocol, capacity, rpm, base_url, secret, models, version }
+    const path = version ? `/admin/api/channels/${encodeURIComponent(id)}` : '/admin/api/channels'
+    return adminRequest(token, path, { method: version ? 'PUT' : 'POST', body, signal }, readChannel)
+  }
+  const payload = {
+    id: input.id,
+    seat: input.seat,
+    model: input.model,
+    kind: 'runner',
+    auth_mode: input.auth_mode,
+    provider: input.provider,
+    protocol: 'responses',
+    connection: input.connection,
+    ...(input.connection === 'http' && input.url ? { url: input.url } : {}),
+    secret: input.secret,
+  }
 
   const options = { method: 'POST', body: payload, signal } as const
   return adminRequest(token, '/admin/api/backends', options, async (response) => {
@@ -580,6 +586,19 @@ export function createBackend(
     const id = isRecord(data) ? toStringOrEmpty(data.id).trim() : ''
     return { id: id || input.id }
   })
+}
+
+async function readChannel(response: Response): Promise<Channel> {
+  const channel = parseChannel(await response.json())
+  if (!channel) throw new ApiError('渠道响应无效', { kind: 'parse' })
+  return channel
+}
+
+export function changeChannel(token: string, input: ChannelAction, signal: AbortSignal) {
+  const { id, action, ...body } = input
+  const path = `/admin/api/channels/${encodeURIComponent(id)}/${action}`
+  const timeoutMs = action === 'test' ? 45_000 : undefined
+  return adminRequest(token, path, { method: 'POST', body, signal, timeoutMs }, readChannel)
 }
 
 export function isAbortError(error: unknown): boolean {

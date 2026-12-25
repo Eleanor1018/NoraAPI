@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   activateWorker as activateWorkerRequest,
   ApiError,
+  changeChannel as changeChannelRequest,
   createApiKey as createApiKeyRequest,
   createBackend as createBackendRequest,
   createSeat as createSeatRequest,
@@ -20,6 +21,7 @@ import {
   type GatewayStatus,
   type IssuedApiKey,
 } from '@/lib/api'
+import type { Channel, ChannelAction } from '@/lib/channels'
 import { fetchMetrics, type Metrics } from '@/lib/metrics'
 import type { MetricsWindow } from '@/lib/time-range'
 import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requests'
@@ -46,6 +48,7 @@ export interface GatewayConsoleState {
   createSeat: (input: CreateSeatInput) => Promise<void>
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   revokeKey: (id: string) => Promise<void>
+  changeChannel: (input: ChannelAction) => Promise<Channel>
   createBackend: (input: CreateBackendInput) => Promise<{ id: string }>
   queryMetrics: (window: MetricsWindow, signal: AbortSignal) => Promise<Metrics>
   queryRequests: (view: RequestView, signal: AbortSignal) => Promise<RequestPage>
@@ -290,6 +293,11 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const changeChannel = useCallback(
+    (input: ChannelAction) => change((key, signal) => changeChannelRequest(key, input, signal)),
+    [change],
+  )
+
   const createBackend = useCallback(
     (input: CreateBackendInput) =>
       change((key, signal) => createBackendRequest(key, input, signal)),
@@ -355,5 +363,6 @@ export function useGatewayConsole(): GatewayConsoleState {
     createKey,
     revokeKey,
     createBackend,
+    changeChannel,
   }
 }

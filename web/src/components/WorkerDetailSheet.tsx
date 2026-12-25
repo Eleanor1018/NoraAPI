@@ -47,7 +47,7 @@ export function WorkerDetailSheet({
         ['连接', formatWorkerConnection(worker.connection)],
         ['认证方式', worker.auth_mode === 'subscription' ? '订阅登录' : 'API Key'],
         ['协议', formatWorkerProtocol(worker.protocol)],
-        ['模型', worker.model || '—'],
+        ['模型', worker.models.join('、') || '—'],
         ['提供方', worker.provider || '—'],
         ['并发', `${formatCount(worker.active)} / ${formatCount(worker.capacity)}`],
         ['速率上限', formatWorkerRpm(worker.rpm)],
