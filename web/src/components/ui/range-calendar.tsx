@@ -7,13 +7,15 @@ const endpoint = '[&>button]:bg-primary [&>button:hover]:bg-primary [&>button]:t
 interface RangeCalendarProps {
   month: Date
   onMonthChange: (month: Date) => void
-  from: Date
-  to: Date
+  from?: Date
+  to?: Date
   onPick: (day: Date) => void
 }
 
 export default function RangeCalendar({ month, onMonthChange, from, to, onPick }: RangeCalendarProps) {
-  const singleDay = from.toDateString() === to.toDateString()
+  const first = from ?? to
+  const last = to ?? from
+  const singleDay = first?.toDateString() === last?.toDateString()
   return (
     <DayPicker
       mode="range"
@@ -21,7 +23,7 @@ export default function RangeCalendar({ month, onMonthChange, from, to, onPick }
       weekStartsOn={1}
       month={month}
       onMonthChange={onMonthChange}
-      selected={{ from, to }}
+      selected={first ? { from: first, to: last } : undefined}
       onSelect={(_, day) => onPick(day)}
       fixedWeeks
       captionLayout="dropdown"
