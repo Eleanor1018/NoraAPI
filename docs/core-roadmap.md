@@ -1,6 +1,6 @@
 # 网关与调度平台核心能力
 
-2026-12-25 · 核对基线 [d7472d0](https://github.com/Eleanor1018/NoraAPI/tree/d7472d0) · [架构约束](architecture.md)
+2026-12-25 · 核对基线 [f5a715d](https://github.com/Eleanor1018/NoraAPI/tree/f5a715d) · [架构约束](architecture.md)
 
 ## 交付目标
 
@@ -28,6 +28,7 @@
 1. **共享连接**。先用模拟 API 配置一份凭据、两个公开模型和一个并发名额。两个模型同时请求时，最多一个上游请求执行。两条路由共用限速，模型映射和使用日志各自正确。旧配置可升级并重启恢复。
 2. **显式启用**。新建连接默认待验证，普通请求不可选中。管理员明确发起试调用后，核对目标模型、协议、结果和计费路径，再启用。健康探测不得发起付费推理。
 3. **安全变更**。长流进行中修改、换密或下线。已派发请求不切换、不重放，新请求按新配置处理，排队请求派发前复核权限。写入失败时旧配置仍可用。
+4. **额度隔离**。以渠道每分钟限额 1 次为例，排队时吊销第一把密钥。出队时该请求应返回 401。第二把有效密钥仍可完成一次请求，再次调用才返回 429。见[网关回归测试](../internal/gateway/lease_test.go)和[预留额度测试](../internal/scheduler/channel_test.go)。
 
 参考 New API 的[渠道生命周期](https://docs.newapi.pro/zh/docs/guide/feature-guide/admin/channel)、[密钥权限](https://docs.newapi.pro/zh/docs/guide/feature-guide/user/token)和[同层权重](https://github.com/QuantumNous/new-api/blob/bce0802e6b02de1c062065ae7a0284d184977898/model/channel_cache.go#L152-L217)。保留 CLI 登录凭据本地化、显式计费路径和派发后不重放的约束。远程仓库沙箱、平台充值及套餐暂不列入近期交付。
 
