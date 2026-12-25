@@ -48,3 +48,70 @@ func TestStaticSharedAPI(t *testing.T) {
 		t.Fatal("lost public model attribution")
 	}
 }
+
+const channelsPath = "/admin/api/channels"
+const channelPath = channelsPath + "/first"
+const channelJSON = `{"id":"first","seat":"s","provider":"vendor","protocol":"responses","base_url":"%s/v1","secret":"private-vendor-key","capacity":1,"rpm":0,"models":[{"model":"one","upstream_model":"org/m1"},{"model":"two","upstream_model":"org/m2"}]}`
+
+func channelCall(t *testing.T, h http.Handler, method, path, body string, code int) channelView {
+	t.Helper()
+	resp := call(h, method, path, "ADMIN", body)
+	if resp.Code != code || strings.Contains(resp.Body.String(), "private-") || strings.Contains(resp.Body.String(), "127.0.0.1") {
+		t.Fatalf("%s %s: expected %d, got %d or unredacted body", method, path, code, resp.Code)
+	}
+	var v channelView
+	if code == 200 || code == 201 {
+		if err := json.Unmarshal(resp.Body.Bytes(), &v); err != nil || v.ID != "first" || v.Version == 0 {
+			t.Fatal("channel response", err)
+		}
+	}
+	return v
+}
+
+func newChannelGateway(t *testing.T) (*Gateway, http.Handler) {
+	t.Helper()
+	tokens(t)
+	g, err := Load(strings.NewReader(strings.Replace(config, `"capacity":1`, `"capacity":4`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g, g.Handler(nil)
+}
+
+func TestChannelSafeChange(t *testing.T) {
+	g, h := newChannelGateway(t)
+	in := fmt.Sprintf(channelJSON, "https://vendor.invalid")
+	if call(h, "POST", channelsPath, "KEY", in).Code != 401 {
+		t.Fatal("accepted client key")
+	}
+	for _, bad := range []string{
+		strings.Replace(in, `"one"`, `"model"`, 1),
+		strings.Replace(in, `"one"`, `"two"`, 1),
+		strings.Replace(in, `"secret":`, `"pending":false,"secret":`, 1),
+		strings.Replace(in, `"secret":`, `"secret_env":"ADMIN","secret":`, 1),
+		strings.Replace(in, `https://vendor.invalid`, `https://private-key@vendor.invalid`, 1),
+	} {
+		channelCall(t, h, "POST", channelsPath, bad, 400)
+	}
+	if v := channelCall(t, h, "POST", channelsPath, in, 201); v.Version != 1 || v.State != "pending" {
+		t.Fatal("not pending")
+	}
+	channelCall(t, h, "POST", channelsPath, in, 409)
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":1}`, 409)
+	channelCall(t, h, "POST", "/admin/api/workers/first/activate", "", 409)
+	if len(g.pool.Models("s")) != 1 || call(h, "POST", "/v1/responses", "KEY", `{"model":"one"}`).Code != 404 {
+		t.Fatal("pending API published")
+	}
+	update := strings.Replace(in, `"secret":"private-vendor-key"`, `"version":1`, 1)
+	channelCall(t, h, "PUT", channelPath, strings.Replace(update, "vendor.invalid", "attacker.invalid", 1), 400)
+	v := channelCall(t, h, "PUT", channelPath, strings.Replace(update, "org/m1", "org/m3", 1), 200)
+	if v.Version != 2 || v.State != "pending" || v.Models[0].UpstreamModel != "org/m3" {
+		t.Fatal("edit failed")
+	}
+	channelCall(t, h, "PUT", channelPath, update, 409)
+	channelCall(t, h, "POST", channelPath+"/disable", `{"version":2}`, 200)
+	status := call(h, "GET", "/admin/api/status", "ADMIN", "").Body.String()
+	if strings.Contains(status, "vendor.invalid") || strings.Contains(status, "private-") || !strings.Contains(status, `"state":"disabled"`) || !strings.Contains(status, `"pending":[]`) {
+		t.Fatal("unsafe status or legacy activation")
+	}
+}
