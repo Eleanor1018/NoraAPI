@@ -24,17 +24,7 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
-	if !w.Pending {
-		for _, model := range w.models() {
-			r := route{w.Seat, model}
-			peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
-			if len(peers) == 0 {
-				delete(p.routes, r)
-			} else {
-				p.routes[r] = peers
-			}
-		}
-	}
+	p.removeAPIRoutes(w)
 	p.configureAPI(w, spec)
 	if !w.Pending {
 		p.addRoute(w)
@@ -42,7 +32,43 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 	p.dispatch()
 }
 
+// SetAPIState preserves the binding and its budget across verification and
+// activation. The management version still invalidates stale trial results.
+func (p *Pool) SetAPIState(id string, version uint64, pending bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	w.Version = version
+	if w.Pending == pending {
+		return
+	}
+	if pending {
+		p.removeAPIRoutes(w)
+	} else {
+		p.addRoute(w)
+	}
+	w.Pending = pending
+	p.dispatch()
+}
+
+func (p *Pool) removeAPIRoutes(w *Worker) {
+	if w.Pending {
+		return
+	}
+	for _, model := range w.models() {
+		r := route{w.Seat, model}
+		peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
+		if len(peers) == 0 {
+			delete(p.routes, r)
+		} else {
+			p.routes[r] = peers
+		}
+	}
+}
+
 func (p *Pool) configureAPI(w *Worker, spec Worker) {
+	p.revision++
+	w.registered = p.revision
 	w.Provider, w.Protocol = spec.Provider, spec.Protocol
 	w.Model, w.Models, w.Version = spec.Model, spec.Models, spec.Version
 	w.Pending, w.Capacity, w.RPM = spec.Pending, max(1, spec.Capacity), spec.RPM

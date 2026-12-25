@@ -35,6 +35,7 @@ type Worker struct {
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
+	registered       uint64            // Inventory revision when this binding was installed.
 	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
@@ -72,10 +73,12 @@ type ticket struct {
 	rejection  string
 	worker     *Worker
 	version    uint64
+	cutoff     uint64
 	err        error
 }
 
 type Pool struct {
+	revision uint64
 	mu       sync.Mutex
 	start    time.Time
 	limit    int
@@ -214,6 +217,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		p.mu.Unlock()
 		return turn.ErrBusy
 	}
+	t.cutoff = p.revision
 	p.queue = append(p.queue, t)
 	p.mu.Unlock()
 	timeout := time.NewTimer(p.wait)
@@ -274,6 +278,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
+		// A pending replica may become eligible while we wait. A new or
+		// replaced binding must not consume this ticket or its RPM token.
+		if queued && w.registered > t.cutoff {
+			t.candidates--
+			continue
+		}
 		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
 			blocked = true
 			continue
@@ -298,13 +308,14 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			throttled = true
 			continue
 		}
-		if w == preferred {
-			best = w
-			break
-		}
-		if best == nil || lessLoaded(w, best) {
+		if w == preferred || best == nil || (best != preferred && lessLoaded(w, best)) {
 			best = w
 		}
+	}
+	if t.candidates == 0 {
+		t.rejection = "model_unavailable"
+		t.err = turn.ErrModel
+		return true
 	}
 	if !available {
 		// A brief probe failure must not flush an existing queue. Its

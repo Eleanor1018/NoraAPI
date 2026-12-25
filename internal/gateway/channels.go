@@ -197,6 +197,17 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		if code := mutate(b); code != 0 {
 			return nil, code
 		}
+		if !b.validChannelState() {
+			return nil, 400
+		}
+		b.Version = version + 1
+		delete(s.Activated, id)
+		view = b.view()
+		// A trial or state transition changes no connection settings. Keep
+		// the exact target held by callers waiting on a compatible replica.
+		if !creating && r.Method == http.MethodPost {
+			return func() { g.pool.SetAPIState(id, b.Version, b.Pending) }, status
+		}
 		if g.clients[b.Seat] == nil {
 			return nil, 404
 		}
@@ -204,16 +215,13 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		if old != b.Secret && g.used[digest] {
 			return nil, 409
 		}
-		b.Version = version + 1
-		delete(s.Activated, id)
 		draft := &Gateway{backends: g.backends.Clone()}
 		draft.backends.Remove(id)
 		spec, err := draft.register(b.BackendConfig, b.Secret)
-		if err != nil || !b.validChannelState() {
+		if err != nil {
 			return nil, 400
 		}
 		spec.Version = b.Version
-		view = b.view()
 		return func() {
 			g.backends = draft.backends
 			if old != "" {

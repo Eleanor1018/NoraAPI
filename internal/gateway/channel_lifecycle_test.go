@@ -202,3 +202,83 @@ func TestChannelBudgetIncludesTrialAndAllModels(t *testing.T) {
 		t.Fatal("incorrect channel attribution")
 	}
 }
+
+func TestChannelQueueOnReplicaActivation(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rotate=%t", rotate), func(t *testing.T) {
+			g, h := newChannelGateway(t)
+			var business atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var in struct{ Model, Input string }
+				if json.NewDecoder(r.Body).Decode(&in) != nil {
+					t.Error("invalid request")
+				}
+				if in.Input == "queued" {
+					business.Add(1)
+					want := "org/replica"
+					if rotate {
+						want = "org/m1"
+					}
+					if in.Model != want {
+						t.Error("queued request reached the wrong binding")
+					}
+				}
+				respond(w, 200, map[string]string{"status": "completed"})
+			}))
+			defer up.Close()
+			first := fmt.Sprintf(channelJSON, up.URL)
+			second := strings.NewReplacer(`"first"`, `"second"`, "private-vendor-key", "private-second", "org/m1", "org/replica").Replace(first)
+			channelCall(t, h, "POST", channelsPath, first, 201)
+			channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+			channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 200)
+			replica := channelsPath + "/second"
+			if call(h, "POST", channelsPath, "ADMIN", second).Code != 201 ||
+				call(h, "POST", replica+"/test", "ADMIN", trialBody).Code != 200 {
+				t.Fatal("create and verify replica")
+			}
+			done := make(chan int, 1)
+			err := g.pool.Run(t.Context(), "s", "one", "holder", func(string) error {
+				go func() {
+					done <- call(h, "POST", "/v1/responses", "KEY", `{"model":"one","input":"queued"}`).Code
+				}()
+				for deadline := time.Now().Add(time.Second); g.pool.Status().Queued != 1; {
+					if time.Now().After(deadline) {
+						t.Fatal("request did not queue")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				version := 2
+				if rotate {
+					edit := strings.Replace(second, `"secret":"private-second"`, `"version":2,"secret":"private-new"`, 1)
+					if call(h, "PUT", replica, "ADMIN", edit).Code != 200 ||
+						call(h, "POST", replica+"/test", "ADMIN", strings.Replace(trialBody, "1", "3", 1)).Code != 200 {
+						t.Fatal("rotate and verify replica")
+					}
+					version = 4
+				}
+				if call(h, "POST", replica+"/enable", "ADMIN", fmt.Sprintf(`{"version":%d}`, version)).Code != 200 {
+					t.Fatal("enable replica")
+				}
+				if rotate {
+					if g.pool.Status().Queued != 1 {
+						t.Fatal("replacement credential took an old ticket")
+					}
+				} else if g.pool.Status().Queued != 0 {
+					t.Fatal("unchanged replica did not take the queued request")
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case code := <-done:
+				if code != 200 || business.Load() != 1 || g.pool.Status().Failed != 0 {
+					t.Fatalf("queued request returned %d, business calls %d", code, business.Load())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("request stalled")
+			}
+		})
+	}
+}
