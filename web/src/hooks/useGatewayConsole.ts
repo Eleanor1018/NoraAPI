@@ -20,7 +20,8 @@ import {
   type GatewayStatus,
   type IssuedApiKey,
 } from '@/lib/api'
-import { fetchMetrics, type MetricsWindow, type Metrics } from '@/lib/metrics'
+import { fetchMetrics, type Metrics } from '@/lib/metrics'
+import type { MetricsWindow } from '@/lib/time-range'
 import { fetchRequestPage, type RequestPage, type RequestView } from '@/lib/requests'
 
 const POLL_INTERVAL_MS = 5000

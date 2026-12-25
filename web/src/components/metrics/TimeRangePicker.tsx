@@ -3,7 +3,7 @@ import { CalendarRange, Check, ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { LoadBoundary } from '@/components/LoadBoundary'
-import { windowMinutes, type FixedRange, type MetricsWindow, type RelativeWindow } from '@/lib/metrics'
+import { windowMinutes, type FixedRange, type MetricsWindow, type RelativeWindow } from '@/lib/time-range'
 import { cn } from '@/lib/utils'
 
 const RangeCalendar = lazy(() => import('@/components/ui/range-calendar'))
@@ -102,7 +102,7 @@ function RangeEditor({ value, snapshot, onChange }: PickerProps) {
   const [month, setMonth] = useState(() => dayOf(draft.since))
   const error = preset ? '' : validationError(draft)
 
-  function selectPreset(next: RelativeWindow) {
+  function selectPreset(next: keyof typeof labels) {
     const range = relativeRange(next, end)
     setPreset(next)
     setDraft(range)
@@ -129,7 +129,7 @@ function RangeEditor({ value, snapshot, onChange }: PickerProps) {
   return (
     <>
       <div className="flex gap-1.5">
-        {(Object.keys(labels) as RelativeWindow[]).map((key) => (
+        {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => (
           <button
             type="button"
             key={key}

@@ -25,7 +25,7 @@ import type {
   GatewayStatus,
   WorkerStatus,
 } from '@/lib/api'
-import type { MetricsWindow } from '@/lib/metrics'
+import type { MetricsWindow } from '@/lib/time-range'
 import { providerName } from '@/lib/runner-account'
 import { cn } from '@/lib/utils'
 

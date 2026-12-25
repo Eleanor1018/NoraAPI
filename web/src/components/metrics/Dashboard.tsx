@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
 import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import { formatCount } from '@/lib/format'
-import type { MetricsWindow, PanelProps } from '@/lib/metrics'
+import type { PanelProps } from '@/lib/metrics'
+import type { MetricsWindow } from '@/lib/time-range'
 import { TimeRangePicker } from './TimeRangePicker'
 
 interface DashboardProps extends Pick<PanelProps, 'status' | 'onNavigate' | 'onInspect'> {

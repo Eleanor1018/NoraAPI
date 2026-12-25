@@ -1,14 +1,6 @@
 import { ApiError, fetchAdminJson, isRecord, type GatewayStatus } from '@/lib/api'
 import type { RequestSummary, ModelSummary } from '@/lib/requests'
-
-export const windowMinutes = { '15m': 15, '1h': 60, '24h': 1440 }
-export type RelativeWindow = keyof typeof windowMinutes
-// Local minutes, shared with the request log's datetime-local inputs.
-export interface FixedRange {
-  since: string
-  until: string
-}
-export type MetricsWindow = RelativeWindow | FixedRange
+import { timeParams, windowMinutes, type MetricsWindow } from '@/lib/time-range'
 
 export interface Latency {
   samples: number
@@ -133,11 +125,7 @@ function isMetrics(value: unknown, window: MetricsWindow): value is Metrics {
 }
 
 export async function fetchMetrics(token: string, window: MetricsWindow, signal: AbortSignal) {
-  const params = new URLSearchParams(
-    typeof window === 'string'
-      ? { window }
-      : { since: new Date(window.since).toISOString(), until: new Date(window.until).toISOString() },
-  )
+  const params = timeParams(window)
   const data = await fetchAdminJson(token, `/admin/api/metrics?${params}`, signal)
   if (!isMetrics(data, window)) throw new ApiError('统计数据无效', { kind: 'parse' })
   return data

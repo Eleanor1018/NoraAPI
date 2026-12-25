@@ -17,7 +17,7 @@ import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
 import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import type { GatewayStatus } from '@/lib/api'
 import { formatCount } from '@/lib/format'
-import type { MetricsWindow } from '@/lib/metrics'
+import type { MetricsWindow } from '@/lib/time-range'
 import {
   EMPTY_REQUEST_FILTERS,
   hasRequestFilters,
