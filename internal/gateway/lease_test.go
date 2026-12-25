@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -330,4 +332,62 @@ func TestNewReplicaCanServeQueuedRequest(t *testing.T) {
 			t.Fatal("lost key rate limit")
 		}
 	})
+}
+
+func TestRevokedQueueEntryDoesNotSpendChannelRPM(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var hits int
+		g := policyGateway(t, func(w http.ResponseWriter, _ *http.Request, _ []byte, _ *telemetry.Record) error {
+			hits++
+			fmt.Fprint(w, `{"status":"completed"}`)
+			return nil
+		})
+		g.pool.ReplaceAPI(scheduler.Worker{ID: "a", Kind: scheduler.API, Seat: "s", Model: "a", Capacity: 1, RPM: 1}, false)
+		h := g.Handler(nil)
+		id := newKey(t, h, "ONE", `"models":["a"]`)
+		newKey(t, h, "TWO", `"models":["a"]`)
+		done := make(chan int, 1)
+		err := g.pool.Run(t.Context(), "s", "a", "", func(string) error {
+			time.Sleep(time.Minute) // Refill the bucket while the only slot is occupied.
+			go func() { done <- policyRequest(t.Context(), h, "ONE", "a", "") }()
+			synctest.Wait()
+			if g.pool.Status().Queued != 1 || call(h, "DELETE", "/admin/api/keys/"+id, "ADMIN", "").Code != 204 {
+				t.Fatal("could not revoke queued key")
+			}
+			return nil
+		})
+		if err != nil || <-done != 401 || hits != 0 {
+			t.Fatal("revoked request was not rejected")
+		}
+		if code := policyRequest(t.Context(), h, "TWO", "a", ""); code != 200 {
+			t.Fatalf("valid sibling lost shared RPM to a revoked key: %d", code)
+		}
+		if policyRequest(t.Context(), h, "TWO", "a", "") != 429 || hits != 1 {
+			t.Fatal("channel budget was not charged exactly once")
+		}
+	})
+}
+
+func TestDrainBetweenLeaseAndDispatch(t *testing.T) {
+	g := policyGateway(t, func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error {
+		t.Fatal("draining target executed")
+		return nil
+	})
+	newKey(t, g.Handler(nil), "ONE", `"models":["a"]`)
+	digest := auth.Key(os.Getenv("ONE"))
+	a, reason := g.admit(digest, "a", backend.Responses, map[string]json.RawMessage{})
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	defer g.releaseKey(a.key)
+	err := g.pool.Run(t.Context(), "s", "a", "", func(id string) error {
+		g.pool.Drain(id, true)
+		if target, reason := g.dispatchTarget(a, digest, "a", backend.Responses, id); target != nil || reason != "model_unavailable" {
+			t.Fatal("drained target remained available", reason)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

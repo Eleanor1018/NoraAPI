@@ -71,14 +71,20 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		defer g.releaseKey(a.key)
 		route := a.route
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
-		admitted := false
-		err = g.pool.RunObserved(r.Context(), seat, model, a.key.session(responses.SessionHint(r.Header)), rec, func(id string) error {
-			admitted = true
-			target, reason := g.dispatchTarget(a, digest, model, protocol, id)
+		handled := false
+		var target *backend.Target
+		check := func(id string) error {
+			var reason string
+			target, reason = g.dispatchTarget(a, digest, model, protocol, id)
 			if reason != "" {
+				handled = true
 				out.deny(r, reason)
 				return turn.ErrInvalid
 			}
+			return nil
+		}
+		err = g.pool.RunChecked(r.Context(), seat, model, a.key.session(responses.SessionHint(r.Header)), rec, check, func(string) error {
+			handled = true
 			// Canonicalize duplicate model fields and bind the selected replica.
 			if protocol != backend.Gemini {
 				fields["model"], _ = json.Marshal(target.UpstreamModel)
@@ -100,7 +106,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			out.finish(execErr)
 			return execErr
 		})
-		if err != nil && !admitted {
+		if err != nil && !handled {
 			out.finish(err)
 		}
 		if errors.Is(err, turn.ErrQuota) && g.persistPause(seat) != nil {

@@ -1,10 +1,13 @@
 package scheduler
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -148,5 +151,59 @@ func TestRotateAPIKeepsLocalBudget(t *testing.T) {
 	}
 	if p.Run(t.Context(), "a", "other", "", accept) != turn.ErrBusy {
 		t.Fatal("rotation refilled the local RPM budget")
+	}
+}
+
+func TestSharedRPMWhileCheckingLease(t *testing.T) {
+	for _, outcome := range []string{"reject", "cancel", "commit"} {
+		t.Run(outcome, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := New([]Seat{{ID: "s", Capacity: 2}}, []Worker{{ID: "a", Seat: "s", Model: "m", Kind: API, Capacity: 2, RPM: 1}}, 2, time.Minute)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var rec, queued telemetry.Record
+				done := make(chan error, 1)
+				check := func(string) error {
+					go func() {
+						done <- p.RunObserved(t.Context(), "s", "m", "second", &queued, func(string) error {
+							queued.Outcome = telemetry.Completed
+							return nil
+						})
+					}()
+					synctest.Wait()
+					if p.Status().Queued != 1 {
+						t.Fatal("unconfirmed token was not reserved")
+					}
+					switch outcome {
+					case "reject":
+						return turn.ErrInvalid
+					case "cancel":
+						cancel()
+					}
+					return nil
+				}
+				err := p.RunChecked(ctx, "s", "m", "first", &rec, check, func(string) error {
+					if outcome != "commit" {
+						t.Fatal("executed without a valid lease")
+					}
+					rec.Outcome = telemetry.Completed
+					if p.Status().Queued != 0 {
+						t.Fatal("waiter stalled behind a running stream")
+					}
+					return nil
+				})
+				waitErr := <-done
+				if outcome == "commit" {
+					if err != nil || waitErr != turn.ErrBusy || queued.Reason != "rate_limited" {
+						t.Fatal(err, waitErr, queued.Reason)
+					}
+				} else if err == nil || waitErr != nil || rec.Backend != "" {
+					t.Fatal("invalid lease spent budget", err, waitErr, rec.Backend)
+				}
+				if s := p.Status(); s.Completed != 1 || s.Failed != 0 || s.Workers[0].reserved != 0 {
+					t.Fatal("wrong counters after release")
+				}
+			})
+		})
 	}
 }

@@ -106,7 +106,7 @@ func (p *Pool) TryCheck(id string, version uint64) (release func()) {
 	if s.Active >= s.Capacity || now.Before(w.limitedUntil) {
 		return nil
 	}
-	if limiter := p.rates[id]; limiter != nil && !limiter.AllowN(now, 1) {
+	if limiter := p.rates[id]; limiter != nil && (limiter.TokensAt(now) < float64(w.reserved+1) || !limiter.AllowN(now, 1)) {
 		return nil
 	}
 	s.Active++

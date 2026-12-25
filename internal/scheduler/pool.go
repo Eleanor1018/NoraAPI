@@ -37,6 +37,7 @@ type Worker struct {
 	Account          *account.Snapshot `json:"account,omitempty"`
 	registered       uint64            // Inventory revision when this binding was installed.
 	replaced         bool              // Same ID, different binding. Older tickets cannot use it.
+	reserved         int               // Uncharged RPM slots awaiting the final authorization check.
 	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
@@ -73,6 +74,7 @@ type ticket struct {
 	affinity   bool
 	rejection  string
 	worker     *Worker
+	budget     *rate.Limiter
 	version    uint64
 	cutoff     uint64
 	err        error
@@ -147,7 +149,13 @@ func (p *Pool) Run(ctx context.Context, seat, model, session string, run func(wo
 // RunObserved records the admission decision after ownership of the ticket has
 // returned to this goroutine. A nil record leases capacity for a non-generation
 // operation. The callback sets the model outcome before releasing its lease.
-func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, record *telemetry.Record, run func(string) error) (err error) {
+func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, record *telemetry.Record, run func(string) error) error {
+	return p.RunChecked(ctx, seat, model, session, record, nil, run)
+}
+
+// RunChecked validates a lease outside the pool lock. A rejected ticket
+// returns its channel budget without changing upstream health.
+func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
 	t := &ticket{thread: thread{route{seat, model}, session}, ready: make(chan struct{})}
 	err = p.acquire(ctx, t)
@@ -163,12 +171,15 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 	if err != nil {
 		return err
 	}
-	finished := false
+	started, finished := false, false
 	defer func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
 		successful := finished && err == nil
+		if record != nil && !started {
+			record.Backend, record.Affinity = "", false
+		}
 		if record != nil && record.Backend != "" {
 			successful = finished && record.Outcome == telemetry.Completed
 			if successful {
@@ -189,9 +200,25 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 		p.release(t)
 		p.dispatch()
 	}()
-	if err = ctx.Err(); err == nil {
-		err = run(t.worker.ID)
+	if err = ctx.Err(); err != nil {
+		return err
 	}
+	if check != nil {
+		if err = check(t.worker.ID); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if t.budget != nil && !p.charge(t) {
+		if record != nil {
+			record.Reason = "rate_limited"
+		}
+		return turn.ErrBusy
+	}
+	started = true
+	err = run(t.worker.ID)
 	finished = true
 	return err
 }
@@ -248,7 +275,26 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 	return turn.ErrBusy
 }
 
+// Other tickets and channel trials see the reservation until we commit it.
+// A concurrent capacity reduction can shrink the bucket below its holds.
+func (p *Pool) charge(t *ticket) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ok := t.budget.Allow()
+	t.worker.reserved--
+	t.budget = nil
+	// With spare concurrency a waiter may be blocked only by our hold.
+	// Report a spent token now, without waiting for the stream to end.
+	if ok && !t.worker.Busy && len(p.queue) > 0 {
+		p.dispatch()
+	}
+	return ok
+}
+
 func (p *Pool) release(t *ticket) {
+	if t.budget != nil {
+		t.worker.reserved--
+	}
 	t.worker.Active--
 	t.worker.Busy = t.worker.Active >= t.worker.Capacity
 	p.seats[t.seat].Active--
@@ -319,9 +365,16 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			saturated = true
 			continue
 		}
-		if limiter := p.rates[w.ID]; limiter != nil && limiter.TokensAt(now) < 1 {
-			throttled = true
-			continue
+		if limiter := p.rates[w.ID]; limiter != nil {
+			tokens := limiter.TokensAt(now)
+			if tokens < 1 {
+				throttled = true
+				continue
+			}
+			if tokens < float64(w.reserved+1) {
+				saturated = true
+				continue
+			}
 		}
 		if w == preferred {
 			best = w
@@ -353,10 +406,8 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if best == nil || s.Active >= s.Capacity {
 		return false
 	}
-	if limiter := p.rates[best.ID]; limiter != nil && !limiter.AllowN(now, 1) {
-		t.rejection = "rate_limited"
-		t.err = turn.ErrBusy
-		return true
+	if t.budget = p.rates[best.ID]; t.budget != nil {
+		best.reserved++
 	}
 	t.worker, t.version = best, best.Version
 	t.affinity = best == preferred
