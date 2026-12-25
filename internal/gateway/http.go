@@ -112,6 +112,8 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux.HandleFunc("GET /admin/api/requests", g.listRequests)
 	mux.HandleFunc("GET /admin/api/metrics", g.metrics)
 	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
+	mux.HandleFunc("POST /admin/api/projects", g.createProject)
+	mux.HandleFunc("PUT /admin/api/projects/{id}", g.updateProject)
 	mux.HandleFunc("POST /admin/api/keys", g.issueKey)
 	mux.HandleFunc("DELETE /admin/api/keys/{id}", g.revokeKey)
 	mux.HandleFunc("POST /admin/api/backends", g.createBackend)
@@ -128,7 +130,10 @@ func (g *Gateway) Handler(web fs.FS) http.Handler {
 	public := func(w http.ResponseWriter, r *http.Request) {
 		digest := auth.Platform(r)
 		g.mu.RLock()
-		h := g.clients[g.keys[digest]]
+		var h http.Handler
+		if k, _ := g.authorize(digest); k != nil {
+			h = g.clients[k.Seat]
+		}
 		g.mu.RUnlock()
 		if h == nil {
 			publicError(w, r, 401)

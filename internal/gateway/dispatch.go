@@ -62,9 +62,16 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				return
 			}
 		}
+		digest := auth.Platform(r)
 		g.mu.RLock()
+		k, reason := g.authorize(digest)
 		route, ok := g.backends.Resolve(seat, model)
 		g.mu.RUnlock()
+		if k == nil {
+			out.record.Reason = reason
+			publicError(w, r, 401)
+			return
+		}
 		if !ok || route.Protocol != protocol {
 			out.record.Reason = "model_unavailable"
 			protocolError(w, r, turn.ErrModel)
@@ -86,14 +93,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			return
 		}
 		admitted := false
-		err = g.pool.RunObserved(r.Context(), seat, model, responses.SessionHint(r.Header), rec, func(id string) error {
+		err = g.pool.RunObserved(r.Context(), seat, model, k.session(responses.SessionHint(r.Header)), rec, func(id string) error {
 			admitted = true
 			g.mu.RLock()
-			authorized := g.keys[auth.Platform(r)] == seat
+			authorized, reason := g.authorize(digest)
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
-			if !authorized {
-				out.record.Reason = "key_revoked"
+			if authorized == nil {
+				out.record.Reason = reason
 				publicError(out, r, 401)
 				return turn.ErrInvalid
 			}

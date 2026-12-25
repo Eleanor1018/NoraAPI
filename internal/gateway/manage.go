@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
@@ -74,27 +72,36 @@ func (g *Gateway) createSeat(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name string `json:"name"`
-		Seat string `json:"seat"`
+		Name    string `json:"name"`
+		Seat    string `json:"seat"`
+		Project string `json:"project"`
 	}
 	if !decode(w, r, &input) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	if !identifier.MatchString(input.Seat) || input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.IndexFunc(input.Name, unicode.IsControl) >= 0 {
+	if !identifier.MatchString(input.Seat) || !validName(input.Name) {
 		reject(w, 400)
 		return
 	}
 	value := "nora_" + rand.Text() + rand.Text()
-	key := issuedKey{keyInfo: keyInfo{ID: "k-" + rand.Text(), Name: input.Name, Seat: input.Seat, Created: time.Now().UTC()}, Digest: auth.Key(value)}
+	key := issuedKey{keyInfo: keyInfo{ID: "k-" + rand.Text(), Name: input.Name, Seat: input.Seat, Project: input.Project, Created: time.Now().UTC()}, Digest: auth.Key(value)}
 	code := g.change(r, func(s *overlay) (func(), int) {
 		if g.clients[input.Seat] == nil {
 			return nil, 404
 		}
+		if input.Project != "" {
+			p, ok := s.Projects[input.Project]
+			if !ok || p.Seat != input.Seat {
+				return nil, 404
+			}
+			if p.Paused {
+				return nil, 409
+			}
+		}
 		s.Keys = append(s.Keys, key)
 		return func() {
-			g.keys[key.Digest] = key.Seat
-			g.keyIDs[key.Digest] = key.ID
+			g.keys[key.Digest] = &accessKey{keyInfo: key.keyInfo}
 			g.used[key.Digest] = true
 		}, 201
 	})
@@ -122,7 +129,6 @@ func (g *Gateway) revokeKey(w http.ResponseWriter, r *http.Request) {
 			s.Keys[i].Revoked = true
 			return func() {
 				delete(g.keys, k.Digest)
-				delete(g.keyIDs, k.Digest)
 			}, 204
 		}
 		return nil, 404

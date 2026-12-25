@@ -67,8 +67,7 @@ type Gateway struct {
 	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
 	login    *adminLogin
-	keys     map[auth.Digest]string
-	keyIDs   map[auth.Digest]string
+	keys     map[auth.Digest]*accessKey
 	history  *telemetry.History
 	logMu    sync.Mutex
 	backends *backend.Registry
@@ -105,7 +104,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	g := &Gateway{
 		control: control{db: db, used: used},
 		clients: map[string]http.Handler{}, reverse: map[auth.Digest]reverseRunner{},
-		admin: auth.Key(admin), keys: map[auth.Digest]string{}, keyIDs: map[auth.Digest]string{},
+		admin: auth.Key(admin), keys: map[auth.Digest]*accessKey{},
 		backends: backend.NewRegistry(), history: telemetry.NewHistory(telemetry.DefaultHistoryCapacity),
 	}
 	var seats []scheduler.Seat
@@ -120,7 +119,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 			if err != nil {
 				return nil, err
 			}
-			g.keys[auth.Key(token)] = s.ID
+			g.keys[auth.Key(token)] = &accessKey{keyInfo: keyInfo{Seat: s.ID}}
 		}
 		seats = append(seats, scheduler.Seat{ID: s.ID, Capacity: s.Capacity})
 		owners[s.ID] = true

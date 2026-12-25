@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,13 @@ type keyInfo struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Seat    string    `json:"seat"`
+	Project string    `json:"project,omitempty"`
 	Created time.Time `json:"created_at"`
 	Revoked bool      `json:"revoked"`
+}
+
+type accessKey struct {
+	keyInfo
 }
 
 type issuedKey struct {
@@ -45,6 +51,7 @@ type overlay struct {
 	Seats           []seatSpec
 	Backends        []binding
 	Keys            []issuedKey
+	Projects        map[string]project
 	Activated       map[string]bool
 	Draining        map[string]bool
 	Paused          map[string]bool `json:",omitempty"` // Pre-v0.7 only Codex could pause a seat.
@@ -59,7 +66,7 @@ type control struct {
 }
 
 func (s overlay) clone() overlay {
-	return overlay{Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
+	return overlay{Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
 		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
@@ -78,14 +85,21 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 	for id := range owners {
 		g.clients[id] = g.client(id)
 	}
+	if s.Projects == nil {
+		s.Projects = map[string]project{}
+	}
+	for id, p := range s.Projects {
+		if id != p.ID || !identifier.MatchString(id) || !owners[p.Seat] || !validName(p.Name) {
+			return errors.New("invalid stored project")
+		}
+	}
 	for _, k := range s.Keys {
-		if !owners[k.Seat] || g.used[k.Digest] {
+		if !owners[k.Seat] || g.used[k.Digest] || (k.Project != "" && s.Projects[k.Project].Seat != k.Seat) {
 			return errors.New("stored key conflicts with deployment inventory")
 		}
 		g.used[k.Digest] = true
 		if !k.Revoked {
-			g.keys[k.Digest] = k.Seat
-			g.keyIDs[k.Digest] = k.ID
+			g.keys[k.Digest] = &accessKey{keyInfo: k.keyInfo}
 		}
 	}
 	for _, b := range s.Backends {
@@ -166,12 +180,17 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	for _, k := range g.state.Keys {
 		keys = append(keys, k.keyInfo)
 	}
+	projects := slices.AppendSeq(make([]project, 0, len(g.state.Projects)), maps.Values(g.state.Projects))
+	slices.SortFunc(projects, func(a, b project) int {
+		return cmp.Or(cmp.Compare(a.Seat, b.Seat), cmp.Compare(a.Name, b.Name))
+	})
 	s := g.pool.Status()
 	g.mu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	respond(w, 200, struct {
 		scheduler.Status
-		Keys    []keyInfo `json:"keys"`
-		Storage string    `json:"storage"`
-	}{s, keys, g.db.Kind()})
+		Projects []project `json:"projects"`
+		Keys     []keyInfo `json:"keys"`
+		Storage  string    `json:"storage"`
+	}{s, projects, keys, g.db.Kind()})
 }
