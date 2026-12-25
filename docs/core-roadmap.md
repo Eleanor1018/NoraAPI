@@ -1,6 +1,6 @@
 # 网关与调度平台核心能力
 
-2026-12-24 · 核对基线 [d7472d0](https://github.com/Eleanor1018/NoraAPI/tree/d7472d0) · [架构约束](architecture.md)
+2026-12-25 · 核对基线 [d7472d0](https://github.com/Eleanor1018/NoraAPI/tree/d7472d0) · [架构约束](architecture.md)
 
 ## 交付目标
 
