@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, Check, Copy, Plus } from 'lucide-react'
+import { AlertTriangle, Check, Copy, FolderPlus, Plus, Settings2 } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -9,6 +9,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { FilterSelect } from '@/components/FilterSelect'
+import { ProjectDialog } from '@/components/keys/ProjectDialog'
+import { keyState } from '@/lib/key-policy'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -42,6 +45,8 @@ import {
   type CreateKeyInput,
   type IssuedApiKey,
   type SeatStatus,
+  type ProjectInput,
+  type ProjectStatus,
 } from '@/lib/api'
 import { formatCount, formatExactTimestamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -49,6 +54,8 @@ import { cn } from '@/lib/utils'
 interface KeysSectionProps {
   keys: ApiKeyStatus[]
   seats: SeatStatus[]
+  projects: ProjectStatus[]
+  onSaveProject: (input: ProjectInput) => Promise<string>
   onCreateKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   onRevokeKey: (key: ApiKeyStatus) => Promise<void>
 }
@@ -60,11 +67,11 @@ function parseTimestamp(iso: string): number {
   return Number.isNaN(ts) ? Number.NEGATIVE_INFINITY : ts
 }
 
-function KeyStateBadge({ revoked }: { revoked: boolean }) {
-  if (revoked) {
+function KeyStateBadge({ state }: { state: string }) {
+  if (state !== '有效') {
     return (
       <Badge variant="secondary" className="text-muted-foreground">
-        已吊销
+        {state}
       </Badge>
     )
   }
@@ -76,7 +83,14 @@ function KeyStateBadge({ revoked }: { revoked: boolean }) {
   )
 }
 
-export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSectionProps) {
+export function KeysSection({ keys, seats, projects, onSaveProject, onCreateKey, onRevokeKey }: KeysSectionProps) {
+  const [filter, setFilter] = useState('*')
+  const [projectDialog, setProjectDialog] = useState<ProjectStatus | 'new' | null>(null)
+  const [projectId, setProjectId] = useState('')
+  const byId = new Map(projects.map(p => [p.id, p]))
+  const selected = byId.get(filter)
+  const visible = filter === '*' ? keys : keys.filter(k => k.project === filter)
+  const state = (item: ApiKeyStatus) => keyState(item, byId.get(item.project))
   const [createOpen, setCreateOpen] = useState(false)
   const [keyName, setKeyName] = useState('')
   const [seatId, setSeatId] = useState('')
@@ -125,16 +139,16 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
 
   const sortedKeys = useMemo(
     () =>
-      [...keys].sort((a, b) => {
+      [...visible].sort((a, b) => {
         if (a.revoked !== b.revoked) return a.revoked ? 1 : -1
         const timeDiff = parseTimestamp(b.created_at) - parseTimestamp(a.created_at)
         if (timeDiff !== 0) return timeDiff
         return compareNatural(a.id, b.id)
       }),
-    [keys],
+    [visible],
   )
 
-  const activeCount = useMemo(() => keys.filter((item) => !item.revoked).length, [keys])
+  const activeCount = visible.filter(k => state(k) === '有效').length
 
   const handleCloseIssued = () => {
     clearCopyTimer()
@@ -175,9 +189,10 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
     setIsCreating(true)
     setCreateError(null)
     try {
-      const created = await onCreateKey({ name, seat })
+      const created = await onCreateKey({ name, seat, project: projectId })
       setCreateOpen(false)
       setCopiedIssued(false)
+      setFilter(created.project || '*')
       setIssuedKey(created)
     } catch (error) {
       if (isAbortError(error)) {
@@ -227,23 +242,46 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
 
   return (
     <section aria-label="密钥" className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-base font-semibold tracking-tight">密钥</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <FilterSelect
+            label="项目筛选" value={filter} onValueChange={setFilter}
+            className="w-auto max-w-56 sm:w-auto"
+            options={[
+              { value: '*', label: '全部项目' },
+              ...projects.map(p => ({ value: p.id, label: `${p.name} · ${p.seat}${p.paused ? ' · 已暂停' : ''}` })),
+            ]}
+          />
+          {selected && (
+            <Button size="sm" variant="ghost" onClick={() => setProjectDialog(selected)}>
+              <Settings2 />编辑项目
+            </Button>
+          )}
           <span className="text-xs text-muted-foreground tabular-nums">
-            有效 {formatCount(activeCount)} / {formatCount(keys.length)}
+            有效 {formatCount(activeCount)} / {formatCount(visible.length)}
           </span>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setCreateOpen(true)}
-          className="h-8 gap-1.5 px-2.5 text-xs"
-        >
-          <Plus className="size-3.5" />
-          新建密钥
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setProjectDialog('new')}>
+            <FolderPlus />新建项目
+          </Button>
+          <Button size="sm" disabled={selected?.paused} onClick={() => {
+            setProjectId(selected?.id ?? '')
+            setSeatId(selected?.seat ?? seats[0]?.id ?? '')
+            setCreateOpen(true)
+          }}>
+            <Plus />新建密钥
+          </Button>
+        </div>
       </div>
+      {projectDialog && (
+        <ProjectDialog
+          project={projectDialog === 'new' ? undefined : projectDialog}
+          seats={seats}
+          onSave={async input => setFilter(await onSaveProject(input))}
+          onClose={() => setProjectDialog(null)}
+        />
+      )}
 
       <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
         <Table>
@@ -251,7 +289,7 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
             <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="pl-3">名称</TableHead>
               <TableHead>ID</TableHead>
-              <TableHead>席位</TableHead>
+              <TableHead>项目 / 席位</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">创建时间</TableHead>
               <TableHead className="pr-3 text-right">操作</TableHead>
@@ -274,10 +312,11 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
                     {item.id}
                   </TableCell>
                   <TableCell className="font-mono text-xs text-foreground">
+                    <div>{byId.get(item.project)?.name ?? '未分组'}</div>
                     {item.seat || '—'}
                   </TableCell>
                   <TableCell>
-                    <KeyStateBadge revoked={item.revoked} />
+                    <KeyStateBadge state={state(item)} />
                   </TableCell>
                   <TableCell className="text-right text-xs text-muted-foreground tabular-nums">
                     {formatExactTimestamp(item.created_at || null)}
@@ -324,13 +363,13 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
                   </div>
                   <div className="truncate font-mono text-xs text-muted-foreground">{item.id}</div>
                 </div>
-                <KeyStateBadge revoked={item.revoked} />
+                <KeyStateBadge state={state(item)} />
               </div>
 
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 border-t border-border pt-2 text-xs">
                 <div className="min-w-0">
-                  <span className="text-muted-foreground">席位</span>
-                  <p className="truncate font-mono">{item.seat || '—'}</p>
+                  <span className="text-muted-foreground">项目 / 席位</span>
+                  <p className="truncate">{byId.get(item.project)?.name ?? '未分组'} · {item.seat || '—'}</p>
                 </div>
                 <div className="min-w-0 tabular-nums">
                   <span className="text-muted-foreground">创建时间</span>
@@ -452,6 +491,7 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
                     value={seatId}
                     onValueChange={(value) => {
                       setSeatId(value)
+                      setProjectId('')
                       if (createError) setCreateError(null)
                     }}
                     disabled={isCreating || seats.length === 0}
@@ -469,6 +509,18 @@ export function KeysSection({ keys, seats, onCreateKey, onRevokeKey }: KeysSecti
                   </Select>
                 </div>
 
+                <div className="space-y-1.5">
+                  <label htmlFor="key-project" className="text-sm font-medium">项目</label>
+                  <Select value={projectId || '-'} onValueChange={id => setProjectId(id === '-' ? '' : id)}>
+                    <SelectTrigger id="key-project" aria-label="项目" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="-">未分组</SelectItem>
+                      {projects.filter(p => p.seat === seatId && !p.paused).map(p =>
+                        <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>,
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {createError ? (
                   <p role="alert" className="text-sm text-destructive">
                     {createError}

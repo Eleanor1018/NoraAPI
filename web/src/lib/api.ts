@@ -558,13 +558,21 @@ export function createSeat(
   return adminRequest(token, '/admin/api/seats', { method: 'POST', body, signal }, discardBody)
 }
 
-export function saveProject(token: string, input: ProjectInput, signal: AbortSignal): Promise<void> {
+export function saveProject(token: string, input: ProjectInput, signal: AbortSignal): Promise<string> {
   if ('id' in input) {
     const { id, ...body } = input
     const url = `/admin/api/projects/${encodeURIComponent(id)}`
-    return adminRequest(token, url, { method: 'PUT', body, signal }, discardBody)
+    return adminRequest(token, url, { method: 'PUT', body, signal }, response => {
+      discardBody(response)
+      return id
+    })
   }
-  return adminRequest(token, '/admin/api/projects', { method: 'POST', body: input, signal }, discardBody)
+  const request = { method: 'POST', body: input, signal } as const
+  return adminRequest(token, '/admin/api/projects', request, async response => {
+    const project = parseProject(await response.json())
+    if (!project) throw new ApiError('项目响应不完整', { kind: 'parse' })
+    return project.id
+  })
 }
 
 export function updateKeyPolicy(

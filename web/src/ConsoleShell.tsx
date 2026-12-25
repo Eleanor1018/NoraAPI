@@ -26,6 +26,7 @@ import type {
   WorkerStatus,
 } from '@/lib/api'
 import type { MetricsWindow } from '@/lib/time-range'
+import { activeKeyCount } from '@/lib/key-policy'
 import { providerName } from '@/lib/runner-account'
 import { cn } from '@/lib/utils'
 
@@ -37,7 +38,7 @@ const ROUTE_TITLES: Record<ConsoleRoute, string> = {
   workers: '工作实例',
   accounts: '账号与订阅',
   seats: '席位',
-  keys: '密钥',
+  keys: '项目与密钥',
   requests: '使用日志',
 }
 
@@ -223,7 +224,6 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
       label: `席位 ${seat.id} · ${provider ? providerName(provider) : 'Runner'} 订阅`,
     }))
   })
-  const activeKeyCount = status.keys.filter((k) => !k.revoked).length
 
   return (
     <TooltipProvider>
@@ -233,7 +233,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           onNavigate={navigate}
           workerCount={status.workers.length}
           seatCount={status.seats.length}
-          keyCount={activeKeyCount}
+          keyCount={activeKeyCount(status)}
           pausedSeatCount={pausedSeats.length}
         />
 
@@ -358,6 +358,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               <KeysSection
                 keys={status.keys}
                 seats={status.seats}
+                projects={status.projects}
+                onSaveProject={gateway.saveProject}
                 onCreateKey={handleCreateKey}
                 onRevokeKey={handleRevokeKey}
               />

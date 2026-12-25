@@ -48,7 +48,7 @@ export interface GatewayConsoleState {
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
   createSeat: (input: CreateSeatInput) => Promise<void>
-  saveProject: (input: ProjectInput) => Promise<void>
+  saveProject: (input: ProjectInput) => Promise<string>
   updateKeyPolicy: (id: string, input: KeyPolicyInput) => Promise<void>
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   revokeKey: (id: string) => Promise<void>
