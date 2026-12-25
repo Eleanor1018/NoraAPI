@@ -288,3 +288,46 @@ func TestDispatchRejectsReplacedRoute(t *testing.T) {
 		}
 	})
 }
+
+func TestNewReplicaCanServeQueuedRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := policyGateway(t, func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error {
+			t.Error("unexpected original target")
+			return nil
+		})
+		h := g.Handler(nil)
+		newKey(t, h, "ONE", `"models":["a"],"rpm":1`)
+		done := make(chan int, 1)
+		err := g.pool.Run(t.Context(), "s", "a", "thread", func(string) error {
+			go func() { done <- policyRequest(t.Context(), h, "ONE", "a", "thread") }()
+			synctest.Wait()
+			if g.pool.Status().Queued != 1 {
+				t.Fatal("not queued")
+			}
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			next := g.backends.Clone()
+			route := backend.Route{Kind: scheduler.API, Protocol: backend.Responses, Provider: "test", UpstreamModel: "new-upstream"}
+			execute := func(w http.ResponseWriter, _ *http.Request, b []byte, _ *telemetry.Record) error {
+				if !strings.Contains(string(b), `"model":"new-upstream"`) {
+					t.Error("wrong replica model")
+				}
+				w.WriteHeader(200)
+				return nil
+			}
+			if err := next.Register("extra", "s", "a", route, backend.Endpoint{Execute: execute}); err != nil {
+				t.Fatal(err)
+			}
+			g.backends = next
+			g.pool.Extend(nil, []scheduler.Worker{{ID: "extra", Kind: scheduler.API, Seat: "s", Model: "a", Capacity: 1}})
+			g.pool.Drain("a", true)
+			return nil
+		})
+		if err != nil || <-done != 200 {
+			t.Fatal("new replica rejected an authorized request")
+		}
+		if policyRequest(t.Context(), h, "ONE", "a", "") != 429 {
+			t.Fatal("lost key rate limit")
+		}
+	})
+}

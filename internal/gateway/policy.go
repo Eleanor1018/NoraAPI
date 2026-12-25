@@ -203,12 +203,15 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 func (g *Gateway) dispatchTarget(a admission, digest auth.Digest, model, protocol, id string) (*backend.Target, string) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	live, _, reason := g.resolveKey(digest, model, protocol, id)
+	live, route, reason := g.resolveKey(digest, model, protocol, id)
 	if reason != "" {
 		return nil, reason
 	}
 	target := g.backends.Target(live.Seat, model, id)
-	if target == nil || target != a.registry.Target(a.key.Seat, model, id) {
+	// Newly published replicas may take queued work under the same policy.
+	// A replacement for an existing target cannot inherit an old reservation.
+	prior := a.registry.Target(a.key.Seat, model, id)
+	if target == nil || route != a.route || (prior != nil && prior != target) {
 		return nil, "model_unavailable"
 	}
 	return target, a.key.recheck(live)
