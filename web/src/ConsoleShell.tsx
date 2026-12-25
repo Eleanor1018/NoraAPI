@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import { AccountsSection } from '@/components/AccountsSection'
+import { ChannelsSection } from '@/components/ChannelsSection'
 import { AddBackendDialog } from '@/components/AddBackendDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { KeysSection } from '@/components/KeysSection'
@@ -36,6 +37,7 @@ const ROUTE_TITLES: Record<ConsoleRoute, string> = {
   operations: '运维监控',
   workers: '工作实例',
   accounts: '账号与订阅',
+  channels: '渠道与模型',
   seats: '席位',
   keys: '密钥',
   requests: '使用日志',
@@ -73,6 +75,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
+  const [newChannel, setNewChannel] = useState('')
   const [addBackend, setAddBackend] = useState<'all' | 'subscription' | null>(null)
   const [toastNotice, setToastNotice] = useState<ToastNotice | null>(null)
 
@@ -172,7 +175,12 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   const handleCreateBackend = useCallback(
     async (input: CreateBackendInput) => {
       const created = await createBackend(input)
-      showToast(`已创建后端 ${created.id}`, 'success')
+      if (input.kind === 'api') {
+        setNewChannel(created.id)
+        showToast(`渠道 ${created.id} 已保存，待验证`)
+      } else {
+        showToast(`已创建后端 ${created.id}`, 'success')
+      }
     },
     [createBackend, showToast],
   )
@@ -321,6 +329,11 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 </Suspense>
               </LoadBoundary>
             )}
+            {route === 'workers' && status.channels.some((c) => c.id === newChannel && c.state === 'pending') && (
+              <Button variant="secondary" className="max-w-full" onClick={() => navigate('channels')}>
+                <span className="truncate font-mono">{newChannel}</span>前往验证渠道
+              </Button>
+            )}
             {route === 'workers' && (
               <WorkersSection
                 workers={status.workers}
@@ -331,6 +344,26 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 onInspectWorker={setInspectedWorkerId}
                 onRequestDrainAction={handleRequestDrainAction}
                 onOpenAddBackend={() => setAddBackend('all')}
+              />
+            )}
+
+            {route === 'channels' && (
+              <ChannelsSection
+                status={status}
+                onSave={handleCreateBackend}
+                onInspect={setInspectedWorkerId}
+                onActivate={handleActivateBackend}
+                onAddBackend={() => setAddBackend('all')}
+                onChange={async (input) => {
+                  const result = await gateway.changeChannel(input)
+                  if (input.action === 'test') {
+                    const passed = result.check?.passed
+                    showToast(passed ? '试调用通过' : '试调用失败', passed ? 'success' : 'error')
+                  } else {
+                    showToast(input.action === 'enable' ? '渠道已启用' : '渠道已下线')
+                  }
+                  return result
+                }}
               />
             )}
 

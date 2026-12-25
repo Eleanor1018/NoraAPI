@@ -1,4 +1,4 @@
-import { Activity, BadgeCheck, KeyRound, Layers, LayoutDashboard, ScrollText, Server } from 'lucide-react'
+import { Activity, BadgeCheck, Cable, KeyRound, Layers, LayoutDashboard, ScrollText, Server } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import {
   Sidebar,
@@ -13,7 +13,7 @@ import {
 import { formatCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export type ConsoleRoute = 'overview' | 'operations' | 'workers' | 'accounts' | 'seats' | 'keys' | 'requests'
+export type ConsoleRoute = 'overview' | 'operations' | 'workers' | 'accounts' | 'channels' | 'seats' | 'keys' | 'requests'
 
 interface AppSidebarProps {
   activeRoute: ConsoleRoute
@@ -68,6 +68,11 @@ export function AppSidebar({
       id: 'accounts',
       label: '账号与订阅',
       icon: BadgeCheck,
+    },
+    {
+      id: 'channels',
+      label: '渠道与模型',
+      icon: Cable,
     },
     {
       id: 'seats',
