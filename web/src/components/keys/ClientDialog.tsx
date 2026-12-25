@@ -19,7 +19,7 @@ function gatewayOrigin(address: string) {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
     if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return null
     if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
-    if (!/^[a-z0-9.:[\]_-]+$/i.test(url.host)) return null
+    if (!/^[a-z0-9.:\[\]_-]+$/i.test(url.host)) return null
     return url.origin
   } catch {
     return null
@@ -35,7 +35,7 @@ function clientConfig(
   if (protocol === 'responses' && provider === 'codex') {
     return {
       client: 'Codex CLI',
-      text: [
+      text: 'mkdir -p -m 700 "$HOME/.local/share/noraapi/client" &&\n' + [
         'CODEX_HOME="$HOME/.local/share/noraapi/client"',
         `CODEX_API_KEY=${key}`,
         `codex exec -m '${model}' -c 'openai_base_url=${base}'`,
@@ -111,15 +111,15 @@ export function ClientDialog({ item, workers, onClose }: {
           )}
         </div>
         {!models.length ? <p className="text-sm text-muted-foreground">暂无已授权的公开模型</p> : (
-            <Select value={route ? model : ''} onValueChange={id => { setModel(id); setFailed(false) }}>
-              <SelectTrigger aria-label="接入模型" className="w-full">
-                <SelectValue placeholder="选择模型" />
-              </SelectTrigger>
-              <SelectContent>
-                {models.map(w => <SelectItem key={w.model} value={w.model}>{w.model}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          )}
+          <Select value={route ? model : ''} onValueChange={id => { setModel(id); setFailed(false) }}>
+            <SelectTrigger aria-label="接入模型" className="w-full">
+              <SelectValue placeholder="选择模型" />
+            </SelectTrigger>
+            <SelectContent>
+              {models.map(w => <SelectItem key={w.model} value={w.model}>{w.model}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
         {route && config && (
           <>
             <div className="flex flex-wrap items-center gap-2 text-sm">
