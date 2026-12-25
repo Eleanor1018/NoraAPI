@@ -216,10 +216,7 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 			spec.Models = append(spec.Models, model)
 		}
 		spec.Model = spec.Models[0]
-		if entry.Version != 0 && b.Pending {
-			return spec, g.backends.Stage(b.ID, targets)
-		}
-		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets)
+		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets, entry.Version != 0 && b.Pending)
 	case scheduler.Runner:
 		if !identifier.MatchString(b.Model) || len(b.Models) != 0 {
 			return spec, errors.New("runner requires a single public model")

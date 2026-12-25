@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ApiError, isAbortError } from '@/lib/api'
-import type { Channel, ChannelAction } from '@/lib/channels'
+import type { Channel, ChannelAction, ChatLimitField } from '@/lib/channels'
 import { formatWorkerProtocol } from '@/lib/format'
 
 export interface ActionTarget {
@@ -22,6 +22,8 @@ const labels = { test: '试调用', enable: '启用渠道', disable: '下线渠�
 
 export function ChannelActionDialog({ channel, action, onChange, onClose }: Props) {
   const [model, setModel] = useState('')
+  const [limitField, setLimitField] = useState<ChatLimitField>('max_completion_tokens')
+  const chat = channel.protocol === 'chat_completions'
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -34,13 +36,15 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
     setError('')
     try {
       await onChange(action === 'test'
-        ? { id, version, action, model, confirm_usage: true }
+        ? { id, version, action, model, confirm_usage: true, token_limit_field: chat ? limitField : undefined }
         : { id, version, action })
       onClose()
     } catch (cause) {
       if (isAbortError(cause)) return
-      if (cause instanceof ApiError && cause.status === 409) setError('渠道已变更，请刷新后重试')
-      else if (cause instanceof ApiError && cause.status === 429) setError('渠道已达并发或速率上限，请稍后重试')
+      if (cause instanceof ApiError && cause.status === 409) {
+        const detail = action === 'enable' && cause.serverMessage
+        setError(detail && detail !== 'Conflict' ? detail : '渠道已变更，请刷新后重试')
+      } else if (cause instanceof ApiError && cause.status === 429) setError('渠道已达并发或速率上限，请稍后重试')
       else setError(cause instanceof ApiError ? cause.message : '操作失败，请稍后重试')
     } finally {
       setBusy(false)
@@ -68,6 +72,23 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
             </SelectContent>
           </Select>
         )}
+        {action === 'test' && chat && (
+          <div className="space-y-1.5">
+            <label htmlFor="trial-limit" className="text-sm font-medium">输出上限参数</label>
+            <Select value={limitField} disabled={busy} onValueChange={(value) => {
+              setLimitField(value as ChatLimitField)
+              setConfirmed(false)
+            }}>
+              <SelectTrigger id="trial-limit" className="w-full min-w-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="max_completion_tokens">max_completion_tokens</SelectItem>
+                <SelectItem value="max_tokens">max_tokens</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         {mapping && action !== 'disable' && (
           <div className="space-y-1 rounded-2xl bg-muted/60 p-3 text-sm">
             <p className="text-xs text-muted-foreground">{action === 'test' ? '上游模型' : '试调用通过'}</p>
@@ -89,7 +110,7 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
               : '下线后停止接收新请求，在途请求继续完成。'}
           </p>
         )}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="break-all text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>取消</Button>
           <Button variant={action === 'disable' ? 'destructive' : 'default'} onClick={submit}

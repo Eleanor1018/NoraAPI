@@ -19,8 +19,10 @@ export interface Channel {
   check?: { model: string; at: string; passed: boolean }
 }
 
+export type ChatLimitField = 'max_completion_tokens' | 'max_tokens'
+
 export type ChannelAction =
-  | { action: 'test'; id: string; version: number; model: string; confirm_usage: true }
+  | { action: 'test'; id: string; version: number; model: string; confirm_usage: true; token_limit_field?: ChatLimitField }
   | { action: 'enable' | 'disable'; id: string; version: number }
 
 function record(value: unknown): value is Record<string, unknown> {

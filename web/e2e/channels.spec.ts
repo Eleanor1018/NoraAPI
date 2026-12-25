@@ -166,3 +166,72 @@ for (const width of [1440, 390]) {
     }
   })
 }
+
+test('Chat limit changes require renewed consent and never retry automatically', async ({ page, request, baseURL }) => {
+  expect(new URL(baseURL!).hostname).toBe('127.0.0.1')
+  const calls: string[] = []
+  const mock = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const input = JSON.parse(body)
+    calls.push(Object.keys(input).filter((key) => key.startsWith('max_')).join(','))
+    if (input.max_tokens !== 16) {
+      res.writeHead(400).end()
+      return
+    }
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] }))
+  })
+  mock.listen(0, '127.0.0.1')
+  await once(mock, 'listening')
+  try {
+    const address = mock.address()
+    if (!address || typeof address === 'string') throw new Error('expected loopback listener')
+    const id = 'chat-limit'
+    const created = await request.post('/admin/api/channels', {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        id, seat: 'demo-seat', protocol: 'chat_completions', provider: 'sandbox', capacity: 1,
+        base_url: `http://127.0.0.1:${address.port}/v1`, secret: 'private-chat-demo', models: [{ model: id }, { model: 'demo-chat' }],
+      },
+    })
+    expect(created.status()).toBe(201)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/admin/#/channels')
+    await page.getByPlaceholder('运维令牌').fill(token!)
+    await page.getByRole('button', { name: '连接控制台' }).click()
+    const card = page.getByRole('article', { name: id })
+    const dialog = page.getByRole('dialog')
+    const submit = dialog.getByRole('button', { name: '发起试调用' })
+    const confirm = dialog.getByRole('checkbox')
+    for (const legacy of [false, true]) {
+      await card.getByRole('button', { name: '试调用', exact: true }).click()
+      await dialog.getByLabel('试调用模型').click()
+      await page.getByRole('option', { name: id }).click()
+      await confirm.check()
+      const limit = dialog.getByLabel('输出上限参数')
+      await expect(limit).toContainText('max_completion_tokens')
+      if (legacy) {
+        await limit.click()
+        await page.getByRole('option', { name: 'max_tokens', exact: true }).click()
+        await expect(confirm).not.toBeChecked()
+        await expect(submit).toBeDisabled()
+        await confirm.check()
+      }
+      await submit.click()
+      await expect(card).toContainText(legacy ? '试调用通过' : '试调用失败')
+      expect(calls).toEqual(legacy ? ['max_completion_tokens', 'max_tokens'] : ['max_completion_tokens'])
+    }
+    // The second alias conflicts with the deployment's preconfigured channel.
+    await card.getByRole('button', { name: '启用', exact: true }).click()
+    await dialog.getByRole('button', { name: '确认启用' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('公开模型 demo-chat 与渠道 demo-api')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card).toContainText('待启用')
+    expect(calls).toHaveLength(2)
+  } finally {
+    mock.close()
+    mock.closeAllConnections()
+  }
+})

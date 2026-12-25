@@ -35,6 +35,8 @@ type Worker struct {
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
+	registered       uint64            // Inventory revision when this binding was installed.
+	replaced         bool              // Same ID, different binding. Older tickets cannot use it.
 	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
@@ -72,10 +74,12 @@ type ticket struct {
 	rejection  string
 	worker     *Worker
 	version    uint64
+	cutoff     uint64
 	err        error
 }
 
 type Pool struct {
+	revision uint64
 	mu       sync.Mutex
 	start    time.Time
 	limit    int
@@ -214,6 +218,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		p.mu.Unlock()
 		return turn.ErrBusy
 	}
+	t.cutoff = p.revision
 	p.queue = append(p.queue, t)
 	p.mu.Unlock()
 	timeout := time.NewTimer(p.wait)
@@ -254,7 +259,24 @@ func (p *Pool) release(t *ticket) {
 func (p *Pool) try(t *ticket, queued bool) bool {
 	workers := p.routes[t.route]
 	t.candidates = len(workers)
-	if len(workers) == 0 {
+	// New replicas can share an existing route, but an edit cannot transfer
+	// a ticket to another credential. Reject a withdrawn route even while
+	// a stream from the same session is still running.
+	changed := queued && t.cutoff != p.revision
+	if changed {
+		retained := false
+		for _, w := range workers {
+			if w.registered <= t.cutoff {
+				retained = true
+			} else if w.replaced {
+				t.candidates--
+			}
+		}
+		if !retained {
+			t.candidates = 0
+		}
+	}
+	if t.candidates == 0 {
 		t.rejection = "model_unavailable"
 		t.err = turn.ErrModel
 		return true
@@ -274,6 +296,9 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
+		if changed && w.replaced && w.registered > t.cutoff {
+			continue
+		}
 		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
 			blocked = true
 			continue

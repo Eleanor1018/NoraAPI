@@ -212,7 +212,7 @@ func (g *Gateway) dispatchTarget(a admission, digest auth.Digest, model, protoco
 	if reason != "" {
 		return nil, reason
 	}
-	target := g.backends.Target(live.Seat, model, id)
+	target := g.backends.PublishedTarget(live.Seat, model, id, a.route)
 	// Newly published replicas may take queued work under the same policy.
 	// A replacement for an existing target cannot inherit an old reservation.
 	prior := a.registry.Target(a.key.Seat, model, id)

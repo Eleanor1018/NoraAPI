@@ -19,44 +19,65 @@ func (w *Worker) models() []string {
 
 // ReplaceAPI changes a validated connection in place. Old leases still own
 // their slots, including when capacity shrinks. Neither a model edit nor a
-// disable/enable cycle refills the connection's token bucket.
-func (p *Pool) ReplaceAPI(spec Worker) {
-	p.replaceAPI(spec, false)
-}
-
-// RotateAPI forgets vendor backpressure on credential or endpoint changes.
-// The channel still owns its local RPM bucket and outstanding leases.
-func (p *Pool) RotateAPI(spec Worker) {
-	p.replaceAPI(spec, true)
-}
-
-func (p *Pool) replaceAPI(spec Worker, rotated bool) {
+// disable/enable cycle refills the connection's token bucket. Returns active leases.
+func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
-	if !w.Pending {
-		for _, model := range w.models() {
-			r := route{w.Seat, model}
-			peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
-			if len(peers) == 0 {
-				delete(p.routes, r)
-			} else {
-				p.routes[r] = peers
-			}
-		}
-	}
-	if rotated {
+	p.removeAPIRoutes(w)
+	if newConnection {
+		// Vendor feedback belongs to the old endpoint and credential. Local
+		// limits, active leases, drain state and request counters belong to the ID.
 		w.limitedUntil, w.unavailableUntil = time.Time{}, time.Time{}
-		w.consecutive = 0
+		w.consecutive, w.LastSeen = 0, nil
 	}
+	w.replaced = true
 	p.configureAPI(w, spec)
 	if !w.Pending {
 		p.addRoute(w)
 	}
 	p.dispatch()
+	return w.Active
+}
+
+// SetAPIState preserves the binding and its budget across verification and
+// activation. The management version still invalidates stale trial results. Returns active leases.
+func (p *Pool) SetAPIState(id string, version uint64, pending bool) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[id]
+	w.Version = version
+	if w.Pending == pending {
+		return w.Active
+	}
+	if pending {
+		p.removeAPIRoutes(w)
+	} else {
+		p.addRoute(w)
+	}
+	w.Pending = pending
+	p.dispatch()
+	return w.Active
+}
+
+func (p *Pool) removeAPIRoutes(w *Worker) {
+	if w.Pending {
+		return
+	}
+	for _, model := range w.models() {
+		r := route{w.Seat, model}
+		peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
+		if len(peers) == 0 {
+			delete(p.routes, r)
+		} else {
+			p.routes[r] = peers
+		}
+	}
 }
 
 func (p *Pool) configureAPI(w *Worker, spec Worker) {
+	p.revision++
+	w.registered = p.revision
 	w.Provider, w.Protocol = spec.Provider, spec.Protocol
 	w.Model, w.Models, w.Version = spec.Model, spec.Models, spec.Version
 	w.Pending, w.Capacity, w.RPM = spec.Pending, max(1, spec.Capacity), spec.RPM
