@@ -6,10 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,14 +96,57 @@ func exerciseClient(t *testing.T, ctx context.Context, cli worker.Runner, model 
 	g.Monitor(ctx)
 	edge := httptest.NewServer(g.Handler(nil))
 	defer edge.Close()
+	exerciseLocalTool(t, ctx, edge.URL, issued.Key, model)
+}
+
+// TestDeployedCLI is deliberately separate from the in-process live test.
+// The only credential on this machine is a scoped gateway key.
+func TestDeployedCLI(t *testing.T) {
+	if os.Getenv("NORA_DEPLOYED_TEST") != "1" {
+		t.Skip("requires a dedicated gateway key and permission to spend account quota")
+	}
+	origin := os.Getenv("NORA_TEST_ORIGIN")
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host {
+		t.Fatal("NORA_TEST_ORIGIN must be an HTTPS origin without credentials or path")
+	}
+	key, model := os.Getenv("NORA_CLIENT_KEY"), os.Getenv("NORA_MODEL")
+	if key == "" || model == "" {
+		t.Fatal("set NORA_CLIENT_KEY and NORA_MODEL")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1/models", nil)
+	if err != nil {
+		t.Fatal("invalid gateway address")
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal("could not reach gateway")
+	}
+	defer resp.Body.Close()
+	var catalog struct{ Data []struct{ ID string } }
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&catalog) != nil {
+		t.Fatalf("model discovery failed (HTTP %d)", resp.StatusCode)
+	}
+	if len(catalog.Data) != 1 || catalog.Data[0].ID != model {
+		t.Fatal("expected a dedicated key scoped to the single selected model")
+	}
+	exerciseLocalTool(t, ctx, origin, key, model)
+}
+
+func exerciseLocalTool(t *testing.T, ctx context.Context, origin, key, model string) {
+	t.Helper()
 	marker := "NORA_" + rand.Text()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(marker+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--ignore-user-config", "--ignore-rules", "--json", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", model,
-		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, probePrompt)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + issued.Key}
+		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", "openai_base_url="+strconv.Quote(origin+"/v1"), probePrompt)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + key}
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	var found bool
@@ -116,5 +162,5 @@ func exerciseClient(t *testing.T, ctx context.Context, cli worker.Runner, model 
 	if err != nil || !found {
 		t.Fatalf("Codex did not complete the local tool round trip (process error %v, %d output bytes)", err, len(out))
 	}
-	t.Log("restored SQLite gateway, issued credential, client-local file tool and final reply verified")
+	t.Log("client-local file tool and final reply verified")
 }
