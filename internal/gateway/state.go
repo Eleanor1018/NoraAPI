@@ -30,6 +30,7 @@ type binding struct {
 }
 
 type keyInfo struct {
+	keyPolicy
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Seat    string    `json:"seat"`
@@ -94,7 +95,7 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 		}
 	}
 	for _, k := range s.Keys {
-		if !owners[k.Seat] || g.used[k.Digest] || (k.Project != "" && s.Projects[k.Project].Seat != k.Seat) {
+		if !owners[k.Seat] || !k.valid() || g.used[k.Digest] || (k.Project != "" && s.Projects[k.Project].Seat != k.Seat) {
 			return errors.New("stored key conflicts with deployment inventory")
 		}
 		g.used[k.Digest] = true

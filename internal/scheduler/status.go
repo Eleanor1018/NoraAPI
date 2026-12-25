@@ -43,3 +43,16 @@ func (p *Pool) Status() Status {
 	slices.SortFunc(s.Seats, func(a, b Seat) int { return cmp.Compare(a.ID, b.ID) })
 	return s
 }
+
+// Publishes reports whether a route is active in the inventory. With a worker
+// ID it also checks that the selected binding has not been withdrawn.
+func (p *Pool) Publishes(seat, model, id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	workers := p.routes[route{seat, model}]
+	if id == "" {
+		return len(workers) > 0
+	}
+	w := p.workers[id]
+	return w != nil && !w.Pending && !w.Draining && slices.Contains(workers, w)
+}

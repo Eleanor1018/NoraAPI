@@ -64,17 +64,10 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		}
 		digest := auth.Platform(r)
 		g.mu.RLock()
-		k, reason := g.authorize(digest)
-		route, ok := g.backends.Resolve(seat, model)
+		k, route, reason := g.resolveKey(digest, model, protocol, "")
 		g.mu.RUnlock()
-		if k == nil {
-			out.record.Reason = reason
-			publicError(w, r, 401)
-			return
-		}
-		if !ok || route.Protocol != protocol {
-			out.record.Reason = "model_unavailable"
-			protocolError(w, r, turn.ErrModel)
+		if reason != "" {
+			out.deny(r, reason)
 			return
 		}
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
@@ -96,12 +89,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		err = g.pool.RunObserved(r.Context(), seat, model, k.session(responses.SessionHint(r.Header)), rec, func(id string) error {
 			admitted = true
 			g.mu.RLock()
-			authorized, reason := g.authorize(digest)
+			_, current, reason := g.resolveKey(digest, model, protocol, id)
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
-			if authorized == nil {
-				out.record.Reason = reason
-				publicError(out, r, 401)
+			if reason == "" && (current != route || endpoint.Execute == nil) {
+				reason = "model_unavailable"
+			}
+			if reason != "" {
+				out.deny(r, reason)
 				return turn.ErrInvalid
 			}
 			if rec != nil && route.Kind == scheduler.API {

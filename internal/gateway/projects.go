@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/Eleanor1018/NoraAPI/internal/auth"
 )
 
 type project struct {
@@ -86,25 +84,4 @@ func (g *Gateway) updateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(code)
-}
-
-// The caller holds g.mu. Only non-revoked credentials have a runtime entry.
-func (g *Gateway) authorize(digest auth.Digest) (*accessKey, string) {
-	k := g.keys[digest]
-	if k == nil {
-		return nil, "key_revoked"
-	}
-	if k.Project != "" && g.state.Projects[k.Project].Paused {
-		return nil, "project_paused"
-	}
-	return k, ""
-}
-
-func (k keyInfo) session(hint string) string {
-	if hint == "" || k.Project == "" {
-		return hint
-	}
-	// SessionHint rejects control characters. A legacy hint cannot collide
-	// with a project namespace. Empty hints must remain unserialized.
-	return k.Project + "\x00" + hint
 }

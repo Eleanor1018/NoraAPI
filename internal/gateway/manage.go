@@ -72,6 +72,7 @@ func (g *Gateway) createSeat(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		policyInput
 		Name    string `json:"name"`
 		Seat    string `json:"seat"`
 		Project string `json:"project"`
@@ -98,6 +99,9 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 			if p.Paused {
 				return nil, 409
 			}
+		}
+		if !g.applyPolicy(&key.keyInfo, input.policyInput) {
+			return nil, 400
 		}
 		s.Keys = append(s.Keys, key)
 		return func() {
