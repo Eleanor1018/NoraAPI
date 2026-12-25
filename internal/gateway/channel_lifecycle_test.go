@@ -202,3 +202,62 @@ func TestChannelBudgetIncludesTrialAndAllModels(t *testing.T) {
 		t.Fatal("incorrect channel attribution")
 	}
 }
+
+func TestStandbyChannelDoesNotReservePublishedAliases(t *testing.T) {
+	g, h := newChannelGateway(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]string{"status": "completed", "output_text": "ok"})
+	}))
+	defer up.Close()
+	payload := fmt.Sprintf(channelJSON, up.URL)
+	run := func(path, body string, want int) {
+		t.Helper()
+		if got := call(h, "POST", path, "ADMIN", body).Code; got != want {
+			t.Fatalf("%s: got %d, want %d", path, got, want)
+		}
+	}
+	run(channelsPath, payload, 201)
+	run(channelPath+"/test", trialBody, 200)
+	run(channelPath+"/enable", `{"version":2}`, 200)
+	next := channelsPath + "/second"
+	run(channelsPath, strings.NewReplacer("first", "second", "vendor", "other").Replace(payload), 201)
+	run(next+"/test", trialBody, 200)
+	run(next+"/enable", `{"version":2}`, 400)
+	if route, ok := g.backends.Resolve("s", "one"); !ok || route.Provider != "vendor" {
+		t.Fatal("trial changed live policy")
+	}
+	run(channelPath+"/disable", `{"version":3}`, 200)
+	if _, ok := g.backends.Resolve("s", "one"); ok {
+		t.Fatal("disabled alias still published")
+	}
+	run(next+"/enable", `{"version":2}`, 200)
+	raw, err := g.state.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = LoadState(strings.NewReader(config), nil, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route, ok := g.backends.Resolve("s", "two"); !ok || route.Provider != "other" {
+		t.Fatal("wrong replica after restore")
+	}
+	if g.backends.Target("s", "two", "first") != nil || g.backends.Trial("first", "two") == nil {
+		t.Fatal("disabled channel leaked or lost")
+	}
+}
+
+func TestChannelCannotEnableOverSubscription(t *testing.T) {
+	g, h := newChannelGateway(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]string{"status": "completed", "output_text": "ok"})
+	}))
+	defer up.Close()
+	payload := strings.Replace(fmt.Sprintf(channelJSON, up.URL), `"one"`, `"model"`, 1)
+	channelCall(t, h, "POST", channelsPath, payload, 201)
+	channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+	channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 400)
+	if len(g.pool.Models("s")) != 1 || g.backends.Target("s", "model", "first") != nil {
+		t.Fatal("mixed billing paths")
+	}
+}

@@ -116,7 +116,7 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 		if !owners[b.Seat] || g.used[digest] {
 			return errors.New("stored backend conflicts with deployment inventory")
 		}
-		spec, err := g.register(b.BackendConfig, b.Secret)
+		spec, err := g.register(b)
 		if err != nil {
 			return err
 		}

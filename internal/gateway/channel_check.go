@@ -37,7 +37,7 @@ func (g *Gateway) testChannel(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409)
 		return
 	}
-	target := g.backends.Target(b.Seat, in.Model, id)
+	target := g.backends.Trial(id, in.Model)
 	if target == nil {
 		g.mu.RUnlock()
 		reject(w, 400)

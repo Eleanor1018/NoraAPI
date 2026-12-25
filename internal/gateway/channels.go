@@ -208,7 +208,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		delete(s.Activated, id)
 		draft := &Gateway{backends: g.backends.Clone()}
 		draft.backends.Remove(id)
-		spec, err := draft.register(b.BackendConfig, b.Secret)
+		spec, err := draft.register(*b)
 		if err != nil || !b.validChannelState() {
 			return nil, 400
 		}

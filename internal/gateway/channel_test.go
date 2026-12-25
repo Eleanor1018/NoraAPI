@@ -86,7 +86,6 @@ func TestChannelSafeChange(t *testing.T) {
 		t.Fatal("accepted client key")
 	}
 	for _, bad := range []string{
-		strings.Replace(in, `"one"`, `"model"`, 1),
 		strings.Replace(in, `"one"`, `"two"`, 1),
 		strings.Replace(in, `"secret":`, `"pending":false,"secret":`, 1),
 		strings.Replace(in, `"secret":`, `"secret_env":"ADMIN","secret":`, 1),

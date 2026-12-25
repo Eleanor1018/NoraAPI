@@ -47,15 +47,16 @@ type Target struct {
 type Registry struct {
 	routes map[key]map[string]*Target
 	probes map[string]Probe
+	trials map[string]map[string]*Target
 }
 
 func NewRegistry() *Registry {
-	return &Registry{routes: make(map[key]map[string]*Target), probes: make(map[string]Probe)}
+	return &Registry{routes: make(map[key]map[string]*Target), probes: make(map[string]Probe), trials: make(map[string]map[string]*Target)}
 }
 
 // Clone makes a staging registry. Only publish it after the control write commits.
 func (r *Registry) Clone() *Registry {
-	return &Registry{routes: maps.Clone(r.routes), probes: maps.Clone(r.probes)}
+	return &Registry{routes: maps.Clone(r.routes), probes: maps.Clone(r.probes), trials: maps.Clone(r.trials)}
 }
 
 // Register is called on an unpublished registry.
@@ -88,7 +89,29 @@ func (r *Registry) RegisterModels(id, seat string, targets map[string]Target) er
 	return nil
 }
 
+// Stage keeps draft endpoints available only for explicit channel trials.
+// A staged alias never participates in public routing or replica selection.
+func (r *Registry) Stage(id string, targets map[string]Target) error {
+	if r.Has(id) || len(targets) == 0 {
+		return errors.New("duplicate or invalid channel")
+	}
+	trials := make(map[string]*Target, len(targets))
+	for model, target := range targets {
+		if target.Execute == nil {
+			return errors.New("invalid trial endpoint")
+		}
+		trials[model] = &target
+	}
+	r.trials[id] = trials
+	return nil
+}
+
+func (r *Registry) Trial(id, model string) *Target {
+	return r.trials[id][model]
+}
+
 func (r *Registry) Remove(id string) {
+	delete(r.trials, id)
 	delete(r.probes, id)
 	for k, targets := range r.routes {
 		if targets[id] == nil {
@@ -125,7 +148,7 @@ func (r *Registry) Target(seat, model, id string) *Target {
 
 func (r *Registry) Has(id string) bool {
 	_, ok := r.probes[id]
-	return ok
+	return ok || r.trials[id] != nil
 }
 
 func (r *Registry) Probe(id string) Probe { return r.probes[id] }
