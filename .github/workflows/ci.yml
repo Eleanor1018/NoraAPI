@@ -44,7 +44,7 @@ jobs:
           curl -fsS --retry 8 --retry-connrefused http://127.0.0.1:8181/healthz
           export NORA_DEMO_TOKEN=$(awk '/^Operator:/{print $2}' "$RUNNER_TEMP/demo.log")
           test -n "$NORA_DEMO_TOKEN"
-          BROWSER_CHANNEL=chrome npm --prefix web run test:e2e -- console.spec.ts metrics.spec.ts runner-account.spec.ts
+          BROWSER_CHANNEL=chrome npm --prefix web run test:e2e -- console.spec.ts metrics.spec.ts runner-account.spec.ts channels.spec.ts
       - name: Verify account login and server-side logout
         run: |
           export NORA_ADMIN_ACCOUNT_FILE="$RUNNER_TEMP/demo-account.json"
