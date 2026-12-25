@@ -361,8 +361,8 @@ test.describe('custom dashboard range', () => {
       await expect(page.getByText('每 2 分钟')).toBeVisible()
       const dialog = page.getByRole('dialog')
       const confirm = dialog.getByRole('button', { name: '确定' })
-      const start = dialog.getByLabel('开始时间')
-      const end = dialog.getByLabel('结束时间')
+      const start = dialog.getByLabel('开始时间', { exact: true })
+      const end = dialog.getByLabel('结束时间', { exact: true })
       const snapshot = async (name: string) => {
         expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
         if (process.env.SNAPSHOT_DIR) {
@@ -406,9 +406,78 @@ test.describe('custom dashboard range', () => {
       await page.getByRole('button', { name: '运维监控', exact: true }).click()
       await expect(page.getByText('结束前 60 秒')).toBeVisible()
       await checkRange('requests', () => page.getByRole('button', { name: '查看日志' }).click())
-      await expect(page.getByLabel('时间筛选')).toContainText('自定义')
-      await expect(page.getByLabel('开始时间')).toHaveValue('2025-02-28T22:13')
-      await expect(page.getByLabel('结束时间')).toHaveValue('2025-03-01T01:43')
+      const logPicker = page.getByRole('button', { name: '时间筛选' })
+      await expect(logPicker).toContainText('02-28 22:13 – 03-01 01:43')
+      await expect(page.locator('input[type="datetime-local"]')).toHaveCount(0)
+      await logPicker.click()
+      await expect(dialog.getByLabel('开始日期')).toContainText('2025-02-28')
+      await expect(dialog.getByLabel('结束日期')).toContainText('2025-03-01')
+      await expect(start).toHaveValue('22:13')
+      await expect(end).toHaveValue('01:43')
+    })
+
+    test(`log picker preserves other filters and supports open bounds at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 320 ? 650 : 900 })
+      // Assert the entire query so stale window or date parameters cannot go unnoticed.
+      let query: Record<string, string> | undefined
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.pathname === '/admin/api/requests' && response.ok()) query = Object.fromEntries(url.searchParams)
+      })
+      const pagination = { limit: '25', offset: '0' }
+      const filtered = { ...pagination, request_id: 'date-filter' }
+      const logPicker = page.getByRole('button', { name: '时间筛选' })
+      const dialog = page.getByRole('dialog')
+      const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+      const apply = async (params: Record<string, string>) => {
+        await button('确定').click()
+        await expect(dialog).toBeHidden()
+        await expect.poll(() => query).toEqual({ ...filtered, ...params })
+      }
+      const snapshot = async (name: string) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        if (process.env.SNAPSHOT_DIR)
+          await page.screenshot({ path: `${process.env.SNAPSHOT_DIR}/logs-${name}-${width}.png`, animations: 'disabled' })
+      }
+
+      await connect(page)
+      if (width < 768) await page.getByRole('button', { name: '切换侧栏' }).click()
+      await page.getByRole('button', { name: '使用日志', exact: true }).click()
+      await expect(logPicker).toContainText('全部时间')
+      await page.getByLabel('请求 ID 筛选').fill(filtered.request_id)
+      await expect.poll(() => query).toEqual(filtered)
+      await logPicker.click()
+      await button('近 7 天').click()
+      await apply({ window: '7d' })
+      await logPicker.click()
+      await button('全部时间').click()
+      await button('取消').click()
+      await expect(logPicker).toContainText('近 7 天')
+
+      await logPicker.click()
+      await dialog.getByLabel('选择年份').selectOption('2025')
+      await dialog.getByLabel('选择月份').selectOption('2')
+      await dialog.locator('[data-day="2025-03-10"] button').click()
+      await dialog.locator('[data-day="2025-03-12"] button').click()
+      await dialog.getByLabel('开始时间', { exact: true }).fill('09:13')
+      await dialog.getByLabel('结束时间', { exact: true }).fill('10:45')
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+      await snapshot('picker')
+      const since = '2025-03-10T01:13:00.000Z'
+      const until = '2025-03-12T02:45:00.000Z'
+      await apply({ since, until })
+      await snapshot('range')
+
+      await logPicker.click()
+      await button(width === 320 ? '清除开始时间' : '清除结束时间').click()
+      await apply(width === 320 ? { until } : { since })
+      await logPicker.click()
+      await button('全部时间').click()
+      await apply({})
+      await expect(logPicker).toContainText('全部时间')
+      await page.getByRole('button', { name: '重置' }).click()
+      await expect.poll(() => query).toEqual(pagination)
+      await expect(page.getByLabel('请求 ID 筛选')).toHaveValue('')
     })
   }
 })
