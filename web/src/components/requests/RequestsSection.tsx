@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertCircle, RefreshCw } from 'lucide-react'
+import { AlertCircle, RefreshCw, X } from 'lucide-react'
 import { RequestCards } from '@/components/requests/RequestCards'
 import { RequestDetailSheet } from '@/components/requests/RequestDetailSheet'
 import {
@@ -11,13 +11,13 @@ import { RequestModelSummary } from '@/components/requests/RequestModelSummary'
 import { RequestPagination } from '@/components/requests/RequestPagination'
 import { RequestStats } from '@/components/requests/RequestStats'
 import { RequestTable } from '@/components/requests/RequestTable'
+import { TimeRangePicker } from '@/components/TimeRangePicker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { GatewayConsoleState } from '@/hooks/useGatewayConsole'
 import { useSyncedQuery } from '@/hooks/useSyncedQuery'
 import type { GatewayStatus } from '@/lib/api'
 import { formatCount } from '@/lib/format'
-import type { MetricsWindow } from '@/lib/time-range'
 import {
   EMPTY_REQUEST_FILTERS,
   hasRequestFilters,
@@ -26,10 +26,11 @@ import {
   type RequestRecord,
   type RequestView,
 } from '@/lib/requests'
+import type { LogRange } from '@/lib/time-range'
 import { cn } from '@/lib/utils'
 
 interface RequestsSectionProps {
-  initialRange: MetricsWindow | 'all'
+  initialRange: LogRange
   status: GatewayStatus
   syncedAt: Date | null
   queryRequests: GatewayConsoleState['queryRequests']
@@ -78,13 +79,11 @@ function buildFilterOptions(
 
 export function RequestsSection({ initialRange, status, syncedAt, queryRequests }: RequestsSectionProps) {
   const [view, setView] = useState<RequestView>({
-    filters: {
-      ...EMPTY_REQUEST_FILTERS,
-      ...(typeof initialRange === 'string' ? { range: initialRange } : { range: 'custom', ...initialRange }),
-    },
+    filters: { ...EMPTY_REQUEST_FILTERS, range: initialRange },
     page: 0,
     pageSize: 25,
   })
+  const [resetCount, setResetCount] = useState(0)
   const [panel, setPanel] = useState<Panel>('records')
   const [inspected, setInspected] = useState<RequestRecord | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
@@ -117,12 +116,13 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
     setDetailOpen(true)
   }
 
-  const emptyLabel = hasRequestFilters(filters) ? '无匹配结果' : '暂无请求记录'
+  const filtered = hasRequestFilters(filters)
+  const emptyLabel = filtered ? '无匹配结果' : '暂无请求记录'
 
   return (
     <section aria-label="使用日志" className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-semibold tracking-tight">使用日志</h2>
+        <TimeRangePicker logs value={filters.range} onChange={(range) => patchFilters({ range })} />
         {data ? (
           <span className="text-xs text-muted-foreground tabular-nums">
             {formatCount(data.total)} 条 · 容量 {formatCount(data.capacity)}
@@ -136,13 +136,27 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
             丢弃 {formatCount(data.dropped)}
           </Badge>
         ) : null}
+        {filtered && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-8 px-2 text-xs text-muted-foreground"
+            onClick={() => {
+              setResetCount((n) => n + 1)
+              patchFilters(EMPTY_REQUEST_FILTERS)
+            }}
+          >
+            <X className="size-3.5" aria-hidden />
+            重置
+          </Button>
+        )}
       </div>
 
       <RequestFilterBar
+        key={resetCount}
         filters={filters}
         options={filterOptions}
         onChange={patchFilters}
-        onReset={() => patchFilters(EMPTY_REQUEST_FILTERS)}
       />
 
       {error ? (

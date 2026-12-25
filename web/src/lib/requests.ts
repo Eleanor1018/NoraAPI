@@ -6,6 +6,7 @@ import {
   toStringOrEmpty,
   type ApiProtocol,
 } from '@/lib/api'
+import { timeParams, type LogRange } from '@/lib/time-range'
 
 export type RequestOutcome = 'completed' | 'failed' | 'incomplete' | 'cancelled' | 'rejected'
 
@@ -71,8 +72,6 @@ export interface RequestPage {
   dropped: number
 }
 
-export type RequestTimeRange = 'all' | '15m' | '1h' | '24h' | '7d' | 'custom'
-
 export interface RequestFilters {
   seat: string
   model: string
@@ -81,9 +80,7 @@ export interface RequestFilters {
   outcome: '' | RequestOutcome
   requestId: string
   keyId: string
-  range: RequestTimeRange
-  since: string
-  until: string
+  range: LogRange
 }
 
 export interface RequestView {
@@ -101,26 +98,17 @@ export const EMPTY_REQUEST_FILTERS: RequestFilters = {
   requestId: '',
   keyId: '',
   range: 'all',
-  since: '',
-  until: '',
 }
 
 export function hasRequestFilters(filters: RequestFilters): boolean {
-  const { range, since, until, ...fields } = filters
-  if (range === 'custom' ? Boolean(since || until) : range !== 'all') return true
-  return Object.values(fields).some(Boolean)
-}
-
-function localTimeToRfc3339(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
+  const { range, ...fields } = filters
+  return range !== 'all' || Object.values(fields).some(Boolean)
 }
 
 function buildRequestParams({ filters, page, pageSize }: RequestView): URLSearchParams {
-  const params = new URLSearchParams({
-    limit: String(pageSize),
-    offset: String(page * pageSize),
-  })
+  const params = timeParams(filters.range)
+  params.set('limit', String(pageSize))
+  params.set('offset', String(page * pageSize))
   const optional = {
     seat: filters.seat,
     model: filters.model,
@@ -129,9 +117,6 @@ function buildRequestParams({ filters, page, pageSize }: RequestView): URLSearch
     outcome: filters.outcome,
     request_id: filters.requestId,
     key_id: filters.keyId,
-    window: filters.range === 'all' || filters.range === 'custom' ? '' : filters.range,
-    since: filters.range === 'custom' ? localTimeToRfc3339(filters.since) : '',
-    until: filters.range === 'custom' ? localTimeToRfc3339(filters.until) : '',
   }
   for (const [name, value] of Object.entries(optional)) {
     if (value) params.set(name, value)
