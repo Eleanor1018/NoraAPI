@@ -132,6 +132,12 @@ func (g *Gateway) revokeKey(w http.ResponseWriter, r *http.Request) {
 			}
 			s.Keys[i].Revoked = true
 			return func() {
+				if live := g.keys[k.Digest]; live != nil && live.active > 0 {
+					if g.revokedLeases == nil {
+						g.revokedLeases = make(map[string]*keyBudget)
+					}
+					g.revokedLeases[k.ID] = live.keyBudget
+				}
 				delete(g.keys, k.Digest)
 			}, 204
 		}

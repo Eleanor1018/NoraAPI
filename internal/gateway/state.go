@@ -64,6 +64,9 @@ type control struct {
 	db     *store.Store
 	state  overlay
 	used   map[auth.Digest]bool
+
+	// Status only. Revocation removes the credential from g.keys immediately.
+	revokedLeases map[string]*keyBudget
 }
 
 func (s overlay) clone() overlay {
@@ -212,6 +215,8 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 		info := keyStatus{keyInfo: k.keyInfo, Expired: k.expired(now)}
 		if live := g.keys[k.Digest]; live != nil {
 			info.Active = live.active
+		} else if budget := g.revokedLeases[k.ID]; budget != nil {
+			info.Active = budget.active
 		}
 		keys = append(keys, info)
 	}

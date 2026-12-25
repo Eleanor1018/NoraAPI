@@ -225,6 +225,9 @@ func (g *Gateway) dispatchTarget(a admission, digest auth.Digest, model, protoco
 func (g *Gateway) releaseKey(k *accessKey) {
 	g.mu.Lock()
 	k.active--
+	if k.active == 0 {
+		delete(g.revokedLeases, k.ID)
+	}
 	g.mu.Unlock()
 }
 
