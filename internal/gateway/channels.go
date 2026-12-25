@@ -193,7 +193,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		} else if b.revision() != version {
 			return nil, 409
 		}
-		old := b.Secret
+		old, oldURL := b.Secret, b.BaseURL
 		if code := mutate(b); code != 0 {
 			return nil, code
 		}
@@ -222,6 +222,8 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 			g.used[digest] = true
 			if creating {
 				g.pool.Extend(nil, []scheduler.Worker{spec})
+			} else if old != b.Secret || oldURL != b.BaseURL {
+				g.pool.RotateAPI(spec)
 			} else {
 				g.pool.ReplaceAPI(spec)
 			}

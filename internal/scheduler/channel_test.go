@@ -71,3 +71,32 @@ func TestManagedChannelRetainsDrainAndCounters(t *testing.T) {
 		t.Fatal("withdrawal dropped cumulative request counts")
 	}
 }
+
+func TestRotateAPIKeepsLocalBudget(t *testing.T) {
+	spec := Worker{ID: "paid", Kind: API, Seat: "a", Model: "m", Version: 1, Capacity: 1, RPM: 1}
+	p := New([]Seat{{ID: "a", Capacity: 1}}, []Worker{spec}, 0, time.Second)
+	if err := p.Run(t.Context(), "a", "m", "", accept); err != nil {
+		t.Fatal(err)
+	}
+	w := p.workers[spec.ID]
+	now := time.Now()
+	for range 4 {
+		w.recordAPI(turn.ErrUnavailable, now)
+	}
+	w.recordAPI(&turn.RateLimit{After: time.Minute}, now)
+
+	spec.Version++
+	spec.Model = "other"
+	p.ReplaceAPI(spec)
+	if !now.Before(w.unavailableUntil) || !now.Before(w.limitedUntil) || w.consecutive != 1 {
+		t.Fatal("model edit cleared upstream health")
+	}
+	spec.Version++
+	p.RotateAPI(spec)
+	if !w.unavailableUntil.IsZero() || !w.limitedUntil.IsZero() || w.consecutive != 0 {
+		t.Fatal("replacement inherited upstream health")
+	}
+	if p.Run(t.Context(), "a", "other", "", accept) != turn.ErrBusy {
+		t.Fatal("rotation refilled the local RPM budget")
+	}
+}

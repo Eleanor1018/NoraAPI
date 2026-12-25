@@ -177,3 +177,44 @@ func testChannelCheckEditRace(t *testing.T, upstreamStatus int) {
 	}
 	channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "2", 1), 200)
 }
+
+func TestChannelCheckCooldownTracksConnection(t *testing.T) {
+	for _, change := range []string{"credential", "endpoint"} {
+		t.Run(change, func(t *testing.T) {
+			_, h := newChannelGateway(t)
+			var hits atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) == 1 {
+					w.Header().Set("Retry-After", "60")
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				respond(w, 200, map[string]string{"status": "completed"})
+			})
+			up := httptest.NewServer(handler)
+			defer up.Close()
+			in := fmt.Sprintf(channelJSON, up.URL)
+			channelCall(t, h, "POST", channelsPath, in, 201)
+			channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
+
+			// A model edit must not clear the vendor's cooldown.
+			edit := strings.NewReplacer(`"secret":"private-vendor-key"`, `"version":2`, "org/m2", "org/m3").Replace(in)
+			channelCall(t, h, "PUT", channelPath, edit, 200)
+			channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "3", 1), 429)
+
+			rotate := strings.Replace(edit, `"version":2`, `"version":3,"secret":"private-vendor-key"`, 1)
+			if change == "credential" {
+				rotate = strings.Replace(rotate, "private-vendor-key", "private-rotated", 1)
+			} else {
+				other := httptest.NewServer(handler)
+				defer other.Close()
+				rotate = strings.Replace(rotate, up.URL, other.URL, 1)
+			}
+			channelCall(t, h, "PUT", channelPath, rotate, 200)
+			v := channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "4", 1), 200)
+			if v.State != "verified" || hits.Load() != 2 {
+				t.Fatal("stale cooldown or unexpected upstream call")
+			}
+		})
+	}
+}
