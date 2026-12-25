@@ -3,6 +3,7 @@ package gateway
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
@@ -193,7 +194,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		} else if b.revision() != version {
 			return nil, 409
 		}
-		old := b.Secret
+		old, oldURL := b.Secret, b.BaseURL
 		if code := mutate(b); code != 0 {
 			return nil, code
 		}
@@ -231,7 +232,8 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 			if creating {
 				g.pool.Extend(nil, []scheduler.Worker{spec})
 			} else {
-				g.pool.ReplaceAPI(spec)
+				newConnection := old != b.Secret || strings.TrimSuffix(oldURL, "/") != strings.TrimSuffix(b.BaseURL, "/")
+				g.pool.ReplaceAPI(spec, newConnection)
 			}
 		}, status
 	})

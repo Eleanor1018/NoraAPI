@@ -23,13 +23,13 @@ func TestSharedAPI(t *testing.T) {
 		}
 		spec.Pending = true
 		spec.Version++
-		p.ReplaceAPI(spec)
+		p.ReplaceAPI(spec, false)
 		if run("x", accept) != turn.ErrModel || len(p.Models("a")) != 0 {
 			t.Fatal("withdrawal left a route")
 		}
 		spec.Pending = false
 		spec.Models, spec.Model = []string{"y", "z"}, "y"
-		p.ReplaceAPI(spec)
+		p.ReplaceAPI(spec, false)
 		if run("z", accept) != turn.ErrBusy {
 			t.Fatal("replaced in-flight lease")
 		}
@@ -38,11 +38,11 @@ func TestSharedAPI(t *testing.T) {
 		t.Fatal("failed to replace models or release old lease", err)
 	}
 	spec.RPM = 1
-	p.ReplaceAPI(spec)
+	p.ReplaceAPI(spec, false)
 	if run("z", accept) != nil {
 		t.Fatal("no initial rate token")
 	}
-	p.ReplaceAPI(spec)
+	p.ReplaceAPI(spec, false)
 	if run("y", accept) != turn.ErrBusy {
 		t.Fatal("rate limit multiplied by models or reset on replacement")
 	}
@@ -56,7 +56,7 @@ func TestManagedChannelRetainsDrainAndCounters(t *testing.T) {
 	}
 	spec.Version++
 	spec.Pending = false
-	p.ReplaceAPI(spec)
+	p.ReplaceAPI(spec, false)
 	if p.Run(t.Context(), "a", "m", "", accept) != turn.ErrUnavailable {
 		t.Fatal("re-enabled a drained channel")
 	}
@@ -66,8 +66,28 @@ func TestManagedChannelRetainsDrainAndCounters(t *testing.T) {
 	}
 	spec.Pending = true
 	spec.Version++
-	p.ReplaceAPI(spec)
+	p.ReplaceAPI(spec, false)
 	if p.Status().Completed != 1 {
 		t.Fatal("withdrawal dropped cumulative request counts")
+	}
+}
+
+func TestReplaceAPIClearsOnlyOldConnectionHealth(t *testing.T) {
+	spec := Worker{ID: "c", Kind: API, Seat: "a", Model: "x", Capacity: 1}
+	p := New([]Seat{{ID: "a", Capacity: 1}}, []Worker{spec}, 0, time.Second)
+	w := p.workers[spec.ID]
+	now := time.Now()
+	w.recordAPI(nil, now)
+	for range 4 {
+		w.recordAPI(turn.ErrUnavailable, now)
+	}
+	p.ReplaceAPI(spec, false)
+	if w.LastSeen == nil || w.consecutive != 1 || w.unavailableUntil.IsZero() {
+		t.Fatal("model edit lost connection health")
+	}
+	p.ReplaceAPI(spec, true)
+	if w.LastSeen != nil || w.consecutive != 0 || !w.unavailableUntil.IsZero() ||
+		p.Run(t.Context(), "a", "x", "", accept) != nil {
+		t.Fatal("replacement inherited original connection health")
 	}
 }

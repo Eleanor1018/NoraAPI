@@ -218,3 +218,52 @@ func TestChannelChatTrialTokenLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelTrialCooldownFollowsConnection(t *testing.T) {
+	for _, change := range []string{"secret", "url", "mapping", "trailing-slash", "secret-with-rpm"} {
+		t.Run(change, func(t *testing.T) {
+			_, h := newChannelGateway(t)
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					w.Header().Set("Retry-After", "3600")
+					w.WriteHeader(429)
+					return
+				}
+				respond(w, 200, map[string]string{"status": "completed"})
+			}))
+			defer up.Close()
+			in := fmt.Sprintf(channelJSON, up.URL)
+			if change == "secret-with-rpm" {
+				in = strings.Replace(in, `"rpm":0`, `"rpm":1`, 1)
+			}
+			channelCall(t, h, "POST", channelsPath, in, 201)
+			if v := channelCall(t, h, "POST", channelPath+"/test", trialBody, 200); v.State != "failed" {
+				t.Fatal("expected a rate-limited trial")
+			}
+			edit := strings.Replace(in, "{", `{"version":2,`, 1)
+			switch change {
+			case "secret", "secret-with-rpm":
+				edit = strings.Replace(edit, "private-vendor-key", "private-rotated", 1)
+			case "url":
+				edit = strings.Replace(edit, "/v1", "/other/v1", 1)
+			case "mapping":
+				edit = strings.Replace(edit, "org/m1", "org/new", 1)
+			case "trailing-slash":
+				edit = strings.Replace(edit, "/v1", "/v1/", 1)
+			}
+			channelCall(t, h, "PUT", channelPath, edit, 200)
+			next := strings.Replace(trialBody, "1", "3", 1)
+			if change == "secret" || change == "url" {
+				if v := channelCall(t, h, "POST", channelPath+"/test", next, 200); v.State != "verified" || calls.Load() != 2 {
+					t.Fatal("replacement did not reach upstream")
+				}
+			} else {
+				channelCall(t, h, "POST", channelPath+"/test", next, 429)
+				if calls.Load() != 1 {
+					t.Fatal("edit reset the channel budget or unchanged vendor cooldown")
+				}
+			}
+		})
+	}
+}

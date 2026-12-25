@@ -20,11 +20,17 @@ func (w *Worker) models() []string {
 // ReplaceAPI changes a validated connection in place. Old leases still own
 // their slots, including when capacity shrinks. Neither a model edit nor a
 // disable/enable cycle refills the connection's token bucket.
-func (p *Pool) ReplaceAPI(spec Worker) {
+func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
 	p.removeAPIRoutes(w)
+	if newConnection {
+		// Vendor feedback belongs to the old endpoint and credential. Local
+		// limits, active leases, drain state and request counters belong to the ID.
+		w.limitedUntil, w.unavailableUntil = time.Time{}, time.Time{}
+		w.consecutive, w.LastSeen = 0, nil
+	}
 	p.configureAPI(w, spec)
 	if !w.Pending {
 		p.addRoute(w)
