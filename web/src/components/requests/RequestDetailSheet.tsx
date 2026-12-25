@@ -22,6 +22,7 @@ interface RequestDetailSheetProps {
   open: boolean
   record: RequestRecord | null
   keyNames: ReadonlyMap<string, string>
+  projectName?: string
   onClose: () => void
 }
 
@@ -30,8 +31,10 @@ type DetailGroup = { title: string; rows: Array<[label: string, value: string]> 
 function buildDetailGroups(
   record: RequestRecord,
   keyNames: ReadonlyMap<string, string>,
+  projectName?: string,
 ): DetailGroup[] {
   const keyRows: DetailGroup['rows'] = [['密钥', formatRequestKey(record.key_id, keyNames)]]
+  if (projectName) keyRows.unshift(['项目', projectName])
   if (record.key_id && keyNames.get(record.key_id)) keyRows.push(['密钥 ID', record.key_id])
 
   return [
@@ -84,7 +87,7 @@ function buildDetailGroups(
   ]
 }
 
-export function RequestDetailSheet({ open, record, keyNames, onClose }: RequestDetailSheetProps) {
+export function RequestDetailSheet({ open, record, keyNames, projectName, onClose }: RequestDetailSheetProps) {
   return (
     <Sheet
       open={open}
@@ -108,7 +111,7 @@ export function RequestDetailSheet({ open, record, keyNames, onClose }: RequestD
               <RequestOutcomeBadge outcome={record.outcome} />
             </div>
 
-            {buildDetailGroups(record, keyNames).map((group) => (
+            {buildDetailGroups(record, keyNames, projectName).map((group) => (
               <section key={group.title} className="space-y-1">
                 <h3 className="text-xs font-medium text-muted-foreground">{group.title}</h3>
                 <dl className="divide-y text-sm">

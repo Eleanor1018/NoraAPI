@@ -57,6 +57,7 @@ function buildFilterOptions(
   filters: RequestFilters,
 ): RequestFilterOptions {
   const items = data?.items ?? []
+  const projects = new Map(status.projects.map(p => [p.id, p.name]))
   return {
     seats: toOptions([
       ...status.seats.map((seat) => seat.id),
@@ -73,7 +74,10 @@ function buildFilterOptions(
       ...items.map((item) => item.backend),
       filters.backend,
     ]),
-    keys: status.keys.map((key) => ({ value: key.id, label: key.name || key.id })),
+    keys: status.keys.map(key => ({
+      value: key.id,
+      label: [key.name || key.id, projects.get(key.project)].filter(Boolean).join(' · '),
+    })),
   }
 }
 
@@ -116,6 +120,7 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
     setDetailOpen(true)
   }
 
+  const projectId = status.keys.find(k => k.id === inspected?.key_id)?.project
   const filtered = hasRequestFilters(filters)
   const emptyLabel = filtered ? '无匹配结果' : '暂无请求记录'
 
@@ -258,6 +263,7 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
       <RequestDetailSheet
         open={detailOpen}
         record={inspected}
+        projectName={status.projects.find(p => p.id === projectId)?.name}
         keyNames={keyNames}
         onClose={() => setDetailOpen(false)}
       />
