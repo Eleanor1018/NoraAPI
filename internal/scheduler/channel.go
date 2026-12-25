@@ -21,6 +21,16 @@ func (w *Worker) models() []string {
 // their slots, including when capacity shrinks. Neither a model edit nor a
 // disable/enable cycle refills the connection's token bucket.
 func (p *Pool) ReplaceAPI(spec Worker) {
+	p.replaceAPI(spec, false)
+}
+
+// RotateAPI forgets vendor backpressure on credential or endpoint changes.
+// The channel still owns its local RPM bucket and outstanding leases.
+func (p *Pool) RotateAPI(spec Worker) {
+	p.replaceAPI(spec, true)
+}
+
+func (p *Pool) replaceAPI(spec Worker, rotated bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
@@ -34,6 +44,10 @@ func (p *Pool) ReplaceAPI(spec Worker) {
 				p.routes[r] = peers
 			}
 		}
+	}
+	if rotated {
+		w.limitedUntil, w.unavailableUntil = time.Time{}, time.Time{}
+		w.consecutive = 0
 	}
 	p.configureAPI(w, spec)
 	if !w.Pending {
