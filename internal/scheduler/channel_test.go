@@ -1,0 +1,49 @@
+package scheduler
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func TestSharedAPI(t *testing.T) {
+	spec := Worker{ID: "c", Kind: API, Seat: "a", Model: "x", Models: []string{"x", "y"}, Capacity: 1}
+	p := New([]Seat{{ID: "a", Capacity: 4}}, []Worker{spec}, 0, time.Second)
+	run := func(model string, f func(string) error) error {
+		return p.Run(t.Context(), "a", model, "", f)
+	}
+	if !slices.Equal(p.Models("a"), spec.Models) || len(p.Status().Workers) != 1 {
+		t.Fatal("expected two names for one worker")
+	}
+	if err := run("x", func(string) error {
+		if run("y", accept) != turn.ErrBusy {
+			t.Fatal("capacity multiplied by model count")
+		}
+		spec.Pending = true
+		spec.Version++
+		p.ReplaceAPI(spec)
+		if run("x", accept) != turn.ErrModel || len(p.Models("a")) != 0 {
+			t.Fatal("withdrawal left a route")
+		}
+		spec.Pending = false
+		spec.Models, spec.Model = []string{"y", "z"}, "y"
+		p.ReplaceAPI(spec)
+		if run("z", accept) != turn.ErrBusy {
+			t.Fatal("replaced in-flight lease")
+		}
+		return nil
+	}); err != nil || run("z", accept) != nil || run("x", accept) != turn.ErrModel {
+		t.Fatal("failed to replace models or release old lease", err)
+	}
+	spec.RPM = 1
+	p.ReplaceAPI(spec)
+	if run("z", accept) != nil {
+		t.Fatal("no initial rate token")
+	}
+	p.ReplaceAPI(spec)
+	if run("y", accept) != turn.ErrBusy {
+		t.Fatal("rate limit multiplied by models or reset on replacement")
+	}
+}
