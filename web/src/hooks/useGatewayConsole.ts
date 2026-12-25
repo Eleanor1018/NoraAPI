@@ -14,6 +14,10 @@ import {
   resumeSeat,
   revokeApiKey as revokeApiKeyRequest,
   setWorkerDrain,
+  saveProject as saveProjectRequest,
+  updateKeyPolicy as updateKeyPolicyRequest,
+  type KeyPolicyInput,
+  type ProjectInput,
   type CreateBackendInput,
   type CreateKeyInput,
   type CreateSeatInput,
@@ -44,6 +48,8 @@ export interface GatewayConsoleState {
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
   createSeat: (input: CreateSeatInput) => Promise<void>
+  saveProject: (input: ProjectInput) => Promise<void>
+  updateKeyPolicy: (id: string, input: KeyPolicyInput) => Promise<void>
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
   revokeKey: (id: string) => Promise<void>
   createBackend: (input: CreateBackendInput) => Promise<{ id: string }>
@@ -280,6 +286,17 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const saveProject = useCallback(
+    (input: ProjectInput) => change((key, signal) => saveProjectRequest(key, input, signal)),
+    [change],
+  )
+
+  const updateKeyPolicy = useCallback(
+    (id: string, input: KeyPolicyInput) =>
+      change((key, signal) => updateKeyPolicyRequest(key, id, input, signal)),
+    [change],
+  )
+
   const createKey = useCallback(
     (input: CreateKeyInput) => change((key, signal) => createApiKeyRequest(key, input, signal)),
     [change],
@@ -352,6 +369,8 @@ export function useGatewayConsole(): GatewayConsoleState {
     updateWorkerDrain,
     activateWorker,
     createSeat,
+    saveProject,
+    updateKeyPolicy,
     createKey,
     revokeKey,
     createBackend,

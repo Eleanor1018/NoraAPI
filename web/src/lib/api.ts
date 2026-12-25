@@ -43,7 +43,33 @@ export interface SeatStatus {
   active: number
 }
 
+export interface ProjectStatus {
+  id: string
+  name: string
+  seat: string
+  paused: boolean
+}
+
+export type ProjectInput =
+  | { seat: string; name: string }
+  | { id: string; name?: string; paused?: boolean }
+
+export interface KeyPolicyInput {
+  models?: string[]
+  all_models?: boolean
+  expires_at?: string
+  max_concurrency?: number
+  rpm?: number
+}
+
 export interface ApiKeyStatus {
+  project: string
+  models: string[] | null
+  expires_at: string
+  expired: boolean
+  active: number
+  max_concurrency: number
+  rpm: number
   id: string
   name: string
   seat: string
@@ -65,6 +91,7 @@ export interface GatewayStatus {
   failed: number
   uptime_seconds: number
   seats: SeatStatus[]
+  projects: ProjectStatus[]
   keys: ApiKeyStatus[]
 }
 
@@ -73,7 +100,8 @@ export interface CreateSeatInput {
   capacity: number
 }
 
-export interface CreateKeyInput {
+export interface CreateKeyInput extends KeyPolicyInput {
+  project?: string
   name: string
   seat: string
 }
@@ -246,6 +274,14 @@ function parseSeat(raw: unknown): SeatStatus | null {
   }
 }
 
+function parseProject(raw: unknown): ProjectStatus | null {
+  if (!isRecord(raw)) return null
+  const id = toStringOrEmpty(raw.id)
+  const seat = toStringOrEmpty(raw.seat)
+  const name = toStringOrEmpty(raw.name)
+  return id && seat && name ? { id, seat, name, paused: raw.paused === true } : null
+}
+
 function parseApiKey(raw: unknown): ApiKeyStatus | null {
   if (!isRecord(raw)) return null
   const id = toStringOrEmpty(raw.id).trim()
@@ -257,6 +293,14 @@ function parseApiKey(raw: unknown): ApiKeyStatus | null {
     seat: toStringOrEmpty(raw.seat).trim(),
     created_at: toStringOrEmpty(raw.created_at).trim(),
     revoked: raw.revoked === true,
+    project: toStringOrEmpty(raw.project),
+    models: raw.models == null ? null : Array.isArray(raw.models)
+      ? raw.models.filter((m): m is string => typeof m === 'string') : [],
+    expires_at: toStringOrEmpty(raw.expires_at),
+    expired: raw.expired === true,
+    active: toNonNegativeInt(raw.active),
+    max_concurrency: toNonNegativeInt(raw.max_concurrency),
+    rpm: toNonNegativeInt(raw.rpm),
   }
 }
 
@@ -279,6 +323,7 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
   const workersRaw = Array.isArray(raw.workers) ? raw.workers : []
   const pendingRaw = Array.isArray(raw.pending) ? raw.pending : []
   const seatsRaw = Array.isArray(raw.seats) ? raw.seats : []
+  const projectsRaw = Array.isArray(raw.projects) ? raw.projects : []
   const keysRaw = Array.isArray(raw.keys) ? raw.keys : []
 
   const workers = workersRaw.map(parseWorker).filter((item): item is WorkerStatus => item !== null)
@@ -296,6 +341,7 @@ function parseGatewayStatus(raw: unknown): GatewayStatus {
     failed: toNonNegativeInt(raw.failed),
     uptime_seconds: toNonNegativeInt(raw.uptime_seconds),
     seats,
+    projects: projectsRaw.map(parseProject).filter((p): p is ProjectStatus => p !== null),
     keys,
   }
 }
@@ -512,13 +558,28 @@ export function createSeat(
   return adminRequest(token, '/admin/api/seats', { method: 'POST', body, signal }, discardBody)
 }
 
+export function saveProject(token: string, input: ProjectInput, signal: AbortSignal): Promise<void> {
+  if ('id' in input) {
+    const { id, ...body } = input
+    const url = `/admin/api/projects/${encodeURIComponent(id)}`
+    return adminRequest(token, url, { method: 'PUT', body, signal }, discardBody)
+  }
+  return adminRequest(token, '/admin/api/projects', { method: 'POST', body: input, signal }, discardBody)
+}
+
+export function updateKeyPolicy(
+  token: string, id: string, input: KeyPolicyInput, signal: AbortSignal,
+): Promise<void> {
+  const url = `/admin/api/keys/${encodeURIComponent(id)}`
+  return adminRequest(token, url, { method: 'PUT', body: input, signal }, discardBody)
+}
+
 export function createApiKey(
   token: string,
   input: CreateKeyInput,
   signal?: AbortSignal,
 ): Promise<IssuedApiKey> {
-  const body = { name: input.name, seat: input.seat }
-  return adminRequest(token, '/admin/api/keys', { method: 'POST', body, signal }, async (response) => {
+  return adminRequest(token, '/admin/api/keys', { method: 'POST', body: input, signal }, async (response) => {
     const data: unknown = await response.json()
     const meta = parseApiKey(data)
     const rawKey = isRecord(data) ? toStringOrEmpty(data.key).trim() : ''
