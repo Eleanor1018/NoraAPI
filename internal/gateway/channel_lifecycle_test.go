@@ -81,11 +81,15 @@ func TestChannelWithdrawDuringStream(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
+			var result channelView
 			if action == "disable" {
-				channelCall(t, h, "POST", channelPath+"/disable", `{"version":3}`, 200)
+				result = channelCall(t, h, "POST", channelPath+"/disable", `{"version":3}`, 200)
 			} else {
 				updated := strings.NewReplacer(`"secret":"private-vendor-key"`, `"version":3,"secret":"private-rotated"`, "org/m2", "org/replaced").Replace(payload)
-				channelCall(t, h, "PUT", channelPath, updated, 200)
+				result = channelCall(t, h, "PUT", channelPath, updated, 200)
+			}
+			if result.Active != 1 {
+				t.Errorf("change response lost active stream: %d", result.Active)
 			}
 			select {
 			case code := <-queued:

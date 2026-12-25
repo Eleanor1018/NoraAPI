@@ -19,8 +19,8 @@ func (w *Worker) models() []string {
 
 // ReplaceAPI changes a validated connection in place. Old leases still own
 // their slots, including when capacity shrinks. Neither a model edit nor a
-// disable/enable cycle refills the connection's token bucket.
-func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) {
+// disable/enable cycle refills the connection's token bucket. Returns active leases.
+func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
@@ -36,17 +36,18 @@ func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) {
 		p.addRoute(w)
 	}
 	p.dispatch()
+	return w.Active
 }
 
 // SetAPIState preserves the binding and its budget across verification and
-// activation. The management version still invalidates stale trial results.
-func (p *Pool) SetAPIState(id string, version uint64, pending bool) {
+// activation. The management version still invalidates stale trial results. Returns active leases.
+func (p *Pool) SetAPIState(id string, version uint64, pending bool) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
 	w.Version = version
 	if w.Pending == pending {
-		return
+		return w.Active
 	}
 	if pending {
 		p.removeAPIRoutes(w)
@@ -55,6 +56,7 @@ func (p *Pool) SetAPIState(id string, version uint64, pending bool) {
 	}
 	w.Pending = pending
 	p.dispatch()
+	return w.Active
 }
 
 func (p *Pool) removeAPIRoutes(w *Worker) {

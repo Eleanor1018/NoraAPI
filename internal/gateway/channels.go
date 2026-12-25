@@ -207,7 +207,13 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 		// A trial or state transition changes no connection settings. Keep
 		// the exact target held by callers waiting on a compatible replica.
 		if !creating && r.Method == http.MethodPost {
-			return func() { g.pool.SetAPIState(id, b.Version, b.Pending) }, status
+			return func() {
+				view.Active = g.pool.SetAPIState(id, b.Version, b.Pending)
+				// A completed trial holds its own slot until this handler exits.
+				if b.Pending && b.Check != nil {
+					view.Active--
+				}
+			}, status
 		}
 		if g.clients[b.Seat] == nil {
 			return nil, 404
@@ -233,7 +239,7 @@ func (g *Gateway) mutateChannel(w http.ResponseWriter, r *http.Request, id strin
 				g.pool.Extend(nil, []scheduler.Worker{spec})
 			} else {
 				newConnection := old != b.Secret || strings.TrimSuffix(oldURL, "/") != strings.TrimSuffix(b.BaseURL, "/")
-				g.pool.ReplaceAPI(spec, newConnection)
+				view.Active = g.pool.ReplaceAPI(spec, newConnection)
 			}
 		}, status
 	})

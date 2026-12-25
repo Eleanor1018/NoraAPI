@@ -50,7 +50,7 @@ func TestChannelExplicitCheck(t *testing.T) {
 				t.Fatal("implicit inference")
 			}
 			v := channelCall(t, h, "POST", channelPath+"/test", trialBody, 200)
-			if v.State != "verified" || v.Version != 2 || v.Check == nil || !v.Check.Passed || v.Check.Model != "two" || hits.Load() != 1 || len(g.pool.Models("s")) != 1 {
+			if v.Active != 0 || v.State != "verified" || v.Version != 2 || v.Check == nil || !v.Check.Passed || v.Check.Model != "two" || hits.Load() != 1 || len(g.pool.Models("s")) != 1 {
 				t.Fatal("missing test result or premature activation")
 			}
 			channelCall(t, h, "POST", channelPath+"/enable", `{"version":1}`, 409)
@@ -168,8 +168,11 @@ func testChannelCheckEditRace(t *testing.T, upstreamStatus int) {
 	}
 	channelCall(t, h, "POST", channelPath+"/test", trialBody, 429)
 	update := strings.Replace(in, `"secret":"private-vendor-key"`, `"version":1,"secret":"private-rotated"`, 1)
-	channelCall(t, h, "PUT", channelPath, update, 200)
+	edit := channelCall(t, h, "PUT", channelPath, update, 200)
 	close(finish)
+	if edit.Active != 1 {
+		t.Error("edit response lost trial in flight")
+	}
 	if <-code != 409 {
 		t.Fatal("stale verification accepted")
 	}
