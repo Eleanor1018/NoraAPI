@@ -43,6 +43,9 @@ func TestChannelExplicitCheck(t *testing.T) {
 				channelCall(t, h, "POST", channelPath+"/test", bad, 400)
 			}
 			channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "2", 1), 409)
+			if tc.protocol != "chat_completions" {
+				channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "{", `{"token_limit_field":"max_tokens",`, 1), 400)
+			}
 			if hits.Load() != 0 {
 				t.Fatal("implicit inference")
 			}
@@ -176,4 +179,42 @@ func testChannelCheckEditRace(t *testing.T, upstreamStatus int) {
 		t.Fatal("stale verification published or lease leaked")
 	}
 	channelCall(t, h, "POST", channelPath+"/test", strings.Replace(trialBody, "1", "2", 1), 200)
+}
+
+func TestChannelChatTrialTokenLimit(t *testing.T) {
+	for _, field := range []string{"max_completion_tokens", "max_tokens"} {
+		t.Run(field, func(t *testing.T) {
+			_, h := newChannelGateway(t)
+			var calls atomic.Int32
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var body map[string]json.RawMessage
+				if json.NewDecoder(r.Body).Decode(&body) != nil || string(body[field]) != "16" ||
+					(body["max_tokens"] != nil && body["max_completion_tokens"] != nil) {
+					w.WriteHeader(400)
+					return
+				}
+				respond(w, 200, map[string]any{"choices": []any{map[string]string{"finish_reason": "stop"}}})
+			}))
+			defer up.Close()
+			in := strings.Replace(fmt.Sprintf(channelJSON, up.URL), "responses", "chat_completions", 1)
+			channelCall(t, h, "POST", channelsPath, in, 201)
+			trial := func(name string) string {
+				return strings.Replace(trialBody, "{", `{"token_limit_field":"`+name+`",`, 1)
+			}
+			channelCall(t, h, "POST", channelPath+"/test", trial("unrecognized"), 400)
+			if calls.Load() != 0 {
+				t.Fatal("invalid field triggered a trial")
+			}
+			body := trialBody
+			if field == "max_tokens" {
+				body = trial(field)
+			}
+			v := channelCall(t, h, "POST", channelPath+"/test", body, 200)
+			if v.State != "verified" || calls.Load() != 1 {
+				t.Fatal("expected one successful request with the selected limit")
+			}
+			channelCall(t, h, "POST", channelPath+"/enable", `{"version":2}`, 200)
+		})
+	}
 }

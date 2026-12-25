@@ -13,9 +13,10 @@ import (
 
 func (g *Gateway) testChannel(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Version      uint64 `json:"version"`
-		Model        string `json:"model"`
-		ConfirmUsage bool   `json:"confirm_usage"`
+		Version         uint64 `json:"version"`
+		Model           string `json:"model"`
+		ConfirmUsage    bool   `json:"confirm_usage"`
+		TokenLimitField string `json:"token_limit_field"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -38,7 +39,8 @@ func (g *Gateway) testChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := g.backends.Target(b.Seat, in.Model, id)
-	if target == nil {
+	if target == nil || (in.TokenLimitField != "" && (target.Protocol != backend.Chat ||
+		(in.TokenLimitField != "max_tokens" && in.TokenLimitField != "max_completion_tokens"))) {
 		g.mu.RUnlock()
 		reject(w, 400)
 		return
@@ -55,7 +57,7 @@ func (g *Gateway) testChannel(w http.ResponseWriter, r *http.Request) {
 	// A concurrent edit invalidates this result before it can attest a new key.
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	passed, err := checkTarget(ctx, target)
+	passed, err := checkTarget(ctx, target, in.TokenLimitField == "max_tokens")
 	g.pool.RecordCheckLimit(id, in.Version, err)
 	g.mutateChannel(w, r, id, in.Version, false, func(b *binding) int {
 		b.Check = &channelCheck{Model: in.Model, Passed: passed, At: time.Now().UTC()}
@@ -66,14 +68,18 @@ func (g *Gateway) testChannel(w http.ResponseWriter, r *http.Request) {
 
 // The administrator chooses a mapping, never a request body, headers or path.
 // Use the same native adapter and terminal outcome parser as production traffic.
-func checkTarget(ctx context.Context, target *backend.Target) (bool, error) {
+func checkTarget(ctx context.Context, target *backend.Target, legacyLimit bool) (bool, error) {
 	model, _ := json.Marshal(target.UpstreamModel)
 	var body string
 	switch target.Protocol {
 	case backend.Responses:
 		body = `{"model":` + string(model) + `,"input":"Reply OK","store":false,"max_output_tokens":64}`
 	case backend.Chat, backend.Anthropic:
-		body = `{"model":` + string(model) + `,"messages":[{"role":"user","content":"Reply OK"}],"max_tokens":16}`
+		limit := `"max_tokens":16`
+		if target.Protocol == backend.Chat && !legacyLimit {
+			limit = `"max_completion_tokens":16`
+		}
+		body = `{"model":` + string(model) + `,"messages":[{"role":"user","content":"Reply OK"}],` + limit + `}`
 	case backend.Gemini:
 		body = `{"contents":[{"role":"user","parts":[{"text":"Reply OK"}]}],"generationConfig":{"maxOutputTokens":64}}`
 	default:
