@@ -96,7 +96,7 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 		}
 		g.used[k.Digest] = true
 		if !k.Revoked {
-			g.keys[k.Digest] = &accessKey{keyInfo: k.keyInfo}
+			g.keys[k.Digest] = newAccessKey(k.keyInfo)
 		}
 	}
 	for _, b := range s.Backends {

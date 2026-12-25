@@ -105,7 +105,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		}
 		s.Keys = append(s.Keys, key)
 		return func() {
-			g.keys[key.Digest] = &accessKey{keyInfo: key.keyInfo}
+			g.keys[key.Digest] = newAccessKey(key.keyInfo)
 			g.used[key.Digest] = true
 		}, 201
 	})

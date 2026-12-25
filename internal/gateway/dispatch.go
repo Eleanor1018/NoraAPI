@@ -84,11 +84,15 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		err = g.pool.RunObserved(r.Context(), seat, model, k.session(responses.SessionHint(r.Header)), rec, func(id string) error {
 			admitted = true
 			g.mu.RLock()
-			_, current, reason := g.resolveKey(digest, model, protocol, id)
+			live, current, reason := g.resolveKey(digest, model, protocol, id)
 			endpoint := g.backends.Endpoint(id)
 			g.mu.RUnlock()
-			if reason == "" && (current != route || endpoint.Execute == nil) {
-				reason = "model_unavailable"
+			if reason == "" {
+				if current != route || endpoint.Execute == nil {
+					reason = "model_unavailable"
+				} else {
+					reason = k.recheck(live)
+				}
 			}
 			if reason != "" {
 				out.deny(r, reason)

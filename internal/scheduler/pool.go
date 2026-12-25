@@ -165,7 +165,7 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 		defer p.mu.Unlock()
 		w := t.worker
 		successful := finished && err == nil
-		if record != nil {
+		if record != nil && record.Backend != "" {
 			successful = finished && record.Outcome == telemetry.Completed
 			if successful {
 				w.Completed++

@@ -119,7 +119,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 			if err != nil {
 				return nil, err
 			}
-			g.keys[auth.Key(token)] = &accessKey{keyInfo: keyInfo{Seat: s.ID}}
+			g.keys[auth.Key(token)] = newAccessKey(keyInfo{Seat: s.ID})
 		}
 		seats = append(seats, scheduler.Seat{ID: s.ID, Capacity: s.Capacity})
 		owners[s.ID] = true

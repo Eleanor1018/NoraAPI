@@ -154,7 +154,15 @@ func (g *Gateway) resolveKey(digest auth.Digest, model, protocol, id string) (*a
 // Counters live only in this process. g.mu serializes reservations with
 // policy updates. Releasing an in-flight request never resurrects a revoked key.
 type accessKey struct {
-	keyInfo
+	keyInfo // immutable, including while the request waits for a worker
+	*keyBudget
+}
+
+func newAccessKey(info keyInfo) *accessKey {
+	return &accessKey{keyInfo: info, keyBudget: new(keyBudget)}
+}
+
+type keyBudget struct {
 	active  int
 	limiter *rate.Limiter
 }
@@ -190,7 +198,21 @@ func (g *Gateway) releaseKey(k *accessKey) {
 	g.mu.Unlock()
 }
 
+// A lease acquired under a looser limit cannot be dispatched after an
+// operator tightens that limit. Never charge the same request a second time.
+func (k *accessKey) recheck(current *accessKey) string {
+	if current.MaxConcurrency > 0 && (k.MaxConcurrency == 0 || current.MaxConcurrency < k.MaxConcurrency) {
+		return "key_concurrency"
+	}
+	if current.RPM > 0 && (k.RPM == 0 || current.RPM < k.RPM) {
+		return "key_rate_limited"
+	}
+	return ""
+}
+
 func (w *responseWriter) deny(r *http.Request, reason string) {
+	// A scheduler reservation rejected at the last check never reached a backend.
+	w.record.Backend, w.record.Affinity = "", false
 	w.record.Reason = reason
 	switch reason {
 	case "key_concurrency", "key_rate_limited":
@@ -235,7 +257,7 @@ func (g *Gateway) updatePolicy(w http.ResponseWriter, r *http.Request) {
 					k.limiter.SetLimit(rate.Limit(key.RPM) / 60)
 					k.limiter.SetBurst(key.RPM)
 				}
-				k.keyPolicy = key.keyPolicy
+				g.keys[key.Digest] = &accessKey{keyInfo: key.keyInfo, keyBudget: k.keyBudget}
 			}, 204
 		}
 		return nil, 404

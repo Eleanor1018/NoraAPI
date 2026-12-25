@@ -222,3 +222,37 @@ func TestEditPolicyWithQueuedRequest(t *testing.T) {
 		update(`{"all_models":true}`, 409)
 	})
 }
+
+func TestTightenLimitsWhileWaiting(t *testing.T) {
+	for _, change := range []string{`{"max_concurrency":1}`, `{"rpm":1}`} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := policyGateway(t, func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error {
+					t.Error("stale admission reached backend")
+					return nil
+				})
+				h := g.Handler(nil)
+				id := newKey(t, h, "ONE", `"models":["a"]`)
+				done := make(chan int, 1)
+				err := g.pool.Run(t.Context(), "s", "a", "thread", func(string) error {
+					go func() { done <- policyRequest(t.Context(), h, "ONE", "a", "thread") }()
+					synctest.Wait()
+					if g.pool.Status().Queued != 1 {
+						t.Fatal("not queued")
+					}
+					if call(h, "PUT", "/admin/api/keys/"+id, "ADMIN", change).Code != 204 {
+						t.Fatal("limit update")
+					}
+					return nil
+				})
+				if err != nil || <-done != 429 {
+					t.Fatal("stale limits")
+				}
+				log := requestLog(t, h, "?key_id="+id)
+				if len(log.Items) != 1 || log.Items[0].Backend != "" || log.Items[0].Outcome != telemetry.Rejected || g.pool.Status().Failed != 0 {
+					t.Fatal("policy denial attributed to backend")
+				}
+			})
+		})
+	}
+}
