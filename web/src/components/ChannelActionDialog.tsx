@@ -41,8 +41,10 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
       onClose()
     } catch (cause) {
       if (isAbortError(cause)) return
-      if (cause instanceof ApiError && cause.status === 409) setError('渠道已变更，请刷新后重试')
-      else if (cause instanceof ApiError && cause.status === 429) setError('渠道已达并发或速率上限，请稍后重试')
+      if (cause instanceof ApiError && cause.status === 409) {
+        const detail = action === 'enable' && cause.serverMessage
+        setError(detail && detail !== 'Conflict' ? detail : '渠道已变更，请刷新后重试')
+      } else if (cause instanceof ApiError && cause.status === 429) setError('渠道已达并发或速率上限，请稍后重试')
       else setError(cause instanceof ApiError ? cause.message : '操作失败，请稍后重试')
     } finally {
       setBusy(false)
@@ -108,7 +110,7 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
               : '下线后停止接收新请求，在途请求继续完成。'}
           </p>
         )}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="break-all text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>取消</Button>
           <Button variant={action === 'disable' ? 'destructive' : 'default'} onClick={submit}

@@ -147,7 +147,7 @@ test('Chat limit changes require renewed consent and never retry automatically',
       headers: { Authorization: `Bearer ${token}` },
       data: {
         id, seat: 'demo-seat', protocol: 'chat_completions', provider: 'sandbox', capacity: 1,
-        base_url: `http://127.0.0.1:${address.port}/v1`, secret: 'private-chat-demo', models: [{ model: id }],
+        base_url: `http://127.0.0.1:${address.port}/v1`, secret: 'private-chat-demo', models: [{ model: id }, { model: 'demo-chat' }],
       },
     })
     expect(created.status()).toBe(201)
@@ -177,6 +177,14 @@ test('Chat limit changes require renewed consent and never retry automatically',
       await expect(card).toContainText(legacy ? '试调用通过' : '试调用失败')
       expect(calls).toEqual(legacy ? ['max_completion_tokens', 'max_tokens'] : ['max_completion_tokens'])
     }
+    // The second alias conflicts with the deployment's preconfigured channel.
+    await card.getByRole('button', { name: '启用', exact: true }).click()
+    await dialog.getByRole('button', { name: '确认启用' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('公开模型 demo-chat 与渠道 demo-api')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(card).toContainText('待启用')
+    expect(calls).toHaveLength(2)
   } finally {
     mock.close()
     mock.closeAllConnections()
