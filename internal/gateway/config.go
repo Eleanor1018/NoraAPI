@@ -180,6 +180,9 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 	var ep backend.Endpoint
 	switch b.Kind {
 	case scheduler.API:
+		if b.Provider == "antigravity" {
+			return spec, errors.New("Antigravity requires a subscription runner")
+		}
 		if b.AuthMode != "" && b.AuthMode != account.APIKey {
 			return spec, errors.New("direct API requires api_key")
 		}

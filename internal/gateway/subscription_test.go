@@ -34,12 +34,19 @@ func TestSubscriptionRegistrationAndScopedRecovery(t *testing.T) {
 	add("five", "codex", "gpt", "", 201)
 	add("six", "codex", "api", "api_key", 400)
 	add("seven", "gemini", "bad", "oauth", 400)
+	add("eight", "antigravity", "agy", "subscription", 201)
+	add("nine", "antigravity", "bad", "api_key", 400)
+	add("ten", "antigravity", "flash", "", 400)
 	if call(h, "POST", admin+"backends", "ADMIN", `{"id":"direct","kind":"api","provider":"claude","base_url":"https://example.org","auth_mode":"subscription","model":"direct","seat":"s","protocol":"responses","capacity":1,"secret":"paid"}`).Code != 400 {
 		t.Fatal("direct subscription")
 	}
+	if call(h, "POST", admin+"backends", "ADMIN", `{"id":"direct","kind":"api","provider":"antigravity","base_url":"https://example.org","auth_mode":"api_key","model":"direct","seat":"s","protocol":"responses","capacity":1,"secret":"paid"}`).Code != 400 {
+		t.Fatal("Antigravity direct API")
+	}
 	ready := func() {
+		listed := true
 		for _, w := range g.pool.Status().Workers {
-			g.pool.ObserveRunner(w.ID, &account.Snapshot{CheckedAt: 123, Login: account.Verified}, true)
+			g.pool.ObserveRunner(w.ID, &account.Snapshot{CheckedAt: 123, Login: account.Verified, Listed: &listed}, true)
 		}
 	}
 	run := func(model string, result, want error) {
@@ -53,6 +60,8 @@ func TestSubscriptionRegistrationAndScopedRecovery(t *testing.T) {
 	run("sonnet", nil, turn.ErrBusy)
 	run("gpt", nil, nil)
 	run("paid", nil, nil)
+	run("agy", turn.ErrQuota, turn.ErrQuota)
+	run("agy", nil, turn.ErrBusy)
 	run("flash", turn.ErrQuota, turn.ErrQuota)
 	if err := g.persistPause("s"); err != nil {
 		t.Fatal(err)
@@ -63,7 +72,7 @@ func TestSubscriptionRegistrationAndScopedRecovery(t *testing.T) {
 		ready()
 	}
 	restart()
-	if got := g.pool.PausedProviders("s"); !slices.Equal(got, []string{"claude", "gemini"}) {
+	if got := g.pool.PausedProviders("s"); !slices.Equal(got, []string{"antigravity", "claude", "gemini"}) {
 		t.Fatal(got)
 	}
 	run("sonnet", nil, turn.ErrBusy)
@@ -80,6 +89,9 @@ func TestSubscriptionRegistrationAndScopedRecovery(t *testing.T) {
 	resume("?provider=claude", 204)
 	restart()
 	run("sonnet", nil, nil)
+	run("agy", nil, turn.ErrBusy)
+	resume("?provider=antigravity", 204)
+	run("agy", nil, nil)
 	run("flash", nil, turn.ErrBusy)
 	run("paid", nil, nil)
 	resume("", 204)

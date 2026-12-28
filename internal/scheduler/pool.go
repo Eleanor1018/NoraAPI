@@ -485,6 +485,10 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 	// Only Codex has legacy subscription runners without account checks.
 	if w.AuthMode == account.Subscription && w.Provider != "codex" {
 		healthy = healthy && a != nil && a.Login == account.Verified
+		// Antigravity must confirm the configured model before dispatch.
+		if healthy && w.Provider == "antigravity" {
+			healthy = a.Listed != nil && *a.Listed
+		}
 	}
 	if online {
 		now := time.Now().UTC()

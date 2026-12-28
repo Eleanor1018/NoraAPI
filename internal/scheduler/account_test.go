@@ -100,3 +100,20 @@ func TestNewSubscriptionsNeedVerifiedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAntigravityNeedsCurrentModelListing(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 1}}, []Worker{{Provider: "antigravity", ID: "r", Seat: "s", Model: "m"}}, 1, time.Second)
+	yes, no := true, false
+	for _, listed := range []*bool{nil, &yes, &no, &yes, nil} {
+		p.ObserveRunner("r", &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: listed}, true)
+		var rec telemetry.Record
+		err := p.RunObserved(t.Context(), "s", "m", "thread", &rec, accept)
+		if listed != nil && *listed {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err != turn.ErrUnavailable || rec.Reason != "account_unavailable" {
+			t.Fatal("accepted missing or unavailable model", err, rec.Reason)
+		}
+	}
+}

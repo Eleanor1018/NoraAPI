@@ -15,7 +15,7 @@ import (
 )
 
 type accountStub struct {
-	stub
+	usageRunner
 	current atomic.Pointer[account.Snapshot]
 }
 
@@ -23,7 +23,7 @@ func (s *accountStub) AccountStatus() *account.Snapshot { return s.current.Load(
 
 func TestAccountHealthAcrossTransports(t *testing.T) {
 	tokens(t)
-	for _, provider := range []string{"codex", "claude", "gemini"} {
+	for _, provider := range []string{"codex", "claude", "gemini", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			for _, reverse := range []bool{false, true} {
@@ -46,7 +46,8 @@ func TestAccountHealthAcrossTransports(t *testing.T) {
 						t.Fatal(err)
 					}
 					g.Monitor(ctx)
-					srv := httptest.NewServer(g.Handler(nil))
+					h := g.Handler(nil)
+					srv := httptest.NewServer(h)
 					defer srv.Close()
 					run, stop := context.WithCancel(ctx)
 					defer stop()
@@ -65,15 +66,25 @@ func TestAccountHealthAcrossTransports(t *testing.T) {
 						t.Fatal("missing health transition", online, ready)
 					}
 					wait(true, false)
-					r := httptest.NewRequest("GET", "/admin/api/status", nil)
-					r.Header.Set("Authorization", "Bearer "+os.Getenv("ADMIN"))
-					w := httptest.NewRecorder()
-					g.Handler(nil).ServeHTTP(w, r)
+					w := call(h, "GET", "/admin/api/status", "ADMIN", "")
 					if !strings.Contains(w.Body.String(), `"login":"login_required"`) {
 						t.Fatal("account unavailable in admin status")
 					}
-					source.current.Store(&account.Snapshot{Login: account.Verified, CheckedAt: 20})
+					const prompt = `{"model":"model","input":"private-input","stream":true}`
+					if call(h, "POST", "/v1/responses", "KEY", prompt).Code != 503 {
+						t.Fatal("routed to a logged out account")
+					}
+					listed := true
+					source.current.Store(&account.Snapshot{Login: account.Verified, CheckedAt: 20, Listed: &listed})
 					wait(true, true)
+					out := call(h, "POST", "/v1/responses", "KEY", prompt)
+					if out.Code != 200 || !out.Flushed || !strings.Contains(out.Body.String(), "private-output") || !strings.Contains(out.Body.String(), "response.completed") {
+						t.Fatal("missing completed subscription stream", out.Code)
+					}
+					p := requestLog(t, h, "?request_id="+out.Header().Get("X-Request-ID"), "private-", key)
+					if len(p.Items) != 1 || p.Items[0].Provider != provider || p.Items[0].FirstMS == nil || p.Summary.Completed != 1 || p.Summary.TotalTokens != 13 {
+						t.Fatal("missing subscription trace or usage")
+					}
 					if reverse {
 						stop()
 						wait(false, false)
