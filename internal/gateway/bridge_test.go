@@ -3,12 +3,14 @@ package gateway
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -95,5 +97,67 @@ func TestCodexNativeIngress(t *testing.T) {
 	}
 	if call(h, "DELETE", "/admin/api/keys/"+id, "ADMIN", "").Code != 204 || call(h, "POST", "/v1/messages", "CLIENT", msg).Code != 401 || stub.hits.Load() != 8 {
 		t.Fatal("unexpected worker call")
+	}
+}
+
+// Cancel after the first visible content, while the Runner is still waiting.
+// A buffered bridge would stall and a fake success would obscure cancellation.
+func TestNativeStreamCancellation(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/messages", `{"model":"model","stream":true,"messages":[{"role":"user","content":"hello"}]}`},
+		{"/v1beta/models/model:streamGenerateContent?alt=sse", `{"contents":[{"parts":[{"text":"hello"}]}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			tokens(t)
+			stopped := make(chan struct{})
+			pod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(stopped)
+				_, _ = io.Copy(io.Discard, r.Body)
+				_, _ = io.WriteString(w, "{\"event\":{\"delta\":\"partial\"}}\n")
+				w.(http.Flusher).Flush()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(4 * time.Second):
+					t.Error("Runner was not cancelled")
+				}
+			}))
+			defer pod.Close()
+			g, err := Load(strings.NewReader(strings.Replace(config, "http://localhost:9000", pod.URL, 1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.pool.Observe("pod", true)
+			h := g.Handler(nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, "POST", tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
+			out := &cancelBridgeStream{httptest.NewRecorder(), cancel}
+			h.ServeHTTP(out, req)
+			if !strings.Contains(out.Body.String(), "partial") || strings.Contains(out.Body.String(), "message_stop") || strings.Contains(out.Body.String(), "STOP") {
+				t.Fatal("invalid stream on cancel", out.Body.String())
+			}
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+				t.Fatal("Runner kept processing")
+			}
+			rows := requestLog(t, h, "?request_id="+out.Header().Get("X-Request-ID")).Items
+			if len(rows) != 1 || rows[0].Outcome != telemetry.Cancelled || rows[0].Transport != "cancelled" || g.pool.Status().Seats[0].Active != 0 {
+				t.Fatalf("cancellation failed: %+v", rows)
+			}
+		})
+	}
+}
+
+type cancelBridgeStream struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w *cancelBridgeStream) Flush() {
+	w.ResponseRecorder.Flush()
+	if strings.Contains(w.Body.String(), "partial") {
+		w.cancel()
 	}
 }
