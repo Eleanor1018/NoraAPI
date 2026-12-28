@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
@@ -88,17 +89,54 @@ func TestOfflineNativeCLI(t *testing.T) {
 	}
 }
 
+type bridgeReadRunner struct {
+	call   turn.Call
+	marker string
+	sent   atomic.Bool
+}
+
+func (r *bridgeReadRunner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	if !r.sent.Swap(true) {
+		return emit(turn.Event{Call: &r.call})
+	}
+	for _, raw := range req.Input {
+		var result struct {
+			Type, Output string
+			ID           string `json:"call_id"`
+		}
+		if json.Unmarshal(raw, &result) == nil && result.Type == "function_call_output" &&
+			result.ID == r.call.ID && strings.Contains(result.Output, r.marker) {
+			// Exercise both a heartbeat and a text delta after local execution.
+			return (usageRunner{}).Run(ctx, req, emit)
+		}
+	}
+	return turn.ErrInvalid
+}
+
 // TestOfflineBridgeCLI uses real native clients but a synthetic Codex worker.
 func TestOfflineBridgeCLI(t *testing.T) {
 	if runtime.GOOS != "darwin" || os.Getenv("NORA_BRIDGE_TEST") != "1" {
 		t.Skip("opt in with NORA_BRIDGE_TEST=1 on macOS")
 	}
 	const model = "gpt-5.6-luna"
-	for _, tc := range []struct{ client, protocol string }{{"agy", "gemini"}, {"claude", "anthropic"}} {
+	for _, tc := range []struct{ client, protocol, tool, field string }{
+		{"agy", "gemini", "read_file", "Path"}, {"claude", "anthropic", "Read", "file_path"},
+	} {
 		t.Run(tc.client, func(t *testing.T) {
 			tokens(t)
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := rand.Text()
+			file := filepath.Join(dir, "sample.txt")
+			if err := os.WriteFile(file, []byte(marker), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args, _ := json.Marshal(map[string]string{tc.field: file})
+			runner := &bridgeReadRunner{call: turn.Call{ID: "toolu_offline", Name: tc.tool, Arguments: string(args)}, marker: marker}
 			id := worker.Identity{ID: "pod", Seat: "s", Model: model, Provider: "codex"}
-			pod := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), usageRunner{}))
+			pod := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), runner))
 			defer pod.Close()
 			cfg := strings.NewReplacer("http://localhost:9000", pod.URL, `"model":"model"`, `"model":"`+model+`"`).Replace(config)
 			g, err := Load(strings.NewReader(cfg))
@@ -110,13 +148,15 @@ func TestOfflineBridgeCLI(t *testing.T) {
 			srv := httptest.NewServer(h)
 			defer srv.Close()
 
-			out, stderr, err := runNativeClient(t, tc.client, model, srv.URL, os.Getenv("KEY"), t.TempDir(), "--effort", "low")
-			page := requestLog(t, h, "", "private-output", os.Getenv("KEY"))
-			if err != nil || strings.TrimSpace(out) != "private-output" || page.Summary.Completed != 1 || len(page.Items) != 1 {
+			out, stderr, err := runNativeClient(t, tc.client, model, srv.URL, os.Getenv("KEY"), dir, "--effort", "low")
+			page := requestLog(t, h, "", "private-output", marker, os.Getenv("KEY"))
+			if err != nil || strings.TrimSpace(out) != "private-output" || page.Summary.Completed != 2 || len(page.Items) != 2 {
 				t.Fatalf("cli=%v stdout=%.600q stderr=%.700q requests=%+v", err, out, stderr, page.Items)
 			}
-			if r := page.Items[0]; r.Protocol != tc.protocol || r.Provider != "codex" || !r.Stream || r.Model != model {
-				t.Fatalf("unexpected route: %+v", r)
+			for _, r := range page.Items {
+				if r.Protocol != tc.protocol || r.Provider != "codex" || !r.Stream || r.Model != model {
+					t.Fatalf("unexpected route: %+v", r)
+				}
 			}
 		})
 	}
