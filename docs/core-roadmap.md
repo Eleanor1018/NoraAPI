@@ -70,6 +70,16 @@ P0.1 至 P0.5 已有实现及离线验证。P0.6 仍需各厂商授权账号在�
 
 以上六次请求均返回 HTTP 200 并记录为已完成。原有 Codex 的 `TestDeployedCLI` 同时通过回归。验收 Key 已吊销。操作步骤见[客户端配置](../deploy/README.md#原生协议接入-codex-runner)。
 
+2026-12-28 06:15 UTC · [网关 4dd9555](https://github.com/Eleanor1018/NoraAPI/tree/4dd9555) 上复测三款客户端的本地文件工具。Antigravity CLI 通过命令行指定 Gemini 提供商，无需改写用户配置。三款客户端的最终输出均与本机文件中的随机标记一致。六次请求全部成功，临时 Key 已撤销。
+
+| 客户端 | 单次完整往返耗时 | 检查 |
+| --- | --- | --- |
+| Antigravity CLI | 7.58 秒 | `OUVI…5VZUCD`、`VNKQ…PY675X` |
+| Claude Code | 6.59 秒 | `LTFH…2AXCFE`、`IWLU…JQQPYV` |
+| Codex CLI | 9.96 秒 | `TestDeployedCLI` |
+
+另用离线测试模拟网关超时、客户端主动取消与额度耗尽。超时和额度耗尽各自返回原生错误事件，客户端取消后停止写入并释放席位。测试未消耗真实订阅额度来触发限流。
+
 ## 第一项的状态约定
 
 - 进程心跳只读缓存。官方 [Codex App Server](https://developers.openai.com/codex/app-server/) 在 Runner 内核对预期账号，通过 `account/rateLimits/read` 获取默认限额窗口，通过 `model/list` 查询配置模型。探测不请求推理，不能挤占真实任务的 CLI 状态目录。
