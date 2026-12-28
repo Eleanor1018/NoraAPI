@@ -4,10 +4,12 @@ package textcli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -111,5 +113,30 @@ func TestAntigravityQuota(t *testing.T) {
 		if !a.Valid() || a.Blocked() != (tc.want == 100) || (tc.want < 0) != (a.Allowed == nil) || (tc.want >= 0 && (a.Primary == nil || *a.Primary.Used != tc.want || a.Primary.Reset == 0 || a.Primary.Minutes != 10080)) {
 			t.Fatal(tc, a)
 		}
+	}
+}
+
+// Run the test binary as a CLI whose embedded server is slow to shut down.
+func TestAgyTerminalGrace(t *testing.T) {
+	if os.Getenv("NORA_TEST_AGY_TERMINAL") == "child" {
+		fmt.Println(`{"event":"init","conversation_id":"a","init":{"model":"gemini-test"}}`)
+		fmt.Println(`{"event":"step_update","step_update":{"conversation_id":"a","step_type":"agent_response","state":"DONE","text_delta":"ok"}}`)
+		fmt.Println(`{"event":"result","result":{"conversation_id":"a","num_turns":1,"response":"ok","status":"SUCCESS"}}`)
+		time.Sleep(2200 * time.Millisecond)
+		os.Exit(0)
+	}
+	r := agyFixture(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Binary = exe
+	err = r.withSession("gemini-test", func(s session) error {
+		s.env = append(s.env, "NORA_TEST_AGY_TERMINAL=child")
+		s.args = []string{"-test.run=^TestAgyTerminalGrace$"}
+		return r.stream(t.Context(), s, nil, func(turn.Event) error { return nil }, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

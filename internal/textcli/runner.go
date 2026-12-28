@@ -190,7 +190,13 @@ func (r Runner) stream(ctx context.Context, s session, input []byte, emit turn.E
 	// shutdown phase independently of the generation deadline.
 	var grace *time.Timer
 	finished := func() {
-		grace = time.AfterFunc(2*time.Second, func() { cancel(); _ = out.Close() })
+		limit := 2 * time.Second
+		if r.Provider == "antigravity" {
+			// agy can take several seconds to close its embedded server
+			// after SUCCESS. Still require EOF and a clean exit.
+			limit = 10 * time.Second
+		}
+		grace = time.AfterFunc(limit, func() { cancel(); _ = out.Close() })
 	}
 	if r.Provider == "antigravity" {
 		err = readAgyStream(out, s.model, emit, finished)
