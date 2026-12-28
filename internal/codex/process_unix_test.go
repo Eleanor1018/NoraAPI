@@ -123,3 +123,23 @@ func TestProcessLimits(t *testing.T) {
 		}
 	})
 }
+
+func TestIdleCleanupIsNotAnActiveRequest(t *testing.T) {
+	r := Runner{}.WithReuse()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Model an idle timer holding the lifecycle mutex while it releases the
+	// home lock. A waiting caller must recheck cancellation, not report busy.
+	r.slot.mu.Lock()
+	released := make(chan struct{})
+	time.AfterFunc(25*time.Millisecond, func() {
+		cancel()
+		r.slot.mu.Unlock()
+		close(released)
+	})
+	err := r.withServer(ctx, nil)
+	<-released
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("idle cleanup rejected request: %v", err)
+	}
+}

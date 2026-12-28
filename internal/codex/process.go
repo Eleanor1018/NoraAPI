@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -13,6 +14,7 @@ import (
 // One process per Runner, never a global cache. Requests and account probes
 // already serialize through account.Monitor. Keep that invariant here too.
 type processSlot struct {
+	leased atomic.Bool
 	mu     sync.Mutex
 	proc   *process
 	idle   *time.Timer
@@ -78,9 +80,13 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 	if slot == nil {
 		slot = &processSlot{}
 	}
-	if !slot.mu.TryLock() {
+	// Only a concurrent borrower is busy. Idle teardown holds the lifecycle
+	// lock until it releases the CLI home and is safe to wait for.
+	if !slot.leased.CompareAndSwap(false, true) {
 		return turn.ErrBusy
 	}
+	defer slot.leased.Store(false)
+	slot.mu.Lock()
 	defer slot.mu.Unlock()
 	if slot.closed {
 		return turn.ErrUnavailable
