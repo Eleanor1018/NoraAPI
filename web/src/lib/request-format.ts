@@ -1,4 +1,4 @@
-import { formatCount } from '@/lib/format'
+import { formatCount, formatRate } from '@/lib/format'
 import type { RequestOutcome, RequestSummary } from '@/lib/requests'
 
 export const OUTCOME_LABELS: Record<RequestOutcome, string> = {
@@ -111,6 +111,22 @@ export function formatRequestKey(keyId: string, keyNames: ReadonlyMap<string, st
 
 export function formatTokens(value: number | null): string {
   return value === null ? '—' : formatCount(value)
+}
+
+export function formatCacheHitRate(ratio?: number | null): string {
+  return formatRate(ratio == null ? null : ratio * 100)
+}
+
+export function formatLatency(ms?: number | null): string {
+  if (ms == null) return '—'
+  return ms < 1000 ? `${ms}ms` : `${Number((ms / 1000).toFixed(2))}s`
+}
+
+const tpsFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+
+export function formatTps(tps?: number | null): string {
+  if (tps == null) return '—'
+  return tps > 0 && tps < 0.1 ? '<0.1' : tpsFormatter.format(tps)
 }
 
 export function formatDuration(ms: number | null): string {

@@ -57,6 +57,13 @@ export interface RequestSummary {
   cached_tokens: number
   avg_duration_ms: number
   avg_first_ms: number | null
+  // Older gateways omit these measurements. Missing samples are distinct from a measured zero.
+  cache_hit_ratio?: number | null
+  cache_samples?: number | null
+  first_p50_ms?: number | null
+  first_p95_ms?: number | null
+  output_tps?: number | null
+  tps_samples?: number | null
 }
 
 export interface ModelSummary extends RequestSummary {
@@ -163,7 +170,15 @@ function parseRequestRecord(raw: unknown): RequestRecord | null {
   }
 }
 
-function parseSummary(raw: Record<string, unknown>): RequestSummary {
+export function isMeasurement(value: unknown, max = Number.MAX_VALUE): value is number {
+  return typeof value === 'number' && value >= 0 && value <= max
+}
+
+function measurementCount(value: unknown) {
+  return isMeasurement(value) && Number.isInteger(value) ? value : null
+}
+
+export function parseSummary(raw: Record<string, unknown>): RequestSummary {
   return {
     requests: toNonNegativeInt(raw.requests),
     completed: toNonNegativeInt(raw.completed),
@@ -181,6 +196,12 @@ function parseSummary(raw: Record<string, unknown>): RequestSummary {
     cached_tokens: toNonNegativeInt(raw.cached_tokens),
     avg_duration_ms: toNonNegativeInt(raw.avg_duration_ms),
     avg_first_ms: toNullableInt(raw.avg_first_ms),
+    cache_hit_ratio: isMeasurement(raw.cache_hit_ratio, 1) ? raw.cache_hit_ratio : null,
+    cache_samples: measurementCount(raw.cache_samples),
+    first_p50_ms: measurementCount(raw.first_p50_ms),
+    first_p95_ms: measurementCount(raw.first_p95_ms),
+    output_tps: isMeasurement(raw.output_tps) ? raw.output_tps : null,
+    tps_samples: measurementCount(raw.tps_samples),
   }
 }
 

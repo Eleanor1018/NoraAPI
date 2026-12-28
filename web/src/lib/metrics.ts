@@ -1,5 +1,5 @@
 import { ApiError, fetchAdminJson, isRecord, type GatewayStatus } from '@/lib/api'
-import type { RequestSummary, ModelSummary } from '@/lib/requests'
+import { isMeasurement, type RequestSummary, type ModelSummary } from '@/lib/requests'
 import { timeParams, windowMinutes, type MetricsWindow } from '@/lib/time-range'
 
 export interface Latency {
@@ -79,6 +79,11 @@ function isSummary(value: unknown): value is RequestSummary {
     isRecord(value) &&
     hasCounts(value) &&
     optional(value.avg_first_ms) &&
+    (value.cache_hit_ratio == null || isMeasurement(value.cache_hit_ratio, 1)) &&
+    (value.output_tps == null || isMeasurement(value.output_tps)) &&
+    [value.cache_samples, value.first_p50_ms, value.first_p95_ms, value.tps_samples].every(
+      (v) => v == null || count(v),
+    ) &&
     [
       value.known_input,
       value.known_output,

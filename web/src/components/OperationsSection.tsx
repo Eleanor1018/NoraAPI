@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card'
 import type { SeatStatus, WorkerStatus } from '@/lib/api'
 import { formatCount, formatWorkerKind, isWorkerSeatPaused } from '@/lib/format'
 import type { Metrics, PanelProps } from '@/lib/metrics'
-import { formatOutcome, formatReason } from '@/lib/request-format'
+import { formatLatency, formatOutcome, formatReason } from '@/lib/request-format'
 import { cn } from '@/lib/utils'
 
 const outcomes = [
@@ -23,11 +23,6 @@ const latencyRows = [
   ['first', '首输出', 'bg-chart-2'],
   ['queue', '排队', 'bg-chart-4'],
 ] as const
-
-function latency(ms: number | null | undefined) {
-  if (ms == null) return '—'
-  return ms < 1000 ? `${ms}ms` : `${Number((ms / 1000).toFixed(2))}s`
-}
 
 function LatencyTable({ metrics }: { metrics: Metrics | null }) {
   return (
@@ -54,9 +49,9 @@ function LatencyTable({ metrics }: { metrics: Metrics | null }) {
                   {label}
                 </th>
                 <td>{row ? formatCount(row.samples) : '—'}</td>
-                <td>{latency(row?.p50_ms)}</td>
-                <td className="font-semibold text-primary">{latency(row?.p95_ms)}</td>
-                <td>{latency(row?.p99_ms)}</td>
+                <td>{formatLatency(row?.p50_ms)}</td>
+                <td className="font-semibold text-primary">{formatLatency(row?.p95_ms)}</td>
+                <td>{formatLatency(row?.p99_ms)}</td>
               </tr>
             )
           })}
