@@ -1,0 +1,99 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
+)
+
+type bridgeStub struct{ hits atomic.Int32 }
+
+func (s *bridgeStub) Run(_ context.Context, req turn.Request, emit turn.Emit) error {
+	s.hits.Add(1)
+	if req.Model != "model" || len(req.Input) != 1 {
+		return turn.ErrInvalid
+	}
+	if err := emit(turn.Event{Delta: "hello"}); err != nil {
+		return err
+	}
+	if strings.Contains(string(req.Input[0]), "fail") {
+		return errors.New("private failure")
+	}
+	count := int64(12)
+	return emit(turn.Event{Usage: &telemetry.Usage{Input: &count}})
+}
+
+func TestCodexNativeIngress(t *testing.T) {
+	tokens(t)
+	stub := &bridgeStub{}
+	runner := httptest.NewServer(worker.Handler(worker.Identity{ID: "pod", Seat: "s", Model: "model"}, os.Getenv("SECRET"), stub))
+	defer runner.Close()
+	g, err := Load(strings.NewReader(strings.Replace(config, "http://localhost:9000", runner.URL, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.pool.Observe("pod", true)
+	h := g.Handler(nil)
+	project := newProject(t, h, "bridge")
+	id := newKey(t, h, "CLIENT", `"models":["model"],"project":"`+project+`","max_concurrency":1`)
+	const user = `{"contents":[{"role":"user","parts":[{"text":"private"}]}]}`
+	const msg = `{"model":"model","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"private"}]}`
+	for _, tc := range []struct {
+		protocol, path, body, end string
+		stream                    bool
+	}{
+		{"anthropic", "/v1/messages?beta=true", msg, "message_stop", true},
+		{"anthropic", "/v1/messages", strings.Replace(msg, "true", "false", 1), "end_turn", false},
+		{"gemini", "/v1beta/models/model:streamGenerateContent?alt=sse", user, "STOP", true},
+		{"gemini", "/v1/models/model:generateContent", user, "STOP", false},
+	} {
+		for _, fail := range []bool{false, true} {
+			payload := tc.body
+			if fail {
+				payload = strings.Replace(payload, "private", "private-fail", 1)
+			}
+			r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(payload))
+			header := "X-Api-Key"
+			if tc.protocol == "gemini" {
+				header = "X-Goog-Api-Key"
+			}
+			r.Header.Set(header, os.Getenv("CLIENT"))
+			out := httptest.NewRecorder()
+			h.ServeHTTP(out, r)
+			text := out.Body.String()
+			code := 200
+			if fail && !tc.stream {
+				code = 503
+			}
+			if out.Code != code || out.Flushed != tc.stream || strings.Contains(text, "private") || strings.Contains(text, tc.end) == fail || strings.Contains(text, "error") != fail || !fail && !strings.Contains(text, "hello") {
+				t.Fatalf("%s fail=%t HTTP %d %s", tc.path, fail, out.Code, text)
+			}
+			rows := requestLog(t, h, "?request_id="+out.Header().Get("X-Request-ID"), "private", os.Getenv("CLIENT")).Items
+			if len(rows) != 1 {
+				t.Fatalf("request logged %d times", len(rows))
+			}
+			rec := rows[0]
+			if rec.KeyID != id || rec.Protocol != tc.protocol || rec.Backend != "pod" || rec.Provider != "codex" || rec.Stream != tc.stream || (rec.Outcome == telemetry.Completed) == fail || !fail && (rec.Usage.Input == nil || *rec.Usage.Input != 12) {
+				t.Fatalf("incorrect record %+v", rec)
+			}
+		}
+	}
+	if call(h, "POST", "/v1/messages/count_tokens", "CLIENT", msg).Code != 404 {
+		t.Fatal("counted via inference")
+	}
+	if call(h, "POST", "/v1beta/models/model:generateContent", "CLIENT", `{"model":"other"}`).Code != 400 {
+		t.Fatal("body overrode path model")
+	}
+	if call(h, "DELETE", "/admin/api/keys/"+id, "ADMIN", "").Code != 204 || call(h, "POST", "/v1/messages", "CLIENT", msg).Code != 401 || stub.hits.Load() != 8 {
+		t.Fatal("unexpected worker call")
+	}
+}
