@@ -30,33 +30,55 @@ type Runner struct {
 type session struct {
 	dir, model string
 	env, args  []string
+	lock       *os.File
 }
 
 // A status check and the turn it authorizes use the same private workspace.
 // A second runner cannot change the profile between them.
 func (r Runner) withSession(model string, f func(session) error) error {
+	s, err := r.openSession(model)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	return f(s)
+}
+
+func (s session) close() {
+	_ = os.RemoveAll(filepath.Dir(s.dir))
+	if s.lock != nil {
+		_ = s.lock.Close()
+	}
+}
+
+func (r Runner) openSession(model string) (session, error) {
 	binary := r.Provider
 	if r.Provider == "antigravity" {
 		binary = "agy"
 	}
 	if r.Binary == "" || (!filepath.IsAbs(r.Binary) && r.Binary != binary) {
-		return turn.ErrUnavailable
+		return session{}, turn.ErrUnavailable
 	}
+	var lock *os.File
+	var err error
 	if r.Home != "" {
-		lock, err := clihome.Lock(r.Home)
+		lock, err = clihome.Lock(r.Home)
 		if err != nil {
-			return err
+			return session{}, err
 		}
-		defer lock.Close()
+
 	}
 	home, err := os.MkdirTemp("", "nora-text-")
 	if err != nil {
-		return turn.ErrUnavailable
+		if lock != nil {
+			lock.Close()
+		}
+		return session{}, turn.ErrUnavailable
 	}
-	defer os.RemoveAll(home)
-	dir := filepath.Join(home, "empty")
-	if os.Mkdir(dir, 0700) != nil {
-		return turn.ErrUnavailable
+	s := session{dir: filepath.Join(home, "empty"), model: model, lock: lock}
+	if os.Mkdir(s.dir, 0700) != nil {
+		s.close()
+		return session{}, turn.ErrUnavailable
 	}
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8"}
 	args := []string{"--model", model, "--output-format", "stream-json"}
@@ -68,12 +90,14 @@ func (r Runner) withSession(model string, f func(session) error) error {
 	case "gemini":
 		env, args, err = r.geminiConfig(home, env, args)
 	default:
-		return turn.ErrInvalid
+		err = turn.ErrInvalid
 	}
 	if err != nil {
-		return err
+		s.close()
+		return session{}, err
 	}
-	return f(session{dir: dir, model: model, env: env, args: args})
+	s.env, s.args = env, args
+	return s, nil
 }
 
 func (r Runner) Verify(ctx context.Context) error {
