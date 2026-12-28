@@ -24,6 +24,19 @@ ssh -NT -L 127.0.0.1:18081:127.0.0.1:18081 user@gateway-host
 
 将 [Nginx 示例](nginx.conf.example) 中的域名、证书路径及实例 ID 换成实际值。先用 HTTP 的 ACME 路径签发证书，再启用 HTTPS，检查 `nginx -t` 并配置续期后重载。若已有默认站点，沿用其监听配置。不要将其他路径回退到网关。验证公网上 `/admin/` 返回 404，未授权访问 `/v1/models` 返回 401。
 
+## 可选的 HTTPS 控制台
+
+默认保留上面的私有入口。需要在测试域名上登录时，使用支持会话专用请求头的网关镜像。将 [console.yaml](console.yaml) 放到 `gateway.yaml` 旁边，根据[账号说明](../../docs/control-plane.md#设置管理员账号)生成账号文件，将它放在该目录的 `console/admin.json`。文件只应包含邮箱与 Argon2id 哈希。使用镜像内网关进程的 UID，给文件设置只读权限。不要将凭据放进仓库或前端构建目录。
+
+```sh
+docker compose -f gateway.yaml -f console.yaml up -d gateway
+curl -fsS http://127.0.0.1:18081/admin/api/auth
+```
+
+确认返回 `{"mode":"account"}`，再将 [console.inc](console.inc) 安装至 `/etc/nginx/snippets/nora-console.inc`，取消 HTTPS 虚拟主机内对应的 include 注释，执行 `nginx -t && systemctl reload nginx`。后续升级也要保留两份 Compose 文件。代理保留登录所需的源站信息，清除原始 Authorization，覆盖浏览器传入的会话头。只有有效登录会话能访问管理数据。服务器本机继续使用原运维令牌。
+
+访问 HTTPS 根路径应跳转到 `/admin/`。检查登录、概览和退出，并确认无会话时 `/admin/api/status` 返回 401，`/healthz` 和未列出的内部路径返回 404。关闭公网控制台时先移除 include 并重载 Nginx，再按需恢复单文件 Compose。
+
 ## 独立 Runner
 
 在另一台主机的部署目录放 [runner.yaml](runner.yaml)。在 `.env` 设置 `NORA_RUNNER_IMAGE` 和 `NORA_GATEWAY_ORIGIN=https://api-test.example.com`，后者不含 `/v1`。首次创建空的 `runner.env`，停机状态下由账号持有人在官方页面完成设备授权。不要共享验证码、挂载桌面配置或复制登录文件。

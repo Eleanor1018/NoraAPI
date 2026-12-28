@@ -1,0 +1,12 @@
+# Optional overlay for the HTTPS console. Pair with gateway.yaml.
+services:
+  gateway:
+    environment:
+      NORA_ADMIN_ACCOUNT_FILE: /etc/nora/admin.json
+    volumes:
+      - type: bind
+        source: ./console/admin.json
+        target: /etc/nora/admin.json
+        read_only: true
+        bind:
+          create_host_path: false
