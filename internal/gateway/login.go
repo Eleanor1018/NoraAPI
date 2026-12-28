@@ -41,7 +41,8 @@ func (g *Gateway) mountAdmin(mux *http.ServeMux) {
 		mode = "account"
 		mux.Handle("POST /admin/api/login", http.NewCrossOriginProtection().Handler(http.HandlerFunc(g.login.signIn)))
 		api.HandleFunc("POST /admin/api/logout", func(w http.ResponseWriter, r *http.Request) {
-			g.login.sessions.Revoke(auth.From(r))
+			key, _ := auth.Admin(r)
+			g.login.sessions.Revoke(key)
 			w.WriteHeader(http.StatusNoContent)
 		})
 	}
@@ -49,8 +50,9 @@ func (g *Gateway) mountAdmin(mux *http.ServeMux) {
 		respond(w, 200, map[string]string{"mode": mode})
 	})
 	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, r *http.Request) {
-		key := auth.From(r)
-		if key != g.admin && (g.login == nil || !g.login.sessions.Valid(key)) {
+		key, sessionOnly := auth.Admin(r)
+		operator := !sessionOnly && key == g.admin
+		if !operator && (g.login == nil || !g.login.sessions.Valid(key)) {
 			reject(w, 401)
 			return
 		}

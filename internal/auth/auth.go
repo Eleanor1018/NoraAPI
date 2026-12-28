@@ -12,8 +12,27 @@ type Digest [sha256.Size]byte
 func Key(token string) Digest { return sha256.Sum256([]byte(token)) }
 
 func From(r *http.Request) Digest {
-	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !strings.EqualFold(scheme, "Bearer") || token == "" || len(r.Header.Values("Authorization")) != 1 {
+	return bearer(r.Header.Values("Authorization"))
+}
+
+// Admin distinguishes the session-only console proxy from direct operator
+// access. The proxy strips Authorization. Mixing the two is never valid.
+func Admin(r *http.Request) (key Digest, sessionOnly bool) {
+	if values := r.Header.Values("X-Nora-Console-Session"); len(values) != 0 {
+		if len(r.Header.Values("Authorization")) != 0 {
+			return Digest{}, true
+		}
+		return bearer(values), true
+	}
+	return From(r), false
+}
+
+func bearer(values []string) Digest {
+	if len(values) != 1 {
+		return Digest{}
+	}
+	scheme, token, _ := strings.Cut(values[0], " ")
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
 		return Digest{}
 	}
 	return Key(token)

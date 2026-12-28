@@ -157,3 +157,48 @@ func TestAdminLoginRestrictions(t *testing.T) {
 		t.Fatalf("rate limited: got %d, want 429", got)
 	}
 }
+
+func TestEdgeConsoleSession(t *testing.T) {
+	g := accountGateway(t)
+	h := g.Handler(nil)
+	session := "Bearer " + g.login.sessions.Issue()
+	operator := "Bearer " + os.Getenv("ADMIN")
+	request := func(method, path string, values []string, direct string) int {
+		t.Helper()
+		r := httptest.NewRequest(method, "/admin/api/"+path, nil)
+		for _, v := range values {
+			r.Header.Add("X-Nora-Console-Session", v)
+		}
+		if direct != "" {
+			r.Header.Set("Authorization", direct)
+		}
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, r)
+		return out.Code
+	}
+	for _, tc := range []struct {
+		name   string
+		edge   []string
+		direct string
+		want   int
+	}{
+		{"proxy session", []string{session}, "", 200},
+		{"operator through proxy", []string{operator}, "", 401},
+		{"no bearer", []string{strings.TrimPrefix(session, "Bearer ")}, "", 401},
+		{"duplicate", []string{session, session}, "", 401},
+		{"mixed", []string{session}, operator, 401},
+		{"empty mixed", []string{""}, operator, 401},
+		{"local operator", nil, operator, 200},
+	} {
+		if got := request("GET", "status", tc.edge, tc.direct); got != tc.want {
+			t.Errorf("%s: got %d want %d", tc.name, got, tc.want)
+		}
+	}
+	if request("POST", "logout", []string{session}, "") != 204 || request("GET", "status", []string{session}, "") != 401 {
+		t.Fatal("proxy logout failed to invalidate the session")
+	}
+	h = loginGateway(t).Handler(nil)
+	if request("GET", "status", []string{"Bearer " + os.Getenv("ADMIN")}, "") != 401 {
+		t.Fatal("token-only deployment accepted a proxy credential")
+	}
+}
