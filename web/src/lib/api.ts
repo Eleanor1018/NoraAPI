@@ -1,5 +1,5 @@
 import { parseChannel, type Channel, type ChannelAction, type ModelMapping } from './channels'
-import { parseAccount, providerNames, type RunnerAccount } from './runner-account'
+import { parseAccount, providerNames, requiresSubscription, type RunnerAccount } from './runner-account'
 
 export type RunnerAuthMode = 'subscription' | 'api_key'
 export type WorkerKind = 'runner' | 'api'
@@ -211,7 +211,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   const subscription =
     kind === 'runner' &&
     Object.hasOwn(providerNames, provider) &&
-    (raw.auth_mode === 'subscription' || (provider === 'codex' && !raw.auth_mode))
+    (raw.auth_mode === 'subscription' || (requiresSubscription(provider) && !raw.auth_mode))
   const protocol = parseProtocol(raw.protocol)
   const connection = parseConnection(raw.connection, kind)
 

@@ -38,7 +38,7 @@ import {
   formatWorkerProtocol,
   formatWorkerRpm,
 } from '@/lib/format'
-import { providerNames } from '@/lib/runner-account'
+import { providerNames, requiresSubscription } from '@/lib/runner-account'
 import { cn } from '@/lib/utils'
 
 interface AddBackendDialogProps {
@@ -170,7 +170,7 @@ export function AddBackendDialog({
   const [model, setModel] = useState('')
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
   const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
-  const subscriptionOnly = runnerProvider === 'codex' || runnerProvider === 'antigravity'
+  const subscriptionOnly = requiresSubscription(runnerProvider)
   const runnerAuth = subscriptionOnly
     ? 'subscription'
     : authChoice ?? (defaultSubscription ? 'subscription' : 'api_key')

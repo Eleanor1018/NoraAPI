@@ -11,6 +11,10 @@ export function providerName(id: string) {
   return Object.hasOwn(providerNames, id) ? providerNames[id as RunnerProvider] : id
 }
 
+export function requiresSubscription(provider: string) {
+  return provider === 'codex' || provider === 'antigravity'
+}
+
 const plans = new Map([
   ['free', 'Free'],
   ['go', 'Go'],
