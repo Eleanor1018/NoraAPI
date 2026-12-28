@@ -36,12 +36,6 @@ func (s *Stream) SSE(event string, value any) error {
 	if err != nil {
 		return err
 	}
-	if !s.started {
-		s.Writer.Header().Set("Content-Type", "text/event-stream")
-		s.Writer.Header().Set("Cache-Control", "no-cache")
-		s.Writer.Header().Set("X-Accel-Buffering", "no")
-		s.started = true
-	}
 	frame := make([]byte, 0, len(data)+len(event)+18)
 	if event != "" {
 		frame = append(frame, "event: "...)
@@ -51,7 +45,21 @@ func (s *Stream) SSE(event string, value any) error {
 	frame = append(frame, "data: "...)
 	frame = append(frame, data...)
 	frame = append(frame, '\n', '\n')
-	if _, err = s.Writer.Write(frame); err != nil {
+	return s.flush(frame)
+}
+
+func (s *Stream) Heartbeat() error {
+	return s.flush([]byte(": ping\n\n"))
+}
+
+func (s *Stream) flush(frame []byte) error {
+	if !s.started {
+		s.Writer.Header().Set("Content-Type", "text/event-stream")
+		s.Writer.Header().Set("Cache-Control", "no-cache")
+		s.Writer.Header().Set("X-Accel-Buffering", "no")
+		s.started = true
+	}
+	if _, err := s.Writer.Write(frame); err != nil {
 		return err
 	}
 	return http.NewResponseController(s.Writer).Flush()

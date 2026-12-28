@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
+	"github.com/Eleanor1018/NoraAPI/internal/bridge"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -17,19 +19,27 @@ import (
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
 	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		result := turn.ErrInvalid // request rejected by the CLI protocol adapter
-		responses.New(func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
-			result = client.Run(ctx, req, func(event turn.Event) error {
+		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
+			return client.Run(ctx, req, func(event turn.Event) error {
 				if event.Usage != nil {
 					rec.Usage = *event.Usage
-					return nil
+					if rec.Protocol == Responses {
+						return nil
+					}
 				}
 				if event.Delta != "" || event.Call != nil {
 					rec.MarkContent()
 				}
 				return emit(event)
 			})
+		}
+		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
+			return nativeTurn(w, r, body, rec, run)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		result := turn.ErrInvalid
+		responses.New(func(ctx context.Context, session string, req turn.Request, emit turn.Emit) error {
+			result = run(ctx, session, req, emit)
 			if result == nil {
 				// The runner sent its end frame. A later downstream write
 				// failure is a transport result, not a new model outcome.
@@ -44,4 +54,32 @@ func Runner(client worker.Client) Endpoint {
 		}).ServeHTTP(w, r)
 		return result
 	}}
+}
+
+// The caller has already authorized the public model and reserved the
+// selected Runner. Neither the request body nor a codec can override it.
+func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record, run turn.Execute) error {
+	stream := &bridge.Stream{Writer: w}
+	var req turn.Request
+	var codec bridge.Encoder
+	var err error
+	switch rec.Protocol {
+	case Anthropic:
+		var streaming bool
+		req, streaming, err = bridge.DecodeAnthropic(body, rec.Model)
+		codec = bridge.NewAnthropic(stream, rec.Model, streaming)
+	case Gemini:
+		req, err = bridge.DecodeGemini(body, rec.Model)
+		codec = bridge.NewGemini(stream, rec.Model, strings.HasSuffix(r.PathValue("operation"), ":streamGenerateContent"))
+	default:
+		return turn.ErrModel
+	}
+	if err != nil {
+		return err
+	}
+	if err = bridge.Relay(r.Context(), stream, codec, req, run); err != nil {
+		return err
+	}
+	rec.Outcome = telemetry.Completed
+	return nil
 }

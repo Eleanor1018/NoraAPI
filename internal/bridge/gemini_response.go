@@ -23,6 +23,9 @@ func NewGemini(w *Stream, model string, stream bool) Encoder {
 }
 
 func (g *geminiEncoder) Emit(ev turn.Event) error {
+	if ev.KeepAlive && g.stream && ev.Delta == "" && ev.Call == nil {
+		return g.w.Heartbeat()
+	}
 	if ev.Usage != nil {
 		g.usage = telemetry.NormalizeUsage(ev.Usage, true)
 	}

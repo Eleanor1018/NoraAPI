@@ -14,6 +14,9 @@ import (
 // Keep client SDK errors in the selected protocol. Never include the upstream
 // body or an upstream credential failure in the response.
 func protocolError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, turn.ErrQuota) {
+		err = turn.ErrBusy
+	}
 	var limit *turn.RateLimit
 	if errors.As(err, &limit) && limit.After > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limit.After.Seconds()))))

@@ -21,7 +21,7 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if ev.Usage != nil || ev.KeepAlive {
+		if ev.Call == nil && ev.Delta == "" {
 			return codec.Emit(ev)
 		}
 		if called {
@@ -57,16 +57,15 @@ func declared(req turn.Request) (map[string]bool, error) {
 		return nil, turn.ErrInvalid
 	}
 	names := make(map[string]bool, len(req.Tools))
-	var item struct{ Type, Name string }
 	for _, raw := range req.Tools {
-		item.Name = ""
+		var item struct{ Name string }
 		if json.Unmarshal(raw, &item) != nil || item.Name == "" || names[item.Name] {
 			return nil, turn.ErrInvalid
 		}
 		names[item.Name] = true
 	}
 	for _, raw := range req.Input {
-		item.Name = ""
+		var item struct{ Type, Name string }
 		if json.Unmarshal(raw, &item) != nil || (item.Type == "function_call" && !names[item.Name]) {
 			return nil, turn.ErrInvalid
 		}

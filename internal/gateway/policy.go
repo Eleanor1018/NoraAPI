@@ -135,7 +135,7 @@ func (g *Gateway) visibleModels(digest auth.Digest, protocol string) ([]string, 
 	var visible []string
 	for _, m := range g.pool.Models(k.Seat) {
 		route, ok := g.backends.Resolve(k.Seat, m)
-		if ok && k.allows(m) && (protocol == "" || protocol == route.Protocol) {
+		if ok && k.allows(m) && (protocol == "" || route.Accepts(protocol)) {
 			visible = append(visible, m)
 		}
 	}
@@ -150,7 +150,7 @@ func (g *Gateway) resolveKey(digest auth.Digest, model, protocol, id string) (*a
 		return nil, backend.Route{}, reason
 	}
 	route, ok := g.backends.Resolve(k.Seat, model)
-	if !ok || route.Protocol != protocol || !g.pool.Publishes(k.Seat, model, id) {
+	if !ok || !route.Accepts(protocol) || !g.pool.Publishes(k.Seat, model, id) {
 		return nil, backend.Route{}, "model_unavailable"
 	}
 	return k, route, ""

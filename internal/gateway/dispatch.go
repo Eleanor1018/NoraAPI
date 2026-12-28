@@ -70,6 +70,12 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		}
 		defer g.releaseKey(a.key)
 		route := a.route
+		// Counting is an optional native API capability. Never invoke a
+		// subscription model or invent a token count for this request.
+		if rec == nil && route.Kind == scheduler.Runner {
+			publicError(w, r, http.StatusNotFound)
+			return
+		}
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
 		handled := false
 		var target *backend.Target
