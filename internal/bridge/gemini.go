@@ -27,6 +27,8 @@ type geminiRequest struct {
 	}
 	GenerationConfig struct {
 		CandidateCount     *int
+		Temperature, TopP  *float64
+		TopK               *int
 		MaxOutputTokens    *int
 		ResponseMimeType   string
 		ResponseModalities []string
@@ -173,7 +175,7 @@ func geminiFieldNames(value any, depth int) bool {
 			switch key {
 			case "function_call", "function_response", "thought_signature", "system_instruction",
 				"function_declarations", "parameters_json_schema", "tool_config", "function_calling_config",
-				"generation_config", "candidate_count", "max_output_tokens", "response_mime_type",
+				"generation_config", "candidate_count", "top_p", "top_k", "max_output_tokens", "response_mime_type",
 				"response_modalities", "thinking_config", "thinking_level", "thinking_budget", "include_thoughts":
 				words := strings.Split(key, "_")
 				for i := 1; i < len(words); i++ {
@@ -211,12 +213,15 @@ func (r *geminiRequest) configure(req *turn.Request) bool {
 	c := r.GenerationConfig
 	if c.CandidateCount != nil && *c.CandidateCount != 1 ||
 		c.MaxOutputTokens != nil && *c.MaxOutputTokens <= 0 ||
+		c.Temperature != nil && (*c.Temperature < 0 || *c.Temperature > 2) ||
+		c.TopP != nil && (*c.TopP < 0 || *c.TopP > 1) ||
+		c.TopK != nil && *c.TopK < 0 ||
 		c.ResponseMimeType != "" && c.ResponseMimeType != "text/plain" ||
 		len(c.ResponseModalities) > 0 && (len(c.ResponseModalities) != 1 || c.ResponseModalities[0] != "TEXT") {
 		return false
 	}
-	// CLI generation has model-specific output limits and no thought channel.
-	// The SDK's output budget and includeThoughts are advisory only.
+	// The CLI owns sampling and output limits. These hints and
+	// includeThoughts are accepted but do not override its settings.
 	t := c.ThinkingConfig
 	if t.ThinkingBudget != nil {
 		if t.ThinkingLevel != "" || *t.ThinkingBudget < -1 {

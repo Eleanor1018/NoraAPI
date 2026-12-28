@@ -98,6 +98,12 @@ func TestGeminiRejectsUnrepresentableInput(t *testing.T) {
 		user + `"tools":[{"functionDeclarations":[{"name":"x","parameters":{},"parametersJsonSchema":{}}]}]`,
 		user + `"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}`,
 		user + `"generationConfig":{"candidateCount":2}`,
+		user + `"generationConfig":{"temperature":-1}`,
+		user + `"generationConfig":{"temperature":2.1}`,
+		user + `"generationConfig":{"top_p":1.5}`,
+		user + `"generationConfig":{"topK":-1}`,
+		user + `"generationConfig":{"topK":"10"}`,
+		user + `"generationConfig":{"topK":2,"top_k":3}`,
 		user + `"generationConfig":{"responseMimeType":"application/json"}`,
 		user + `"generationConfig":{"stopSequences":["stop"]}`,
 		user + `"cachedContent":"secret"`,
@@ -153,6 +159,15 @@ func TestAntigravityResultRole(t *testing.T) {
 		req, err := DecodeGemini([]byte(body), "luna")
 		if (err == nil) != (id == "read1") || err == nil && !strings.Contains(string(req.Input[1]), "function_call_output") {
 			t.Fatal("unexpected result association", id)
+		}
+	}
+}
+
+func TestGeminiSamplingHints(t *testing.T) {
+	for _, cfg := range []string{`{"temperature":0,"topP":0.9,"topK":25}`, `{"top_p":1,"top_k":10}`} {
+		req, err := DecodeGemini([]byte(`{"contents":[{"parts":[{"text":"ok"}]}],"generationConfig":`+cfg+`}`), "luna")
+		if err != nil || len(req.Input) != 1 {
+			t.Fatalf("sampling hints rejected %s", cfg)
 		}
 	}
 }
