@@ -1,0 +1,131 @@
+//go:build unix
+
+package textcli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func agyProcessFixture(t *testing.T) Runner {
+	t.Helper()
+	r := agyFixture(t).WithAgyReuse()
+	t.Cleanup(r.Close)
+	const cli = `#!/bin/sh
+case "$*" in
+"login --status") echo 'Signed in as owner@example.org (Google OAuth).';exit 0;;
+"models") printf 'gemini-test\tGemini\n';exit 0;;
+"usage --json") exit 1;;
+esac
+echo '{"event":"init","conversation_id":"abc","init":{"model":"gemini-test"}}'
+n=0
+while IFS= read -r line;do
+ n=$((n+1))
+ case "$n:$line" in
+  2:*original*) exit 1;;
+  *:*testcancel*) read -r more;exit 1;;
+  *:*testtool*) echo '{"event":"step_update","step_update":{"conversation_id":"abc","step_type":"tool","state":"ACTIVE"}}';exit 1;;
+ esac
+ echo '{"event":"step_update","step_update":{"conversation_id":"abc","step_type":"agent_response","state":"DONE","text_delta":"ok"}}'
+ printf '{"event":"result","result":{"conversation_id":"abc","num_turns":%d,"response":"ok","status":"SUCCESS","usage":{"input_tokens":%d,"cache_read_tokens":%d}}}\n' "$n" "$((10*n))" "$((8*(n-1)))"
+done
+`
+	if err := os.WriteFile(r.Binary, []byte(cli), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func agyQuestion() turn.Request {
+	return turn.Request{Model: "gemini-test", Scope: strings.Repeat("a", 64), Input: []json.RawMessage{turn.TextMessage("user", "original")}}
+}
+
+func followAgy(q turn.Request, prompt string) turn.Request {
+	q.Input = append(q.Input, turn.TextMessage("assistant", "ok"), turn.TextMessage("user", prompt))
+	return q
+}
+
+func TestAgyProcessIsolation(t *testing.T) {
+	r := agyProcessFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	run := func(q turn.Request, cache int64) {
+		t.Helper()
+		var got int64 = -1
+		err := r.Run(ctx, q, func(e turn.Event) error {
+			if e.Usage != nil {
+				got = *e.Usage.Cached
+			}
+			return nil
+		})
+		if err != nil || got != cache {
+			t.Fatal("wrong continuation", err, got, cache)
+		}
+	}
+	q := agyQuestion()
+	run(q, 0)
+	old := r.slot.p.dir
+	q = followAgy(q, "more")
+	run(q, 8)
+	q = followAgy(q, "switch")
+	q.Scope = strings.Repeat("b", 64)
+	run(q, 0)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("old workspace retained")
+	}
+	q = followAgy(q, "changed")
+	q.Input[0] = turn.TextMessage("user", "edited")
+	run(q, 0)
+	q = followAgy(q, "another")
+	q.Input[len(q.Input)-2] = turn.TextMessage("assistant", "different")
+	run(q, 0)
+	q = followAgy(q, "changed instructions")
+	q.Instructions = "something new"
+	run(q, 0)
+	q.Scope = ""
+	run(q, 0)
+	if r.slot.p != nil {
+		t.Fatal("retained anonymous session")
+	}
+	run(agyQuestion(), 0)
+	if a, err := r.Probe(ctx, q.Model, nil); err != nil || !a.CanDispatch("antigravity") || r.slot.p != nil {
+		t.Fatal("probe did not retire session", a, err)
+	}
+}
+
+func TestAgyProcessTermination(t *testing.T) {
+	r := agyProcessFixture(t)
+	emit := func(turn.Event) error { return nil }
+	q := agyQuestion()
+	if err := r.Run(t.Context(), q, emit); err != nil {
+		t.Fatal(err)
+	}
+	next := followAgy(q, "testtool")
+	if err := r.Run(t.Context(), next, emit); !errors.Is(err, turn.ErrUnavailable) || r.slot.p != nil {
+		t.Fatal("tool", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := r.Run(ctx, followAgy(q, "testcancel"), emit); !errors.Is(err, context.DeadlineExceeded) || r.slot.p != nil {
+		t.Fatal("cancel", err)
+	}
+	if err := r.Run(t.Context(), q, emit); err != nil {
+		t.Fatal(err)
+	}
+	r.Account = "other@example.org"
+	if err := r.Run(t.Context(), next, emit); !errors.Is(err, account.ErrMismatch) || r.slot.p != nil {
+		t.Fatal("switched account", err)
+	}
+	r.Close()
+	if err := r.Run(t.Context(), q, emit); !errors.Is(err, turn.ErrUnavailable) {
+		t.Fatal("reopened slot")
+	}
+}

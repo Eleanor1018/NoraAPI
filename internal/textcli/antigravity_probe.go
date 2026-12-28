@@ -42,10 +42,14 @@ func (r Runner) agyIdentity(ctx context.Context, s session) error {
 		return account.ErrMismatch
 	}
 	after, err := os.Lstat(r.agyLoginFile())
-	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+	if err != nil || !sameAgyLogin(before, after) {
 		return turn.ErrUnavailable
 	}
 	return nil
+}
+
+func sameAgyLogin(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }
 
 func (r Runner) agyProbe(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {

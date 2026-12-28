@@ -23,6 +23,7 @@ import (
 )
 
 type Runner struct {
+	slot                  *agySlot
 	Provider, Binary, Key string
 	Home, Account         string // Dedicated local profile and expected identity for subscription runs.
 }
@@ -66,7 +67,6 @@ func (r Runner) openSession(model string) (session, error) {
 		if err != nil {
 			return session{}, err
 		}
-
 	}
 	home, err := os.MkdirTemp("", "nora-text-")
 	if err != nil {
@@ -127,6 +127,14 @@ func (r Runner) check(ctx context.Context, s session, model string) (account.Sna
 }
 
 func (r Runner) Probe(ctx context.Context, model string, publish func(account.Snapshot)) (a account.Snapshot, err error) {
+	if r.slot != nil {
+		r.slot.mu.Lock()
+		defer r.slot.mu.Unlock()
+		if r.slot.closed {
+			return a, turn.ErrUnavailable
+		}
+		r.slot.discard()
+	}
 	err = r.withSession(model, func(s session) error {
 		var e error
 		if r.Provider == "antigravity" {
@@ -150,6 +158,9 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 	input, err := buildTranscript(q)
 	if err != nil {
 		return err
+	}
+	if r.slot != nil {
+		return r.runAgy(ctx, q, input, emit)
 	}
 	return r.withSession(q.Model, func(s session) error {
 		if r.Provider == "antigravity" {
