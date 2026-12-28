@@ -16,6 +16,7 @@ NoraAPI 让本地编程助手通过一个平台 API Key 和 Base URL 访问已�
 | --- | --- |
 | 从空网关开始，在管理台创建后端和签发密钥 | [SQLite、PostgreSQL 与 Docker](deploy/README.md#从管理台开始) |
 | 用平台 Key 在本机运行 Codex | [连接专用 Runner 与真实账号测试](deploy/README.md#用管理台接通-codex) |
+| Antigravity CLI、Claude Code 调用 Luna | [原生协议接入 Codex Runner](deploy/README.md#原生协议接入-codex-runner) |
 | Claude Code、Gemini CLI | [原生客户端与后端 CLI](deploy/README.md#claude-code-和-gemini-cli) |
 | 只有上游 API Key | 编译 `go build -o bin/nora-gateway ./cmd/gateway`，参考 [API 单机部署](deploy/README.md#仅使用-api) |
 | 在服务器登录 Codex，客户端使用平台 Key | [Linux 与 macOS](deploy/README.md#linux-与-macos-本机启动) · [Windows](deploy/README.md#windows-原生-runner) |
@@ -90,7 +91,7 @@ flowchart LR
 
 **持久化**　用 `-config deploy/control.json -db /path/to/nora.db` 启动，或改用 `NORA_DATABASE_URL` 连接 PostgreSQL。两者均需独立、固定的 `NORA_MASTER_KEY`。管理配置加密保存，平台 Key 只留摘要。未指定数据库时使用内存，重启丢失管理端变更。只运行一个活跃网关。
 
-**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持文本和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，当前接受 Responses 文本对话。完整原生工具事件走对应的直连 API。暂不支持跨协议翻译、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
+**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，当前接受 Responses 文本对话。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
 
 ## 验证
 

@@ -85,9 +85,37 @@ printf '%s' "$NORA_CLIENT_KEY" | codex -c 'cli_auth_credentials_store="file"' lo
 codex -m gpt-6-sol -c 'cli_auth_credentials_store="file"' -c 'openai_base_url="http://127.0.0.1:8080/v1"'
 ```
 
+## 原生协议接入 Codex Runner
+
+同一个订阅 Runner 可以接收 Codex、Antigravity CLI 和 Claude Code 的请求。注册时保留 `provider=codex`、`protocol=responses` 和一个公开模型名。网关按入口识别客户端，复用同一份模型权限、席位和订阅。API 直连渠道仍按原生协议转发。
+
+先将平台 Key 放入当前终端的 `NORA_CLIENT_KEY`。下面的 `NORA_ORIGIN` 必须是受信任的 HTTPS 网关根地址，不含 `/v1`。反向代理需开放[示例中的精确路径](edge/nginx.conf.example)，保留 SSE 和查询参数，禁用响应缓冲。示例中的模型可替换为本席位已授权的名称。
+
+```sh
+: "${NORA_CLIENT_KEY:?请先设置平台 Key}"
+NORA_ORIGIN=https://api-test.example.com
+NORA_MODEL=gpt-5.6-luna
+
+# Antigravity CLI 1.6.4，仅本次运行启用 Gemini API 模式
+GEMINI_API_KEY="$NORA_CLIENT_KEY" GOOGLE_GEMINI_BASE_URL="$NORA_ORIGIN" \
+  agy --no-server --settings '{"modelProvider":"gemini"}' \
+  --model "gemini-api://$NORA_MODEL" -p 'Reply with OK'
+
+# Claude Code 2.1.309
+ANTHROPIC_API_KEY="$NORA_CLIENT_KEY" ANTHROPIC_BASE_URL="$NORA_ORIGIN" \
+  claude --bare --no-session-persistence --strict-mcp-config \
+  --model "$NORA_MODEL" --effort low -p 'Reply with OK'
+```
+
+Antigravity CLI 在有自定义地址时使用 `gemini-api://模型名`，不要再将地址写入模型名。桌面版的个人 Google AI Studio 密钥入口不能设置自定义地址。Claude Code 可能提示无法识别这个模型的上下文窗口。使用独立终端，避免同时设置其他认证头。Codex 客户端继续使用 `$NORA_ORIGIN/v1`。
+
+**边界**　客户端提供完整历史。支持系统指令、文本、客户端函数声明、单轮一个工具调用及下一轮工具结果。需要审批的操作仍在本机确认。图片、托管搜索、强制工具选择、结构化输出及原生精确计数不在支持范围内。CLI 无法保证采样和输出上限参数逐项生效。网关不合成思考签名。原生格式的错误不会泄露上游原文。
+
+在 macOS 安装这两款 CLI 后，执行 `NORA_BRIDGE_TEST=1 go test -race -count=1 -run '^TestOfflineBridgeCLI$' ./internal/gateway`。测试在临时目录使用回环模拟 Runner，检查真实客户端能否读取本机随机标记并继续处理事件流。
+
 ## Claude Code 和 Gemini CLI
 
-**原生客户端**　使用管理台 API 后端。上游密钥只配置在网关。客户端变量中的 `NORA_CLIENT_KEY` 由后台签发。供应商地址带版本，客户端网关地址使用根地址。下例用回环地址或 SSH 转发，只在需要的客户端进程中设置变量。
+**原生 API 直连**　需要供应商原生能力时，使用管理台 API 后端。上游密钥只配置在网关。客户端变量中的 `NORA_CLIENT_KEY` 由后台签发。供应商地址带版本，客户端网关地址使用根地址。下例用回环地址或 SSH 转发，只在需要的客户端进程中设置变量。
 
 | 客户端 | 协议 | 后端 Base URL | 网关调用 |
 | --- | --- | --- | --- |

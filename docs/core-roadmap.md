@@ -20,7 +20,7 @@ Codex 已通过[单设备实测](#codex-单设备验收)。下一步验证续聊
 | 2 | 渠道与模型 | [渠道](control-plane.md#渠道与模型)可配置多个公开模型及映射，共享容量、凭据和速率限制。支持试调用、启用、换密、修改和下线 | 在实际部署验证换密、排空和长流。真实上游试调用单独授权 |
 | 3 | 项目与接入 | [项目与密钥](control-plane.md#项目与密钥)支持项目暂停、有效期、公开模型白名单、并发、RPM 和无密钥的接入模板。入队和派发时复核 | 使用两个真实客户端验证不同项目同名会话、续聊和吊销隔离 |
 | 4 | 资源调度 | [调度器](../internal/scheduler/pool.go)按健康、容量、限速和亲和选实例。项目隔离会话，渠道共享额度，排队有上限 | 拆分线程串行与缓存亲和，补优先级、同层权重、公平排队与选路原因 |
-| 5 | 客户端覆盖 | Codex 支持文本和每轮一个本机工具调用。Claude、Gemini CLI 支持 Responses 文本，原生工具走直连 API | 验证 Codex 多工具、长上下文和 Responses WebSocket。分别验证 Claude、Gemini 原生 API 与 CLI 的能力边界。补 DeepSeek 兼容 API 端到端测试 |
+| 5 | 客户端覆盖 | Codex Runner 已接入 Codex、Antigravity CLI 和 Claude Code。Claude、Gemini Runner 支持 Responses 文本 | 验证 Codex 多工具、长上下文和 Responses WebSocket。分别验证 Claude、Gemini 原生 API 与 CLI 的能力边界。补 DeepSeek 兼容 API 端到端测试 |
 | 6 | 运营与扩展 | 单管理员、单活网关，支持 SQLite 或 PostgreSQL。看板与日志共用时间筛选，[历史记录](control-plane.md#使用日志)默认保留最近 4096 条 | 多人开放前补角色、管理操作审计和告警。按需加入长期统计、预算和自动部署。多活前须实现共享租约、额度协调并完成故障演练 |
 
 ### 渠道回归验收
@@ -58,6 +58,17 @@ P0.1 至 P0.5 已有实现及离线验证。P0.6 仍需各厂商授权账号在�
 | [本机工具往返](../internal/codex/live_test.go) | `TestDeployedCLI` 通过。客户端读取本机临时文件，最终回复与文件中的随机标记一致。两次 SSE 请求均正常结束 | `7PSU…HHMTGX`、`JRMV…7XK5PN` |
 
 网关共记录 3 次成功、0 次失败。已吊销临时项目 Key，确认无在途请求。耗时为单次观测。此次未覆盖跨设备隔离、主动取消或重新登录。
+
+### 原生客户端调用 Luna
+
+2026-12-28 06:00 UTC · [网关 4530b9b](https://github.com/Eleanor1018/NoraAPI/tree/4530b9b) 和现有 Codex 订阅 Runner。使用限定 `gpt-5.6-luna` 的临时 Key，分别在隔离目录中核对流式返回和仅存在于本机文件的随机内容。
+
+| 客户端 | 协议 | 文本测试 | 本机工具及后续回复 |
+| --- | --- | --- | --- |
+| Antigravity CLI 1.6.4 | Gemini SSE | 通过，`PSCW…GM4NFK` | `read_file` 通过，`5RTP…BUOOJJ`、`7J5Q…L3RGOC` |
+| Claude Code 2.1.309 | Messages SSE | 通过，`IAGD…HDELV4` | `Read` 通过，`RKPG…WDF75V`、`AOXH…LXUDZD` |
+
+以上六次请求均返回 HTTP 200 并记录为已完成。原有 Codex 的 `TestDeployedCLI` 同时通过回归。验收 Key 已吊销。操作步骤见[客户端配置](../deploy/README.md#原生协议接入-codex-runner)。
 
 ## 第一项的状态约定
 
