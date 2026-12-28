@@ -119,6 +119,67 @@ func TestFirstPercentilesAcrossPagesAndModels(t *testing.T) {
 	check(m.ByModel[1].Summary, 14, 19)
 }
 
+func TestOutputTPSUsesOnlyValidCompleteStreams(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	h := NewHistory(32)
+	r := Record{
+		StartedAt: end.Add(-time.Minute), Model: "a", Stream: true, Outcome: Completed, Transport: "complete",
+		FirstMS: i64(0), DurationMS: 500, Usage: Usage{Output: i64(6)},
+	}
+	h.Add(r)
+	r.Model, r.FirstMS, r.DurationMS, r.Usage.Output = "b", i64(500), 2000, i64(31)
+	h.Add(r)
+
+	r.Model = "invalid"
+	for _, alter := range []func(*Record){
+		func(r *Record) { r.Stream = false },
+		func(r *Record) { r.Outcome = Failed },
+		func(r *Record) { r.Transport = "cancelled" },
+		func(r *Record) { r.Transport = "" },
+		func(r *Record) { r.FirstMS = nil },
+		func(r *Record) { r.FirstMS = i64(-1) },
+		func(r *Record) { r.DurationMS = *r.FirstMS },
+		func(r *Record) { r.DurationMS = *r.FirstMS - 1 },
+		func(r *Record) { r.Usage.Output = nil },
+		func(r *Record) { r.Usage.Output = i64(1) },
+		func(r *Record) { r.Usage.Output = i64(0) },
+	} {
+		bad := r
+		alter(&bad)
+		h.Add(bad)
+	}
+
+	m := h.Metrics(end, time.Hour)
+	p := h.Query(Filter{Since: end.Add(-time.Hour), Until: end, Limit: 1})
+	if len(m.ByModel) != 3 || !reflect.DeepEqual(m.Summary, p.Summary) || !reflect.DeepEqual(m.ByModel, p.ByModel) {
+		t.Fatal("metrics and paginated usage log diverged")
+	}
+	// (5 + 30) tokens over (0.5 + 1.5) seconds.
+	if m.Summary.TPSSamples != 2 || m.Summary.OutputTPS == nil || *m.Summary.OutputTPS != 17.5 {
+		t.Fatalf("wrong weighted output rate: %+v", m.Summary)
+	}
+	invalid, a, b := m.ByModel[0], m.ByModel[1], m.ByModel[2]
+	if invalid.TPSSamples != 0 || invalid.OutputTPS != nil ||
+		a.TPSSamples != 1 || a.OutputTPS == nil || *a.OutputTPS != 10 ||
+		b.TPSSamples != 1 || b.OutputTPS == nil || *b.OutputTPS != 20 {
+		t.Fatalf("wrong output rates by model: %+v", m.ByModel)
+	}
+}
+
+func TestOutputTPSBeyondUint64(t *testing.T) {
+	h := NewHistory(8)
+	for range 8 {
+		h.Add(Record{
+			Stream: true, Outcome: Completed, Transport: "complete", FirstMS: i64(0),
+			DurationMS: 1 << 62, Usage: Usage{Output: i64(1<<61 + 1)},
+		})
+	}
+	s := h.Query(Filter{}).Summary
+	if s.TPSSamples != 8 || s.OutputTPS == nil || *s.OutputTPS != 500 {
+		t.Fatalf("overflow in accumulated output or elapsed time: %+v", s)
+	}
+}
+
 func TestMetricsOverwriteAndConsistency(t *testing.T) {
 	end := time.Now()
 	h := NewHistory(5)

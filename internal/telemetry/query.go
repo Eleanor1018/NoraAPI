@@ -58,6 +58,8 @@ type Summary struct {
 	AvgFirstMS    *int64   `json:"avg_first_ms"`
 	FirstP50MS    *int64   `json:"first_p50_ms"`
 	FirstP95MS    *int64   `json:"first_p95_ms"`
+	OutputTPS     *float64 `json:"output_tps"`
+	TPSSamples    int      `json:"tps_samples"`
 }
 
 // ModelSummary flattens Summary fields alongside the public model name.
@@ -161,12 +163,14 @@ func matchesFilter(r *Record, f *Filter) bool {
 }
 
 type summaryAcc struct {
-	summary    Summary
-	durSum     sum128
-	firstSum   sum128
-	firsts     []int64
-	cacheInput sum128
-	cacheHits  sum128
+	summary      Summary
+	durSum       sum128
+	firstSum     sum128
+	firsts       []int64
+	cacheInput   sum128
+	cacheHits    sum128
+	streamTokens sum128
+	streamMS     sum128
 }
 
 func (a *summaryAcc) add(r *Record) {
@@ -210,6 +214,16 @@ func (a *summaryAcc) add(r *Record) {
 		a.summary.CacheSamples++
 	}
 
+	// A model may finish even if the client disconnects. Measure only
+	// complete streams and exclude the first token and its wait time.
+	output, first := r.Usage.Output, r.FirstMS
+	if r.Stream && r.Outcome == Completed && r.Transport == "complete" &&
+		output != nil && *output > 1 && first != nil && *first >= 0 && r.DurationMS > *first {
+		a.streamTokens.add(*output - 1)
+		a.streamMS.add(r.DurationMS - *first)
+		a.summary.TPSSamples++
+	}
+
 	a.durSum.add(r.DurationMS)
 	if r.FirstMS != nil {
 		a.firstSum.add(*r.FirstMS)
@@ -232,6 +246,10 @@ func (a *summaryAcc) finish() (Summary, Latency) {
 	if s.CacheSamples > 0 {
 		ratio := a.cacheHits.nonNegativeFloat64() / a.cacheInput.nonNegativeFloat64()
 		s.CacheHitRatio = &ratio
+	}
+	if s.TPSSamples > 0 {
+		tps := 1000 * a.streamTokens.nonNegativeFloat64() / a.streamMS.nonNegativeFloat64()
+		s.OutputTPS = &tps
 	}
 	return s, first
 }

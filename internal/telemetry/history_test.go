@@ -63,13 +63,13 @@ func TestHistoryEmptyAndNil(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected summary object, got %#v", decoded["summary"])
 	}
-	for _, key := range []string{"avg_first_ms", "first_p50_ms", "first_p95_ms", "cache_hit_ratio"} {
+	for _, key := range []string{"avg_first_ms", "first_p50_ms", "first_p95_ms", "cache_hit_ratio", "output_tps"} {
 		if v, exists := summaryMap[key]; !exists || v != nil {
 			t.Fatalf("expected %s=null, got exists=%v val=%#v", key, exists, v)
 		}
 	}
-	if summaryMap["cache_samples"] != float64(0) {
-		t.Fatal("empty summary should report zero cache samples")
+	if summaryMap["cache_samples"] != float64(0) || summaryMap["tps_samples"] != float64(0) {
+		t.Fatal("empty summary should report zero cache and TPS samples")
 	}
 }
 
@@ -369,7 +369,7 @@ func TestHistoryUsageOutcomesAveragesAndModelSummaryJSON(t *testing.T) {
 	wantKeys := []string{
 		"model", "requests", "completed", "failed", "incomplete", "cancelled", "rejected",
 		"known_usage", "known_input", "known_output", "known_cached", "input_tokens", "output_tokens", "cached_tokens", "total_tokens",
-		"avg_duration_ms", "avg_first_ms", "first_p50_ms", "first_p95_ms", "cache_hit_ratio", "cache_samples",
+		"avg_duration_ms", "avg_first_ms", "first_p50_ms", "first_p95_ms", "cache_hit_ratio", "cache_samples", "output_tps", "tps_samples",
 	}
 	for _, k := range wantKeys {
 		if _, ok := m[k]; !ok {
