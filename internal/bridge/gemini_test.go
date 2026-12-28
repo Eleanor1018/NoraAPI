@@ -1,0 +1,109 @@
+package bridge
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func TestDecodeGeminiCLI(t *testing.T) {
+	req, err := DecodeGemini([]byte(`{
+		"systemInstruction":{"role":"user","parts":[{"text":"first"},{"text":"second"}]},
+		"generationConfig":{"maxOutputTokens":65536,"thinkingConfig":{"includeThoughts":true,"thinkingBudget":-1}},
+		"tools":[{"functionDeclarations":[
+			{"name":"read","description":"Read file","parametersJsonSchema":{"type":"object","properties":{"file_name":{"type":"string"}},"required":["file_name"]}},
+			{"name":"list"}
+		]}],
+		"contents":[
+			{"parts":[{"text":"one"},{"text":" two\n"}]},
+			{"role":"model","parts":[
+				{"thought":true,"text":"private"},{"text":"answer","thoughtSignature":"opaque"},
+				{"functionCall":{"id":"fc1","name":"read","args":{"file_name":"README.md","n":9007199254740993}},"thoughtSignature":"private"}
+			]},
+			{"role":"user","parts":[{"functionResponse":{"name":"read","id":"fc1","response":{"result":"雪雁","ok":true}}},{"text":"more"}]},
+			{"role":"model","parts":[{"functionCall":{"name":"list"}}]},
+			{"role":"function","parts":[{"functionResponse":{"name":"list","response":{"error":"denied"}}}]}
+		]
+	}`), "luna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Model != "luna" || req.Instructions != "first\nsecond" || req.Effort != "" || len(req.Input) != 8 || len(req.Tools) != 2 {
+		t.Fatalf("bad request %#v", req)
+	}
+	raw, _ := json.Marshal(req)
+	if strings.Contains(string(raw), "private") || strings.Contains(string(raw), "opaque") ||
+		!strings.Contains(string(req.Tools[0]), `"required":["file_name"]`) || !strings.Contains(string(req.Tools[1]), `"parameters":{"type":"object","properties":{}}`) {
+		t.Fatalf("unexpected metadata or tools %s", raw)
+	}
+	type item struct {
+		Role, Content, Name, Arguments, Output string
+		CallID                                 string `json:"call_id"`
+	}
+	items := make([]item, len(req.Input))
+	for i, raw := range req.Input {
+		if err := json.Unmarshal(raw, &items[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if items[0].Role != "user" || items[0].Content != "one" || items[1].Content != " two\n" ||
+		items[2].Role != "assistant" || items[2].Content != "answer" ||
+		items[3].Name != "read" || items[3].CallID != "fc1" || items[3].Arguments != `{"file_name":"README.md","n":9007199254740993}` ||
+		items[4].CallID != "fc1" || items[4].Output != `{"result":"雪雁","ok":true}` ||
+		items[5].Content != "more" || items[6].Arguments != "{}" || items[6].CallID == "" ||
+		items[6].CallID != items[7].CallID || items[7].Output != `{"error":"denied"}` {
+		t.Fatalf("bad history %+v", items)
+	}
+}
+
+func TestGeminiOpenAPISchema(t *testing.T) {
+	req, err := DecodeGemini([]byte(`{
+		"contents":[{"parts":[{"text":"hi"}]}],
+		"tools":[{"functionDeclarations":[{"name":"read","parameters":{
+			"type":"OBJECT","properties":{"type":{"type":"ARRAY","items":{"type":"STRING"}}},
+			"default":{"type":"KEEP"},"required":["type"]
+		}}]}],
+		"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}},
+		"toolConfig":{"functionCallingConfig":{"mode":"NONE"}}
+	}`), "luna")
+	if err != nil || req.ToolChoice != "none" || req.Effort != "high" || len(req.Tools) != 1 {
+		t.Fatalf("bad request %+v, err %v", req, err)
+	}
+	schema := string(req.Tools[0])
+	for _, want := range []string{`"type":"array"`, `"type":"object"`, `"type":"string"`, `"type":"KEEP"`, `"required":["type"]`} {
+		if !strings.Contains(schema, want) {
+			t.Errorf("missing %q in %s", want, schema)
+		}
+	}
+}
+
+func TestGeminiRejectsUnrepresentableInput(t *testing.T) {
+	const user = `"contents":[{"parts":[{"text":"hi"}]}],`
+	const call = `"contents":[{"role":"model","parts":[{"functionCall":{"id":"a","name":"read"}}]},`
+	for _, fields := range []string{
+		`"contents":[]`,
+		`"contents":[{"role":"system","parts":[{"text":"override"}]}]`,
+		`"contents":[{"parts":[{"inlineData":{"data":"AAAA"},"text":"caption"}]}]`,
+		`"contents":[{"parts":[{"functionCall":{"name":"read"}}]}]`,
+		`"contents":[{"parts":[{"functionResponse":{"name":"read","response":{}}}]}]`,
+		`"contents":[{"role":"model","parts":[{"functionCall":{"name":"read"}}]}]`,
+		call + `{"parts":[{"functionResponse":{"id":"b","name":"read","response":{}}}]}]`,
+		call + `{"parts":[{"functionResponse":{"id":"a","name":"write","response":{}}}]}]`,
+		call + `{"role":"model","parts":[{"functionCall":{"id":"b","name":"read"}}]},
+			{"parts":[{"functionResponse":{"name":"read","response":{}}},{"functionResponse":{"name":"read","response":{}}}]}]`,
+		user + `"tools":[{"googleSearch":{}}]`,
+		user + `"tools":[{"functionDeclarations":[{"name":"x","parameters":{},"parametersJsonSchema":{}}]}]`,
+		user + `"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}`,
+		user + `"generationConfig":{"candidateCount":2}`,
+		user + `"generationConfig":{"responseMimeType":"application/json"}`,
+		user + `"generationConfig":{"stopSequences":["stop"]}`,
+		user + `"cachedContent":"secret"`,
+	} {
+		if _, err := DecodeGemini([]byte("{"+fields+"}"), "luna"); !errors.Is(err, turn.ErrInvalid) {
+			t.Errorf("accepted %s", fields)
+		}
+	}
+}

@@ -1,0 +1,209 @@
+package bridge
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// Only wire fields that have a defined meaning on the CLI path are accepted.
+// Opaque user data (in particular function arguments) stays as raw JSON.
+type geminiRequest struct {
+	SystemInstruction *geminiContent
+	Contents          []geminiContent
+	Tools             []struct {
+		FunctionDeclarations []struct {
+			Name, Description                string
+			Parameters, ParametersJsonSchema json.RawMessage
+		}
+	}
+	ToolConfig struct {
+		FunctionCallingConfig struct {
+			Mode string
+		}
+	}
+	GenerationConfig struct {
+		CandidateCount     *int
+		MaxOutputTokens    *int
+		ResponseMimeType   string
+		ResponseModalities []string
+		ThinkingConfig     struct {
+			IncludeThoughts bool
+			ThinkingLevel   string
+			ThinkingBudget  *int
+		}
+	}
+}
+
+type geminiContent struct {
+	Role  string
+	Parts []geminiPart
+}
+
+type geminiPart struct {
+	Text             *string
+	Thought          bool
+	ThoughtSignature string
+	FunctionCall     *struct {
+		ID, Name string
+		Args     json.RawMessage
+	}
+	FunctionResponse *struct {
+		ID, Name string
+		Response json.RawMessage
+	}
+}
+
+// DecodeGemini translates the native request body. The path supplies the model.
+func DecodeGemini(body []byte, model string) (turn.Request, error) {
+	var wire geminiRequest
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if !json.Valid(body) || dec.Decode(&wire) != nil {
+		return turn.Request{}, turn.ErrInvalid
+	}
+	req := turn.Request{Model: model}
+	if !wire.configure(&req) {
+		return turn.Request{}, turn.ErrInvalid
+	}
+	if sys := wire.SystemInstruction; sys != nil {
+		if sys.Role != "" && sys.Role != "system" && sys.Role != "user" {
+			return turn.Request{}, turn.ErrInvalid
+		}
+		var lines []string
+		for _, p := range sys.Parts {
+			if p.Text == nil || p.Thought || p.ThoughtSignature != "" || p.FunctionCall != nil || p.FunctionResponse != nil {
+				return turn.Request{}, turn.ErrInvalid
+			}
+			lines = append(lines, *p.Text)
+		}
+		req.Instructions = strings.Join(lines, "\n")
+	}
+	for _, tool := range wire.Tools {
+		if len(tool.FunctionDeclarations) == 0 {
+			return turn.Request{}, turn.ErrInvalid
+		}
+		for _, fn := range tool.FunctionDeclarations {
+			schema := fn.ParametersJsonSchema
+			if len(fn.Parameters) != 0 {
+				if len(schema) != 0 {
+					return turn.Request{}, turn.ErrInvalid
+				}
+				var err error
+				schema, err = geminiParameters(fn.Parameters)
+				if err != nil {
+					return turn.Request{}, turn.ErrInvalid
+				}
+			}
+			if err := AddTool(&req, fn.Name, fn.Description, schema); err != nil {
+				return turn.Request{}, err
+			}
+		}
+	}
+	var h History
+	for _, content := range wire.Contents {
+		if len(content.Parts) == 0 {
+			return turn.Request{}, turn.ErrInvalid
+		}
+		for _, p := range content.Parts {
+			if err := p.appendTo(&h, content.Role); err != nil {
+				return turn.Request{}, err
+			}
+		}
+	}
+	if !h.Complete() {
+		return turn.Request{}, turn.ErrInvalid
+	}
+	req.Input = h.Items
+	return req, nil
+}
+
+func (r *geminiRequest) configure(req *turn.Request) bool {
+	switch mode := strings.ToLower(r.ToolConfig.FunctionCallingConfig.Mode); mode {
+	case "", "mode_unspecified":
+	case "auto", "none":
+		req.ToolChoice = mode
+	default:
+		return false
+	}
+	c := r.GenerationConfig
+	if c.CandidateCount != nil && *c.CandidateCount != 1 ||
+		c.MaxOutputTokens != nil && *c.MaxOutputTokens <= 0 ||
+		c.ResponseMimeType != "" && c.ResponseMimeType != "text/plain" ||
+		len(c.ResponseModalities) > 0 && (len(c.ResponseModalities) != 1 || c.ResponseModalities[0] != "TEXT") {
+		return false
+	}
+	// CLI generation has model-specific output limits and no thought channel.
+	// The SDK's output budget and includeThoughts are advisory only.
+	t := c.ThinkingConfig
+	if t.ThinkingBudget != nil {
+		if t.ThinkingLevel != "" || *t.ThinkingBudget < -1 {
+			return false
+		}
+		if *t.ThinkingBudget == 0 {
+			req.Effort = "none"
+		}
+		return true
+	}
+	switch level := strings.ToLower(t.ThinkingLevel); level {
+	case "", "thinking_level_unspecified":
+	case "minimal", "low", "medium", "high":
+		req.Effort = level
+	default:
+		return false
+	}
+	return true
+}
+
+func (p geminiPart) appendTo(h *History, role string) error {
+	if role == "" {
+		role = "user"
+	}
+	if (p.Thought || p.ThoughtSignature != "") && role != "model" {
+		return turn.ErrInvalid
+	}
+	switch {
+	case p.FunctionCall != nil:
+		if role != "model" || p.FunctionResponse != nil || p.Text != nil || p.Thought {
+			return turn.ErrInvalid
+		}
+		call := p.FunctionCall
+		if call.ID == "" {
+			call.ID = "gemini_call_" + strconv.Itoa(len(h.Items))
+		}
+		if len(call.Args) == 0 {
+			call.Args = json.RawMessage(`{}`)
+		}
+		return h.Call(call.ID, call.Name, call.Args)
+	case p.FunctionResponse != nil:
+		result := p.FunctionResponse
+		if (role != "user" && role != "function" && role != "tool") || p.Text != nil || !object(result.Response) || result.Name == "" {
+			return turn.ErrInvalid
+		}
+		// Earlier clients omit IDs. Match by name only if unambiguous.
+		if result.ID == "" {
+			for id, name := range h.calls {
+				if name == result.Name {
+					if result.ID != "" {
+						return turn.ErrInvalid
+					}
+					result.ID = id
+				}
+			}
+		}
+		return h.Result(result.ID, result.Name, string(result.Response))
+	case role == "model" && (p.Thought || p.Text == nil && p.ThoughtSignature != ""):
+		// Never inject Gemini reasoning or opaque signatures as visible text.
+		return nil
+	case p.Text != nil && (role == "user" || role == "model"):
+		if role == "model" {
+			role = "assistant"
+		}
+		return h.Text(role, *p.Text)
+	default:
+		return turn.ErrInvalid
+	}
+}
