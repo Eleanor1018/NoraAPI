@@ -80,6 +80,7 @@ func TestNativeIngressMatrix(t *testing.T) {
 		{Kind: "runner", Provider: "codex", Protocol: Responses},
 		{Kind: "runner", Provider: "claude", Protocol: Responses},
 		{Kind: "runner", Provider: "gemini", Protocol: Responses},
+		{Kind: "runner", Provider: "antigravity", Protocol: Responses},
 		{Kind: "api", Provider: "codex", Protocol: Responses},
 		{Kind: "api", Provider: "anthropic", Protocol: Anthropic},
 		{Kind: "api", Provider: "google", Protocol: Gemini},

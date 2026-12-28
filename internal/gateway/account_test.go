@@ -94,3 +94,41 @@ func TestAccountHealthAcrossTransports(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityTextOnlyIngress(t *testing.T) {
+	tokens(t)
+	id := worker.Identity{ID: "home", Provider: "antigravity", Seat: "s", Model: "model"}
+	// This worker sends a tool call after its first delta, even when the
+	// client did not offer tools. It must never reach the public stream.
+	srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), stub{}))
+	defer srv.Close()
+	cfg := strings.NewReplacer(`"provider":"codex"`, `"provider":"antigravity"`,
+		`"connection":"reverse"`, `"connection":"http","url":"`+srv.URL+`"`).Replace(reverseConfig)
+	g, err := Load(strings.NewReader(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := true
+	g.pool.ObserveRunner(id.ID, &account.Snapshot{Login: account.Verified, Listed: &listed, CheckedAt: 1}, true)
+	h := g.Handler(nil)
+	newKey(t, h, "CLIENT", `"project":"`+newProject(t, h, "agy")+`","models":["model"]`)
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions", "/v1/messages/count_tokens"} {
+		if got := call(h, "POST", path, "CLIENT", `{"model":"model"}`).Code; got != 404 {
+			t.Errorf("%s got %d", path, got)
+		}
+	}
+	if call(h, "POST", "/v1beta/models/model:generateContent", "CLIENT", "{}").Code != 404 ||
+		strings.Contains(call(h, "GET", "/v1beta/models", "CLIENT", "").Body.String(), "models/model") {
+		t.Fatal("Antigravity exposed as a Gemini route")
+	}
+	const tools = `{"model":"model","input":"hi","tools":[{"type":"function","name":"exec"}]}`
+	if got := call(h, "POST", "/v1/responses", "CLIENT", tools).Code; got != 400 {
+		t.Fatal("accepted dynamic tools", got)
+	}
+	out := call(h, "POST", "/v1/responses", "CLIENT", `{"model":"model","input":"hi","stream":true}`)
+	body := out.Body.String()
+	if out.Code != 200 || !strings.Contains(body, "response.failed") || strings.Contains(body, "tool_call") ||
+		strings.Contains(body, "exec") || strings.Contains(body, "response.completed") {
+		t.Fatal("untrusted tool event escaped the Runner", body)
+	}
+}

@@ -25,10 +25,19 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
+	// Antigravity accepts plain conversations. Never expose an unexpected
+	// CLI tool request to a client that could execute it locally.
+	textOnly := client.Provider == "antigravity"
 	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
+			if textOnly && len(req.Tools) != 0 {
+				return turn.ErrInvalid
+			}
 			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
 			return client.Run(ctx, req, func(event turn.Event) error {
+				if textOnly && event.Call != nil {
+					return turn.ErrUnavailable
+				}
 				if event.Usage != nil {
 					rec.Usage = *event.Usage
 					if rec.Protocol == Responses {
