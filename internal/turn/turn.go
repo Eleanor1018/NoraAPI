@@ -26,6 +26,26 @@ type Request struct {
 	Effort       string            `json:"effort,omitempty"`
 }
 
+// TextMessage gives top-level string prompts and their later history entries
+// the same wire representation, including escaping and field order.
+func TextMessage(role, text string) json.RawMessage {
+	kind := "input_text"
+	if role == "assistant" {
+		kind = "output_text"
+	}
+	type part struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	type message struct {
+		Type    string `json:"type"`
+		Role    string `json:"role"`
+		Content []part `json:"content"`
+	}
+	raw, _ := json.Marshal(message{"message", role, []part{{kind, text}}})
+	return raw
+}
+
 // Event is a text delta, a terminal client-side function request, a usage
 // snapshot or a keepalive. An error-free return from Execute signals completion.
 type Event struct {

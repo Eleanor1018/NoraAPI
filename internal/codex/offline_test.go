@@ -160,7 +160,7 @@ func TestOfflineCLI(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ thread, input, want string }{
-		{"one", `[{"role":"user","content":"Remember EGRET"}]`, "EGRET"},
+		{"one", `"Remember EGRET"`, "EGRET"},
 		{"two", `"What name?"`, "UNKNOWN"},
 		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"EGRET"},{"role":"user","content":"What name?"}]`, "EGRET"},
 		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"OK"},{"role":"user","content":"What name?"}]`, "EGRET"},

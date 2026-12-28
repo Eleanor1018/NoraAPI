@@ -267,17 +267,6 @@ func (h *handler) decodeRequest(w http.ResponseWriter, r *http.Request) (parsedR
 	}, nil
 }
 
-type normalizedMessage struct {
-	Type    string                `json:"type"`
-	Role    string                `json:"role"`
-	Content []normalizedInputText `json:"content"`
-}
-
-type normalizedInputText struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
 func parseInput(raw json.RawMessage) ([]json.RawMessage, *httpError) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -296,18 +285,7 @@ func parseInput(raw json.RawMessage) ([]json.RawMessage, *httpError) {
 			e := badRequest("input", "invalid_value", "input must not be empty")
 			return nil, &e
 		}
-		item, err := marshalJSON(normalizedMessage{
-			Type: "message",
-			Role: "user",
-			Content: []normalizedInputText{
-				{Type: "input_text", Text: text},
-			},
-		})
-		if err != nil {
-			e := serverError()
-			return nil, &e
-		}
-		return []json.RawMessage{json.RawMessage(item)}, nil
+		return []json.RawMessage{turn.TextMessage("user", text)}, nil
 
 	case '[':
 		var items []json.RawMessage

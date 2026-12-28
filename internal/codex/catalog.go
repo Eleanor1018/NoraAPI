@@ -1,4 +1,4 @@
-// Package codex bridges one complete request to one ephemeral App Server thread.
+// Package codex bridges full conversation histories to isolated App Server threads.
 package codex
 
 import (
@@ -68,11 +68,7 @@ func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 				if json.Unmarshal(item.Content, &text) != nil {
 					return nil, nil, turn.ErrInvalid
 				}
-				kind := "input_text"
-				if item.Role == "assistant" {
-					kind = "output_text"
-				}
-				raw, _ = json.Marshal(object{"type": "message", "role": item.Role, "content": []object{{"type": kind, "text": text}}})
+				raw = turn.TextMessage(item.Role, text)
 			} else if item.Type == "" {
 				raw, _ = json.Marshal(object{"type": "message", "role": item.Role, "content": item.Content})
 			}
