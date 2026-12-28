@@ -81,8 +81,14 @@ func readAgyStream(out io.Reader, model string, emit turn.Emit, finished func())
 			if id == "" || r.Conversation != id || r.Status != "SUCCESS" || r.Turns != 1 || text.Len() == 0 || r.Response != text.String() {
 				return turn.ErrUnavailable
 			}
-			// agy already includes cache reads in input, and thinking in output.
-			u := telemetry.NormalizeUsage(&telemetry.Usage{Input: r.Usage.Input, Output: r.Usage.Output, Total: r.Usage.Total, Cached: r.Usage.Cached}, false)
+			// agy 1.6.4 subtracts cache reads from both input and total.
+			// Thinking tokens are already part of output.
+			u := telemetry.NormalizeUsage(&telemetry.Usage{
+				Input:  addNonNeg(r.Usage.Input, r.Usage.Cached),
+				Output: r.Usage.Output,
+				Total:  addNonNeg(r.Usage.Total, r.Usage.Cached),
+				Cached: r.Usage.Cached,
+			}, false)
 			if u != nil {
 				if err := emit(turn.Event{Usage: u}); err != nil {
 					return err

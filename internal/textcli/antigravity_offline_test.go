@@ -71,7 +71,7 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 					t.Errorf("unexpected tool declarations: %+v", body.Tools)
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", tc.part)
+				fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":12,"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", tc.part)
 			}))
 			defer server.Close()
 
@@ -80,17 +80,21 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 				t.Fatalf("got %d model calls, want one", requests.Load())
 			}
 			var text string
-			var total int64
+			var total, input, cached int64
 			err := readAgyStream(bytes.NewReader(out), agyOfflineModel, func(e turn.Event) error {
 				text += e.Delta
 				if e.Usage != nil && e.Usage.Total != nil {
 					total += *e.Usage.Total
+					if e.Usage.Input != nil && e.Usage.Cached != nil {
+						input += *e.Usage.Input
+						cached += *e.Usage.Cached
+					}
 				}
 				return nil
 			}, nil)
 			if tc.denied == "" {
-				if err != nil || strings.TrimSpace(text) != "offline-response" || total != 23 {
-					t.Fatalf("text=%q total=%d err=%v", text, total, err)
+				if err != nil || strings.TrimSpace(text) != "offline-response" || total != 23 || input != 20 || cached != 12 {
+					t.Fatalf("text=%q input=%d cached=%d total=%d err=%v", text, input, cached, total, err)
 				}
 				return
 			}

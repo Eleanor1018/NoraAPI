@@ -35,6 +35,10 @@ func TestAgyStream(t *testing.T) {
 			return nil
 		}, func() { count++ })
 		want := &telemetry.Usage{Input: i64(123), Cached: tc.cached, Output: i64(9), Total: i64(132)}
+		if tc.cached != nil {
+			*want.Input += *tc.cached
+			*want.Total += *tc.cached
+		}
 		if err != nil || got != "ok" || count != 1 || len(usage) != 1 || !sameUsage(usage[0], want) {
 			t.Fatal(err, got, count, usage)
 		}
