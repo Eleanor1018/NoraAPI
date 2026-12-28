@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,11 @@ func TestLunaCacheControls(t *testing.T) {
 	}
 	user := msg("user", prefix.String()+"Reply OK.")
 	again := msg("user", "Once more. Reply OK.")
-	for _, group := range []string{"cold", "warm_process", "same_thread"} {
+	groups := []string{"cold", "warm_process", "same_thread"}
+	if os.Getenv("NORA_LUNA_REVERSE") == "1" {
+		slices.Reverse(groups)
+	}
+	for _, group := range groups {
 		var id string
 		run := func(s *rpc, round int, start time.Time) error {
 			items := []json.RawMessage{user}
