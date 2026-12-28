@@ -88,7 +88,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			return nil
 		}
 		session := a.key.session(responses.SessionHint(r.Header))
-		if route.Kind == scheduler.Runner && route.Provider == "codex" {
+		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity") {
 			session = runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
 			if session != "" {
 				r = backend.WithRunnerScope(r, session)

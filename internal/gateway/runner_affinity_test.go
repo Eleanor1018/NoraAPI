@@ -11,27 +11,29 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
-type codexDispatch struct {
+type runnerDispatch struct {
 	replica, scope string
 	release        chan struct{}
 }
 
 // Observe the serialized worker request while holding its scheduler lease.
-type codexTransport chan codexDispatch
+type runnerTransport chan runnerDispatch
 
-func (calls codexTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+func (calls runnerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer r.Body.Close()
 	var req turn.Request
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		return nil, err
 	}
-	call := codexDispatch{r.URL.Host, req.Scope, make(chan struct{})}
+	call := runnerDispatch{r.URL.Host, req.Scope, make(chan struct{})}
 	calls <- call
 	select {
 	case <-r.Context().Done():
@@ -44,6 +46,15 @@ func (calls codexTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestCodexRunnerSessionAffinity(t *testing.T) {
+	testRunnerSessionAffinity(t, "codex")
+}
+
+func TestAntigravityRunnerSessionAffinity(t *testing.T) {
+	testRunnerSessionAffinity(t, "antigravity")
+}
+
+func testRunnerSessionAffinity(t *testing.T, provider string) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		tokens(t)
 		g, err := Load(strings.NewReader(bootstrap))
@@ -57,23 +68,26 @@ func TestCodexRunnerSessionAffinity(t *testing.T) {
 		project := `"project":"` + newProject(t, h, "shared") + `"`
 		firstKey := newKey(t, h, "ONE", project)
 		newKey(t, h, "TWO", project)
-		calls := make(codexTransport, 5)
-		route := backend.Route{Kind: scheduler.Runner, Provider: "codex", Protocol: backend.Responses, UpstreamModel: "m"}
-		for _, id := range []string{"a", "b"} {
-			client := worker.Client{URL: "http://" + id, Secret: os.Getenv("SECRET"), Transport: calls}
-			if err := g.backends.Register(id, "s", "m", route, backend.Runner(client)); err != nil {
+		calls := make(runnerTransport, 5)
+		listed := true
+		for _, replica := range []struct{ id, model string }{{"a", "m"}, {"b", "m"}, {"c", "n"}} {
+			id, model := replica.id, replica.model
+			route := backend.Route{Kind: scheduler.Runner, Provider: provider, Protocol: backend.Responses, UpstreamModel: model, AuthMode: account.Subscription}
+			identity := worker.Identity{ID: id, Seat: "s", Model: model, Provider: provider, AuthMode: account.Subscription}
+			client := worker.Client{Identity: identity, URL: "http://" + id, Secret: os.Getenv("SECRET"), Transport: calls}
+			if err := g.backends.Register(id, "s", model, route, backend.Runner(client)); err != nil {
 				t.Fatal(err)
 			}
-			g.pool.Extend(nil, []scheduler.Worker{{ID: id, Seat: "s", Model: "m", Kind: scheduler.Runner, Provider: "codex"}})
-			g.pool.Observe(id, true)
+			g.pool.Extend(nil, []scheduler.Worker{{ID: id, Seat: "s", Model: model, Kind: scheduler.Runner, Provider: provider}})
+			g.pool.ObserveRunner(id, &account.Snapshot{Login: account.Verified, Listed: &listed, CheckedAt: 1}, true)
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		const hint = "private-thread"
 		forged := strings.Repeat("f", 64)
-		start := func(key, thread string) <-chan int {
-			body := `{"model":"m","input":"hello","scope":"` + forged + `","prompt_cache_key":"not-a-session"}`
+		start := func(key, model, thread string) <-chan int {
+			body := `{"model":"` + model + `","input":"hello","scope":"` + forged + `","prompt_cache_key":"not-a-session"}`
 			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer "+os.Getenv(key))
 			if thread != "" {
@@ -89,14 +103,14 @@ func TestCodexRunnerSessionAffinity(t *testing.T) {
 			synctest.Wait()
 			return done
 		}
-		next := func() codexDispatch {
+		next := func() runnerDispatch {
 			t.Helper()
 			if len(calls) != 1 {
 				t.Fatalf("expected one new dispatch, got %d", len(calls))
 			}
 			return <-calls
 		}
-		finish := func(d codexDispatch, done <-chan int) {
+		finish := func(d runnerDispatch, done <-chan int) {
 			t.Helper()
 			close(d.release)
 			if code := <-done; code != 200 {
@@ -105,13 +119,17 @@ func TestCodexRunnerSessionAffinity(t *testing.T) {
 			synctest.Wait()
 		}
 
-		one := start("ONE", hint)
+		one := start("ONE", "m", hint)
 		first := next()
-		queued := start("ONE", hint)
+		digest := auth.Key(os.Getenv("ONE"))
+		if first.scope != runnerScope(digest, g.keys[digest], backend.Responses, "m", hint) {
+			t.Fatal("dispatch did not bind the key, protocol, model and thread to the worker scope")
+		}
+		queued := start("ONE", "m", hint)
 		if len(calls) != 0 || g.pool.Status().Queued != 1 {
 			t.Fatal("same key and thread reached an idle replica concurrently")
 		}
-		two := start("TWO", hint)
+		two := start("TWO", "m", hint)
 		other := next()
 		if first.replica == other.replica || first.scope == other.scope ||
 			len(first.scope) != 64 || len(other.scope) != 64 || first.scope == forged || other.scope == forged {
@@ -125,12 +143,21 @@ func TestCodexRunnerSessionAffinity(t *testing.T) {
 		}
 		finish(resumed, queued)
 
-		a := start("ONE", "")
+		for _, tc := range []struct{ model, thread string }{{"n", hint}, {"m", "another-thread"}} {
+			done := start("ONE", tc.model, tc.thread)
+			d := next()
+			if d.scope == first.scope || d.scope != runnerScope(digest, g.keys[digest], backend.Responses, tc.model, tc.thread) {
+				t.Fatal("different model or thread reused a scope")
+			}
+			finish(d, done)
+		}
+
+		a := start("ONE", "m", "")
 		left := next()
-		b := start("ONE", "")
+		b := start("ONE", "m", strings.Repeat("x", 129))
 		right := next()
 		if left.replica == right.replica || left.scope != "" || right.scope != "" {
-			t.Fatal("body fields established a session without a header")
+			t.Fatal("body fields or a truncated header established a session")
 		}
 		finish(left, a)
 		finish(right, b)
@@ -144,8 +171,8 @@ func TestCodexRunnerSessionAffinity(t *testing.T) {
 				hits++
 			}
 		}
-		if page.Total != 5 || hits != 1 {
-			t.Fatalf("completed=%d affinity=%d, want 5 and 1", page.Total, hits)
+		if page.Total != 7 || hits != 1 {
+			t.Fatalf("completed=%d affinity=%d, want 7 and 1", page.Total, hits)
 		}
 	})
 }
