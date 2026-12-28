@@ -64,3 +64,16 @@ func TestAgyStdin(t *testing.T) {
 		t.Fatal("unsafe framing")
 	}
 }
+
+func TestAgyCumulativeUsage(t *testing.T) {
+	first := agyCounters{Input: i64(18094), Cached: i64(0), Output: i64(40), Total: i64(18134)}
+	second := agyCounters{Input: i64(20301), Cached: i64(16037), Output: i64(60), Total: i64(20361)}
+	want := &telemetry.Usage{Input: i64(18244), Cached: i64(16037), Output: i64(20), Total: i64(18264)}
+	if !sameUsage(second.delta(first, false), want) || first.delta(second, false) != nil {
+		t.Fatal("miscounted cumulative usage")
+	}
+	first.Cached = nil
+	if second.delta(first, false).Cached != nil {
+		t.Fatal("assumed missing baseline was zero")
+	}
+}
