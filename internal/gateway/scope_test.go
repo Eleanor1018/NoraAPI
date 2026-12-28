@@ -1,11 +1,12 @@
 package gateway
 
 import (
-	"github.com/Eleanor1018/NoraAPI/internal/auth"
-	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/auth"
+	"github.com/Eleanor1018/NoraAPI/internal/responses"
 )
 
 func TestRunnerScopeBoundaries(t *testing.T) {
@@ -16,7 +17,13 @@ func TestRunnerScopeBoundaries(t *testing.T) {
 	if len(base) != 64 || strings.Contains(base, "secret") || base != scope(http.Header{"Thread-Id": {"secret"}}) {
 		t.Fatal("unstable or raw scope")
 	}
-	for _, h := range []http.Header{nil, {"Session-Id": {"one", "two"}}, {"Thread-Id": {strings.Repeat("a", 129)}}} {
+	if scope(http.Header{"Thread-Id": {"secret"}, "Session-Id": {"other"}}) != base {
+		t.Fatal("lost thread priority")
+	}
+	for _, h := range []http.Header{
+		nil, {"Session-Id": {"one", "two"}}, {"Thread-Id": {strings.Repeat("a", 129)}},
+		{"Thread-Id": {"a,b"}}, {"Thread-Id": {"a"}, "Thread_id": {"b"}}, {"Session-Id": {"a"}, "Session_id": {"b"}},
+	} {
 		if scope(h) != "" {
 			t.Fatal("ambiguous scope")
 		}

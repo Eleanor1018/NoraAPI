@@ -482,8 +482,17 @@ func sessionHint(h http.Header, strict bool) string {
 		if len(values) == 0 {
 			continue
 		}
-		if strict && (len(values) != 1 || len(values[0]) > maxSessionBytes) {
-			return ""
+		if strict {
+			if len(values) != 1 || len(values[0]) > maxSessionBytes || strings.Contains(values[0], ",") {
+				return ""
+			}
+			// Codex sends both thread and session IDs. Preserve thread priority,
+			// but do not let a second spelling override the same identifier.
+			if key == "Thread-Id" || key == "Session-Id" {
+				if len(h.Values(strings.Replace(key, "-", "_", 1))) != 0 {
+					return ""
+				}
+			}
 		}
 		if s := sanitizeSession(values[0]); s != "" {
 			return s
