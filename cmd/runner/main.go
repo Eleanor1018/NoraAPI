@@ -121,6 +121,11 @@ func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, se
 		defer warm.Close() // Stop the monitor before releasing its CLI profile.
 		cli = warm
 	}
+	if r, ok := cli.(textcli.Runner); ok && id.Provider == "antigravity" && os.Getenv("NORA_AGY_REUSE") == "1" {
+		warm := r.WithAgyReuse()
+		defer warm.Close()
+		cli = warm
+	}
 	var executor worker.Runner = cli
 	if id.AuthMode == account.Subscription {
 		monitor := account.Monitor(ctx, cli, id.Provider, id.Model, account.RefreshInterval)
