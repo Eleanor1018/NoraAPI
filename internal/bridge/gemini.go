@@ -282,7 +282,10 @@ func (p geminiPart) appendTo(h *geminiHistory, role string) error {
 		return h.Call(call.ID, call.Name, call.Args)
 	case p.FunctionResponse != nil:
 		result := p.FunctionResponse
-		if (role != "user" && role != "function" && role != "tool") || p.Text != nil || !object(result.Response) || result.Name == "" {
+		// agy labels a client result as model. Only accept that variant
+		// when it identifies a pending call explicitly, never by name alone.
+		validRole := role == "user" || role == "function" || role == "tool" || (role == "model" && result.ID != "")
+		if !validRole || p.Text != nil || p.Thought || !object(result.Response) || result.Name == "" {
 			return turn.ErrInvalid
 		}
 		// Earlier clients omit IDs. Match by name only if unambiguous.

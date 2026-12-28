@@ -146,3 +146,13 @@ func TestGeminiProtoNames(t *testing.T) {
 		t.Fatalf("bad legacy conversion %+v, err %v", req, err)
 	}
 }
+
+func TestAntigravityResultRole(t *testing.T) {
+	for _, id := range []string{"read1", "other", ""} {
+		body := `{"contents":[{"role":"model","parts":[{"functionCall":{"id":"read1","name":"read_file","args":{}}}]},{"role":"model","parts":[{"functionResponse":{"id":"` + id + `","name":"read_file","response":{"output":"local"}}}]}]}`
+		req, err := DecodeGemini([]byte(body), "luna")
+		if (err == nil) != (id == "read1") || err == nil && !strings.Contains(string(req.Input[1]), "function_call_output") {
+			t.Fatal("unexpected result association", id)
+		}
+	}
+}
