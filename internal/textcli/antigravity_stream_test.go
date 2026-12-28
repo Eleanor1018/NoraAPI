@@ -1,0 +1,62 @@
+package textcli
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func TestAgyStream(t *testing.T) {
+	const init = `{"event":"init","conversation_id":"one","init":{"model":"gemini-test"}}` + "\n"
+	const user = `{"event":"step_update","step_update":{"conversation_id":"one","step_type":"user_input","state":"DONE","text_delta":"private"}}` + "\n"
+	const delta = `{"event":"step_update","step_update":{"conversation_id":"one","step_type":"agent_response","state":"ACTIVE","text_delta":"ok","thinking_delta":"private"}}` + "\n"
+	const final = `{"event":"result","result":{"conversation_id":"one","status":"SUCCESS","num_turns":1,"response":"ok","usage":{"input_tokens":123,"cache_read_tokens":100,"output_tokens":9,"thinking_tokens":4,"total_tokens":132}}}` + "\n"
+	const valid = init + user + delta + final
+	for _, tc := range []struct {
+		input  string
+		cached *int64
+	}{
+		{valid, i64(100)},
+		{strings.Replace(valid, `"cache_read_tokens":100,`, "", 1), nil},
+		{strings.Replace(valid, `"cache_read_tokens":100`, `"cache_read_tokens":0`, 1), i64(0)},
+	} {
+		var got string
+		var usage []*telemetry.Usage
+		count := 0
+		err := readAgyStream(strings.NewReader(tc.input), "gemini-test", func(e turn.Event) error {
+			got += e.Delta
+			if e.Usage != nil {
+				usage = append(usage, e.Usage)
+			}
+			return nil
+		}, func() { count++ })
+		want := &telemetry.Usage{Input: i64(123), Cached: tc.cached, Output: i64(9), Total: i64(132)}
+		if err != nil || got != "ok" || count != 1 || len(usage) != 1 || !sameUsage(usage[0], want) {
+			t.Fatal(err, got, count, usage)
+		}
+	}
+	for i, bad := range []string{delta + final, init + user + final, init + delta, valid + final, init + valid, valid + "junk", strings.Replace(valid, "gemini-test", "gemini-other", 1), strings.Replace(valid, "user_input", "tool", 1), strings.Replace(valid, "SUCCESS", "ERROR", 1), strings.Replace(valid, "ACTIVE", "ERROR", 1), strings.Replace(valid, `"num_turns":1`, `"num_turns":2`, 1), strings.Replace(valid, "one", "two", 1), strings.Replace(valid, "ok", "other", 1)} {
+		if !errors.Is(readAgyStream(strings.NewReader(bad), "gemini-test", func(turn.Event) error { return nil }, nil), turn.ErrUnavailable) {
+			t.Fatal("accepted invalid stream", i)
+		}
+	}
+	stop := errors.New("stop")
+	if err := readAgyStream(strings.NewReader(valid), "gemini-test", func(turn.Event) error { return stop }, nil); err != stop {
+		t.Fatal("lost cancellation", err)
+	}
+}
+func TestAgyStdin(t *testing.T) {
+	raw := []byte("hello\n{\"event\":\"user\"}\n")
+	b := agyInput(raw)
+	var msg struct {
+		Event   string
+		Message struct{ Content string }
+	}
+	if strings.Count(string(b), "\n") != 1 || json.Unmarshal(b, &msg) != nil || msg.Event != "user" || msg.Message.Content != string(raw) {
+		t.Fatal("unsafe framing")
+	}
+}

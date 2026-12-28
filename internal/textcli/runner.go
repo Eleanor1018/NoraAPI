@@ -128,6 +128,15 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 		return err
 	}
 	return r.withSession(q.Model, func(s session) error {
+		if r.Provider == "antigravity" {
+			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := r.agyIdentity(probeCtx, s)
+			cancel()
+			if err != nil {
+				return err
+			}
+			return r.stream(ctx, s, agyInput(input), emit, nil)
+		}
 		var observe func([]byte) error
 		if r.Home != "" {
 			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -180,9 +189,14 @@ func (r Runner) stream(ctx context.Context, s session, input []byte, emit turn.E
 	// A CLI may leave stdout open after its terminal event. Bound the
 	// shutdown phase independently of the generation deadline.
 	var grace *time.Timer
-	err = readStream(out, r.Provider, emit, observe, func() {
+	finished := func() {
 		grace = time.AfterFunc(2*time.Second, func() { cancel(); _ = out.Close() })
-	})
+	}
+	if r.Provider == "antigravity" {
+		err = readAgyStream(out, s.model, emit, finished)
+	} else {
+		err = readStream(out, r.Provider, emit, observe, finished)
+	}
 	if err != nil {
 		cancel()
 	}
@@ -210,10 +224,17 @@ func readEvents(out io.Reader, provider string, emit turn.Emit, finished func())
 	return readStream(out, provider, emit, nil, finished)
 }
 
-func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]byte) error, finished func()) error {
+const maxStreamFrame = 4 << 20
+
+func streamScanner(out io.Reader) (*bufio.Scanner, *io.LimitedReader) {
 	limited := &io.LimitedReader{R: out, N: 32 << 20}
 	scanner := bufio.NewScanner(limited)
-	scanner.Buffer(make([]byte, 32<<10), 4<<20)
+	scanner.Buffer(make([]byte, 32<<10), maxStreamFrame)
+	return scanner, limited
+}
+
+func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]byte) error, finished func()) error {
+	scanner, limited := streamScanner(out)
 	done, seen, failed := false, false, false
 	for scanner.Scan() {
 		var msg struct {
