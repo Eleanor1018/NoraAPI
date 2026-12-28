@@ -28,6 +28,9 @@ func (r Runner) Probe(ctx context.Context, model string, publish func(account.Sn
 			a.Listed = s.listed(model)
 			timer.Stop()
 		}
+		if a.Login != account.Verified || a.Blocked() || a.Listed == nil {
+			s.retire = true
+		}
 		return nil
 	})
 	return a, err

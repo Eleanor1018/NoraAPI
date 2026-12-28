@@ -1,0 +1,125 @@
+//go:build unix
+
+package codex
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+const listedFixture = `echo '{"id":4,"result":{"data":[{"id":"test"}]}}'
+read -r auth
+`
+
+func TestWarmProbeAndAccountChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, route, plan string
+		want              error
+	}{
+		{"stable", "", "", nil},
+		{"workspace", "new-workspace", "", errMismatch},
+		{"plan", "", "free", errMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := probeFixture(t, listedFixture+`echo '{"id":5,"result":{"workspaceRouting":{"chatGPTAccountId":"`+tc.route+`"},"account":{"type":"chatgpt","email":"test@invalid.example","planType":"`+tc.plan+`"}}}'
+read -r done`).WithReuse()
+			defer r.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			_, err := r.Probe(ctx, "test", func(account.Snapshot) {})
+			cancel()
+			if err != nil || r.slot.proc == nil {
+				t.Fatal("probe failed", err)
+			}
+			if lock, err := lockHome(); err == nil {
+				lock.Close()
+				t.Fatal("released active profile")
+			}
+			first := r.slot.proc.rpc
+			called := false
+			err = r.withServer(t.Context(), func(s *rpc) error {
+				called = true
+				if first != s {
+					t.Fatal("late cancellation killed process")
+				}
+				if err := r.withServer(t.Context(), nil); !errors.Is(err, turn.ErrBusy) {
+					t.Fatal("admitted concurrent request")
+				}
+				return nil
+			})
+			if !errors.Is(err, tc.want) || called != (tc.want == nil) || (r.slot.proc == nil) != (tc.want != nil) {
+				t.Fatalf("err=%v called=%v", err, called)
+			}
+			r.Close()
+			if err := r.withServer(t.Context(), nil); !errors.Is(err, turn.ErrUnavailable) {
+				t.Fatal("closed runner reopened")
+			}
+			lock, err := lockHome()
+			if err != nil {
+				t.Fatal("retained home after shutdown", err)
+			}
+			lock.Close()
+		})
+	}
+}
+
+func TestRetireCancelledOrIncompleteProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		cancel       bool
+	}{
+		{"cancel", "exec sleep 20", true},
+		{"incomplete", `echo '{"id":4,"error":{"code":1}}'`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := probeFixture(t, tc.script).WithReuse()
+			defer r.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := time.Now()
+			_, err := r.Probe(ctx, "test", func(account.Snapshot) {
+				if tc.cancel {
+					cancel()
+				}
+			})
+			if err != nil || r.slot.proc != nil || time.Since(start) > 5*time.Second {
+				t.Fatal("probe not retired", err)
+			}
+		})
+	}
+}
+
+func TestProcessLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			uses, threads int
+			retire        bool
+		}{
+			{"idle", 1, 1, false}, {"uses", maxProcessUses - 1, 1, false}, {"threads", 1, maxThreads, false}, {"tool", 1, 1, true},
+		} {
+			var closed atomic.Bool
+			r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+			r.slot.proc = &process{rpc: &rpc{started: tc.threads, retire: tc.retire}, uses: tc.uses, cancel: func() {}, close: func() { closed.Store(true) }}
+			if err := r.withServer(t.Context(), func(*rpc) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "idle" {
+				if closed.Load() {
+					t.Fatal("premature expiry")
+				}
+				time.Sleep(idleLimit + time.Second)
+				synctest.Wait()
+			}
+			if !closed.Load() || r.slot.proc != nil {
+				t.Errorf("%s lease survived", tc.name)
+			}
+		}
+	})
+}

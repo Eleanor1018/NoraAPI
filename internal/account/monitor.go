@@ -20,7 +20,7 @@ type Provider interface {
 }
 
 // Monitored serializes use of the dedicated CLI home. A turn preempts an
-// idle refresh, waits for process teardown, then acquires the home itself.
+// idle refresh and waits until the probe has released the provider.
 type Monitored struct {
 	runner  Provider
 	stop    context.CancelFunc
@@ -55,8 +55,8 @@ func Monitor(parent context.Context, r Provider, model string, interval time.Dur
 	return m
 }
 
-// Close cancels idle checks and waits for the CLI process, temporary directory
-// and exclusive home lock to be cleaned up before the host exits.
+// Close cancels idle checks and waits for probe teardown. The owner can then
+// close any provider resources retained between calls.
 func (m *Monitored) Close() {
 	m.stop()
 	<-m.stopped

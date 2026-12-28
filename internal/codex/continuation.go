@@ -111,7 +111,7 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
 		return err
 	}
-	if !s.interrupted && receipt.valid() {
+	if !s.retire && receipt.valid() {
 		if s.threads == nil {
 			s.threads = make(map[string]checkpoint)
 		}

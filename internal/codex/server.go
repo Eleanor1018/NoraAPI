@@ -124,15 +124,15 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
-	started     int
-	threads     map[string]checkpoint
-	receipt     *turnReceipt
-	interrupted bool // Interrupted tool turns leave unread RPC state.
-	plan        string
-	accountID   string // Local comparison only. Never leave the Runner.
-	write       *json.Encoder
-	scan        *bufio.Scanner
-	seq         int
+	started   int
+	threads   map[string]checkpoint
+	receipt   *turnReceipt
+	retire    bool // Do not reuse after interrupted tools or incomplete probes.
+	plan      string
+	accountID string // Local comparison only. Never leave the Runner.
+	write     *json.Encoder
+	scan      *bufio.Scanner
+	seq       int
 }
 type message struct {
 	ID     json.RawMessage
@@ -273,7 +273,7 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if err != nil {
 				return err
 			}
-			s.interrupted = true
+			s.retire = true
 			// No tool runs here. The next HTTP request supplies the result in history.
 			_ = s.write.Encode(object{"id": s.seq + 1, "method": "turn/interrupt", "params": object{"threadId": thread, "turnId": p.TurnID}})
 			return emit(event)

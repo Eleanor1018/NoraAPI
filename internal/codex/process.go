@@ -105,7 +105,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 	stop := context.AfterFunc(ctx, p.cancel)
 	keep := false
 	defer func() {
-		if !stop() || !keep || ctx.Err() != nil || p.interrupted || r.slot == nil || p.uses >= maxProcessUses || p.started >= maxThreads {
+		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || p.uses >= maxProcessUses || p.started >= maxThreads {
 			slot.discard()
 		} else {
 			slot.expire()
