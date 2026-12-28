@@ -22,19 +22,20 @@ type Provider interface {
 // Monitored serializes use of the dedicated CLI home. A turn preempts an
 // idle refresh and waits until the probe has released the provider.
 type Monitored struct {
-	runner  Provider
-	stop    context.CancelFunc
-	stopped chan struct{}
-	latest  atomic.Pointer[Snapshot]
-	mu      sync.Mutex
-	running bool
-	cancel  context.CancelFunc
-	done    chan struct{}
+	runner   Provider
+	provider string
+	stop     context.CancelFunc
+	stopped  chan struct{}
+	latest   atomic.Pointer[Snapshot]
+	mu       sync.Mutex
+	running  bool
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
-func Monitor(parent context.Context, r Provider, model string, interval time.Duration) *Monitored {
+func Monitor(parent context.Context, r Provider, provider, model string, interval time.Duration) *Monitored {
 	ctx, stopMonitor := context.WithCancel(parent)
-	m := &Monitored{runner: r, stop: stopMonitor, stopped: make(chan struct{})}
+	m := &Monitored{runner: r, provider: provider, stop: stopMonitor, stopped: make(chan struct{})}
 	check := func(ctx context.Context) (Snapshot, error) {
 		return r.Probe(ctx, model, m.Observe)
 	}
@@ -160,7 +161,7 @@ func (m *Monitored) Run(ctx context.Context, req turn.Request, emit turn.Emit) e
 		}
 	}
 	// A negative observation can arrive before the next gateway heartbeat.
-	if m.latest.Load().Blocked() {
+	if !m.latest.Load().CanDispatch(m.provider) {
 		return turn.ErrUnavailable
 	}
 	err := m.runner.RunObserved(ctx, req, emit, m.Observe)

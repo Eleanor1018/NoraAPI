@@ -94,8 +94,8 @@ func run() {
 		if err == nil && a.Login != account.Verified {
 			err = errors.New("could not verify the subscription login")
 		}
-		if err == nil && *provider == "antigravity" && (a.Blocked() || a.Listed == nil || !*a.Listed) {
-			err = errors.New("could not confirm availability of the requested agy model")
+		if err == nil && *provider == "antigravity" && !a.CanDispatch(*provider) {
+			err = errors.New("could not confirm availability of the requested model")
 		}
 		if err == nil && *provider == "codex" && os.Getenv("NORA_CODEX_PLAN") != "" {
 			if a.Plan != os.Getenv("NORA_CODEX_PLAN") || a.Blocked() || a.Listed == nil || !*a.Listed {
@@ -123,7 +123,7 @@ func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, se
 	}
 	var executor worker.Runner = cli
 	if id.AuthMode == account.Subscription {
-		monitor := account.Monitor(ctx, cli, id.Model, account.RefreshInterval)
+		monitor := account.Monitor(ctx, cli, id.Provider, id.Model, account.RefreshInterval)
 		defer monitor.Close()
 		executor = monitor
 	}

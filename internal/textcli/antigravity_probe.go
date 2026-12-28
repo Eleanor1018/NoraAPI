@@ -49,10 +49,17 @@ func (r Runner) agyIdentity(ctx context.Context, s session) error {
 }
 
 func (r Runner) agyProbe(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {
-	if err := r.agyIdentity(ctx, s); err != nil {
+	// Leave time within the monitor deadline to invalidate an old listing
+	// on a catalog timeout. A foreground cancellation preserves the last probe.
+	catalogCtx, cancelCatalog := context.WithTimeout(ctx, 8*time.Second)
+	defer cancelCatalog()
+	if err := r.agyIdentity(catalogCtx, s); err != nil {
+		if catalogCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			return account.Snapshot{CheckedAt: time.Now().Unix(), Login: account.Unconfirmed}, nil
+		}
 		return account.Snapshot{}, err
 	}
-	out, _, _, err := r.output(ctx, s.dir, s.env, []string{"models"})
+	out, _, _, err := r.output(catalogCtx, s.dir, s.env, []string{"models"})
 	if ctx.Err() != nil {
 		return account.Snapshot{}, ctx.Err()
 	}

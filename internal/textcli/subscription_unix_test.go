@@ -52,7 +52,7 @@ echo '{"type":"result","subtype":"success","is_error":false}'
 	set := func(file, content string) { write(filepath.Join(r.Home, file), content) }
 	set("email", r.Account)
 	set("state", "ok")
-	m := account.Monitor(t.Context(), r, "model", time.Hour)
+	m := account.Monitor(t.Context(), r, r.Provider, "model", time.Hour)
 	defer m.Close()
 	req := turn.Request{Model: "model", Input: []json.RawMessage{json.RawMessage(`{"role":"user","content":"hello"}`)}}
 	var text string
@@ -90,7 +90,7 @@ echo '{"type":"result","subtype":"success","is_error":false}'
 			t.Fatal("cached identity cleared remote refusal")
 		}
 		m.Close()
-		m = account.Monitor(t.Context(), r, "model", time.Hour)
+		m = account.Monitor(t.Context(), r, r.Provider, "model", time.Hour)
 		defer m.Close()
 		run(nil)
 	}

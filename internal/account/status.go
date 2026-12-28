@@ -43,3 +43,15 @@ func (s *Snapshot) Valid() bool {
 func (s *Snapshot) Blocked() bool {
 	return s != nil && (s.Login == LoginRequired || s.Login == Mismatch || s.Limited)
 }
+
+// Antigravity requires positive model evidence on both sides of the worker
+// connection. Other CLIs use their model catalog as a diagnostic only.
+func (s *Snapshot) CanDispatch(provider string) bool {
+	if s.Blocked() {
+		return false
+	}
+	if provider == "antigravity" {
+		return s != nil && s.Login == Verified && s.Listed != nil && *s.Listed
+	}
+	return true
+}

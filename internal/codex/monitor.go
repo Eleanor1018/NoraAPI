@@ -9,7 +9,7 @@ import (
 )
 
 func (r Runner) Monitor(ctx context.Context, model string) *account.Monitored {
-	return account.Monitor(ctx, r, model, account.RefreshInterval)
+	return account.Monitor(ctx, r, "codex", model, account.RefreshInterval)
 }
 
 func (r Runner) RunObserved(ctx context.Context, req turn.Request, emit turn.Emit, _ func(account.Snapshot)) error {

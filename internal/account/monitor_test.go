@@ -75,3 +75,18 @@ func TestEventWindowFreshness(t *testing.T) {
 		t.Fatal("disclosed another account's usage")
 	}
 }
+
+func TestAntigravityRechecksCatalogBeforeHeartbeat(t *testing.T) {
+	m := &Monitored{provider: "antigravity"}
+	listed, missing := true, false
+	m.Observe(Snapshot{Login: Verified, CheckedAt: 12, Listed: &listed})
+	if !m.AccountStatus().CanDispatch(m.provider) {
+		t.Fatal("listed model unavailable")
+	}
+	for _, s := range []Snapshot{{Login: Verified, CheckedAt: 13, Listed: &missing}, {Login: Verified, CheckedAt: 14}, {Login: Unconfirmed, CheckedAt: 15, Listed: &listed}} {
+		m.Observe(s)
+		if err := m.Run(t.Context(), turn.Request{}, nil); !errors.Is(err, turn.ErrUnavailable) {
+			t.Fatal(err)
+		}
+	}
+}
