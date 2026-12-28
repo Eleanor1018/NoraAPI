@@ -19,7 +19,7 @@ const (
 	Chat      = "chat_completions"
 )
 
-// A public model on a seat has exactly one protocol and billing path.
+// A public model on a seat has exactly one upstream protocol and billing path.
 // API replicas may have different vendor names for that public model.
 type Route struct {
 	Kind, Protocol, Provider, UpstreamModel, AuthMode string
@@ -190,4 +190,14 @@ func (r *Registry) Probes() map[string]Probe {
 		}
 	}
 	return probes
+}
+
+// Accepts describes request formats, not a change of upstream or billing.
+// Direct APIs and text-only runners keep their native contract.
+func (route Route) Accepts(protocol string) bool {
+	if route.Protocol == protocol {
+		return true
+	}
+	return route.Kind == "runner" && route.Provider == "codex" && route.Protocol == Responses &&
+		(protocol == Anthropic || protocol == Gemini)
 }

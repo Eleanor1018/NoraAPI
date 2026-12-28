@@ -74,3 +74,21 @@ func TestDraftPreservesBillingBoundaryAndTargetIdentity(t *testing.T) {
 		t.Fatal("publication changed the binding, admitted a stale policy or mutated the old snapshot")
 	}
 }
+
+func TestNativeIngressMatrix(t *testing.T) {
+	for _, r := range []Route{
+		{Kind: "runner", Provider: "codex", Protocol: Responses},
+		{Kind: "runner", Provider: "claude", Protocol: Responses},
+		{Kind: "runner", Provider: "gemini", Protocol: Responses},
+		{Kind: "api", Provider: "codex", Protocol: Responses},
+		{Kind: "api", Provider: "anthropic", Protocol: Anthropic},
+		{Kind: "api", Provider: "google", Protocol: Gemini},
+	} {
+		for _, p := range []string{Anthropic, Gemini, Responses, Chat, "unknown"} {
+			want := r.Protocol == p || r.Kind == "runner" && r.Provider == "codex" && (p == Anthropic || p == Gemini)
+			if r.Accepts(p) != want {
+				t.Fatalf("%+v accepts %s = %v", r, p, !want)
+			}
+		}
+	}
+}
