@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
 // TestOfflineNativeCLI runs the official clients with clean homes. The macOS
@@ -78,7 +80,7 @@ func TestOfflineNativeCLI(t *testing.T) {
 			}
 			srv := httptest.NewServer(h)
 			defer srv.Close()
-			out, stderr, err := runNativeClient(t, tc.client, tc.model, srv.URL, issued.Key)
+			out, stderr, err := runNativeClient(t, tc.client, tc.model, srv.URL, issued.Key, t.TempDir(), "--tools", "")
 			if err != nil || hits.Load() != 1 || strings.TrimSpace(out) != "NORA_NATIVE_OK" {
 				t.Fatalf("cli=%v upstream=%d stdout=%.600q stderr=%.700q", err, hits.Load(), out, stderr)
 			}
@@ -86,7 +88,41 @@ func TestOfflineNativeCLI(t *testing.T) {
 	}
 }
 
-func runNativeClient(t *testing.T, client, model, origin, key string) (string, string, error) {
+// TestOfflineBridgeCLI uses real native clients but a synthetic Codex worker.
+func TestOfflineBridgeCLI(t *testing.T) {
+	if runtime.GOOS != "darwin" || os.Getenv("NORA_BRIDGE_TEST") != "1" {
+		t.Skip("opt in with NORA_BRIDGE_TEST=1 on macOS")
+	}
+	const model = "gpt-5.6-luna"
+	for _, tc := range []struct{ client, protocol string }{{"agy", "gemini"}, {"claude", "anthropic"}} {
+		t.Run(tc.client, func(t *testing.T) {
+			tokens(t)
+			id := worker.Identity{ID: "pod", Seat: "s", Model: model, Provider: "codex"}
+			pod := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), usageRunner{}))
+			defer pod.Close()
+			cfg := strings.NewReplacer("http://localhost:9000", pod.URL, `"model":"model"`, `"model":"`+model+`"`).Replace(config)
+			g, err := Load(strings.NewReader(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.pool.Observe("pod", true)
+			h := g.Handler(nil)
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+
+			out, stderr, err := runNativeClient(t, tc.client, model, srv.URL, os.Getenv("KEY"), t.TempDir(), "--effort", "low")
+			page := requestLog(t, h, "", "private-output", os.Getenv("KEY"))
+			if err != nil || strings.TrimSpace(out) != "private-output" || page.Summary.Completed != 1 || len(page.Items) != 1 {
+				t.Fatalf("cli=%v stdout=%.600q stderr=%.700q requests=%+v", err, out, stderr, page.Items)
+			}
+			if r := page.Items[0]; r.Protocol != tc.protocol || r.Provider != "codex" || !r.Stream || r.Model != model {
+				t.Fatalf("unexpected route: %+v", r)
+			}
+		})
+	}
+}
+
+func runNativeClient(t *testing.T, client, model, origin, key, dir string, claudeFlags ...string) (string, string, error) {
 	t.Helper()
 	binary := os.Getenv("NORA_" + strings.ToUpper(client) + "_BIN")
 	if binary == "" {
@@ -108,10 +144,38 @@ func runNativeClient(t *testing.T, client, model, origin, key string) (string, s
 	}
 	env := []string{"PATH=" + binPath, "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8"}
 	profile := fmt.Sprintf(`(version 1)(allow default)(deny network*)(allow network-outbound (remote tcp "localhost:%s"))`, strings.TrimPrefix(origin, "http://127.0.0.1:"))
-	args := []string{"-p", profile, path, "-p", "Hello", "--model", model, "--output-format", "text"}
+	// These standalone binaries need no other files under the real home.
+	if client != "gemini" {
+		realHome, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err = filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile += fmt.Sprintf(`(deny file-read-data file-write* (subpath %q))(allow file-read-data (literal %q))`, realHome, path)
+	}
+	args := []string{"-p", "Hello"}
+	if client != "agy" {
+		args = append(args, "--model", model, "--output-format", "text")
+	}
 	if client == "claude" {
 		env = append(env, "CLAUDE_CONFIG_DIR="+home+"/.claude", "ANTHROPIC_BASE_URL="+origin, "ANTHROPIC_API_KEY="+key, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
-		args = append(args, "--bare", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--permission-mode", "dontAsk", "--no-session-persistence")
+		args = append(args, "--bare", "--strict-mcp-config", "--disable-slash-commands", "--permission-mode", "dontAsk", "--no-session-persistence")
+		args = append(args, claudeFlags...)
+	} else if client == "agy" {
+		// Even --no-server starts an ephemeral loopback listener.
+		profile += `(allow network-bind network-inbound (local tcp "localhost:*"))`
+		settings := filepath.Join(home, ".gemini", "antigravity-cli")
+		if err := os.MkdirAll(settings, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(settings, "settings.json"), []byte(`{"modelProvider":"gemini"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "GOOGLE_GEMINI_BASE_URL="+origin, "GEMINI_API_KEY="+key)
+		args = append(args, "--no-server", "--model", "gemini-api://"+model, "--disable-slash-commands")
 	} else {
 		// Gemini CLI 0.74 auto-selects "gateway" for a custom URL, but
 		// its headless validation requires the API key auth type.
@@ -126,8 +190,8 @@ func runNativeClient(t *testing.T, client, model, origin, key string) (string, s
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", args...)
-	cmd.Dir = t.TempDir()
+	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile, path}, args...)...)
+	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = 2 * time.Second
 	var stderr strings.Builder
