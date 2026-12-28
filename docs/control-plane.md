@@ -47,7 +47,7 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 }
 ```
 
-Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 仅接受 `subscription`。Claude Code 和 Gemini CLI 可显式选 `subscription`，省略时沿用 `api_key`。直连固定使用 `api_key`。同席位同公开模型的后端必须同认证方式。凭据类型冲突返回 400。接入订阅时只向网关提交 Runner Token，邮箱和官方登录目录只配置在 Runner 主机。详见[登录步骤](../deploy/README.md#接入-claude-和-gemini-订阅)。
+Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 和 [Antigravity CLI](antigravity.md) 仅接受 `subscription`。Claude Code 和 Gemini CLI 可显式选 `subscription`，省略时沿用 `api_key`。直连固定使用 `api_key`。同席位同公开模型的后端必须同认证方式。凭据类型冲突返回 400。接入订阅时只向网关提交 Runner Token，邮箱和官方登录目录只配置在 Runner 主机。详见[登录步骤](../deploy/README.md#接入-claude-和-gemini-订阅)。
 
 旧版客户端仍可用 `POST /admin/api/backends` 创建单模型直连 API，创建后立即可调度。管理台新建 API 统一使用下方待验证流程。管理接口只接收 `secret`，禁止从浏览器指定服务端环境变量。不要在反向代理、审计系统或调试工具记录请求体或签发响应。
 
@@ -160,7 +160,7 @@ Chat Completions 试调用默认发送 `max_completion_tokens: 16`。仅支持�
 
 ### 账号与订阅
 
-在「账号与订阅」或「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Codex Runner 未上报账号信息时仍按身份探测调度。Claude 和 Gemini 订阅只有明确核验通过方可派单。
+在「账号与订阅」或「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Codex Runner 未上报账号信息时仍按身份探测调度。Claude 和 Gemini 订阅只有明确核验通过方可派单。Antigravity 还要求模型清单明确包含目标模型。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -183,7 +183,7 @@ Chat Completions 试调用默认发送 `max_completion_tokens: 16`。仅支持�
 | --- | --- | --- |
 | 接入 | `POST /admin/api/workers/{id}/activate` | 激活清单内标记 pending 的后端。重复激活幂等。激活操作不能修改地址或引用新的环境变量 |
 | 排空或恢复 | `PUT /admin/api/workers/{id}/drain`，JSON 请求体为 `{"draining":true}` 或 `{"draining":false}` | 排空后停止新请求，等待在途任务自然结束 |
-| 恢复指定订阅 | `POST /admin/api/seats/{id}/resume?provider=claude` | 仅解除该厂商暂停。支持 `codex`、`claude`、`gemini` |
+| 恢复指定订阅 | `POST /admin/api/seats/{id}/resume?provider=claude` | 仅解除该厂商暂停。支持 `codex`、`claude`、`gemini`、`antigravity` |
 | 恢复席位 | `POST /admin/api/seats/{id}/resume` | 解除该席位所有厂商的 CLI 额度暂停。操作前先核对实际额度 |
 
 成功返回 204。身份错误返回 401，找不到资源返回 404，无效请求体返回 400。`storage` 为 `sqlite` 或 `postgres` 时，管理端新增的席位、后端、密钥摘要、吊销记录、激活、排空和席位暂停均可跨重启恢复。`memory` 模式下操作仅在当前进程有效。计数和队列始终只留在内存中。统计计入获准执行的请求，未获得容量的排队请求不计入完成或失败。
