@@ -229,3 +229,38 @@ func TestRequestWindow(t *testing.T) {
 		}
 	})
 }
+
+// The Runner finished and reported usage, but the downstream client left
+// during the final write. Operators must be able to see both facts.
+func TestRunnerEndBeforeDeliveryFailure(t *testing.T) {
+	tokens(t)
+	runner := httptest.NewServer(worker.Handler(worker.Identity{ID: "pod", Seat: "s", Model: "model"}, os.Getenv("SECRET"), usageRunner{}))
+	defer runner.Close()
+	g, err := Load(strings.NewReader(strings.Replace(config, "http://localhost:9000", runner.URL, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.pool.Observe("pod", true)
+	h := g.Handler(nil)
+	r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"model","input":"private-input","stream":true}`))
+	r.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
+	out := &failCompletionWriter{ResponseRecorder: httptest.NewRecorder()}
+	h.ServeHTTP(out, r)
+	p := requestLog(t, h, "", "private-", os.Getenv("KEY"))
+	if !out.failed || len(p.Items) != 1 || p.Items[0].Transport != "cancelled" || p.Items[0].Outcome != telemetry.Completed || p.Summary.TotalTokens != 13 {
+		t.Fatalf("lost transport or model result: %+v", p.Items)
+	}
+}
+
+type failCompletionWriter struct {
+	*httptest.ResponseRecorder
+	failed bool
+}
+
+func (w *failCompletionWriter) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), "response.completed") {
+		w.failed = true
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(data)
+}
