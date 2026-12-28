@@ -1,3 +1,4 @@
+import { performanceStats } from '@/components/metrics/PerformanceStats'
 import {
   Table,
   TableBody,
@@ -56,19 +57,18 @@ export function RequestModelSummary({
 
   return (
     <>
-      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
-        <Table className="text-xs">
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel @5xl/content:block">
+        <Table className="text-xs [&_td]:px-2 [&_th]:px-2">
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="h-9 pl-3">模型</TableHead>
-              <TableHead className="h-9 text-right">请求数</TableHead>
-              <TableHead className="h-9 text-right">已完成</TableHead>
-              <TableHead className="h-9 text-right">失败</TableHead>
-              <TableHead className="h-9 text-right">已知用量</TableHead>
-              <TableHead className="h-9 text-right">输入</TableHead>
-              <TableHead className="h-9 text-right">输出</TableHead>
-              <TableHead className="h-9 text-right">缓存</TableHead>
-              <TableHead className="h-9 text-right">总量</TableHead>
+              <TableHead className="h-9 text-right">请求数 / 已知用量</TableHead>
+              <TableHead className="h-9 text-right">已完成 / 失败</TableHead>
+              {performanceStats().map(({ label }) => (
+                <TableHead key={label} className="h-9 text-right text-primary">{label}</TableHead>
+              ))}
+              <TableHead className="h-9 text-right">输入 / 输出</TableHead>
+              <TableHead className="h-9 text-right">总量 / 缓存</TableHead>
               <TableHead className="h-9 pr-3 text-right">平均耗时 / 首字</TableHead>
             </TableRow>
           </TableHeader>
@@ -80,19 +80,25 @@ export function RequestModelSummary({
                   <TableCell className="pl-3">
                     <ModelName model={item.model} onSelect={onSelectModel} />
                   </TableCell>
-                  <TableCell className="text-right">{formatCount(item.requests)}</TableCell>
-                  <TableCell className="text-right">{formatCount(item.completed)}</TableCell>
                   <TableCell className="text-right">
+                    {formatCount(item.requests)} / {formatCount(item.known_usage)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {formatCount(item.completed)} /{' '}
                     <span className={item.failed > 0 ? 'text-destructive' : undefined}>
                       {formatCount(item.failed)}
                     </span>
                   </TableCell>
-                  <TableCell className="text-right">{formatCount(item.known_usage)}</TableCell>
-                  <TableCell className="text-right">{formatTokens(tokens.input)}</TableCell>
-                  <TableCell className="text-right">{formatTokens(tokens.output)}</TableCell>
-                  <TableCell className="text-right">{formatTokens(tokens.cached)}</TableCell>
+                  {performanceStats(item).map(({ label, value, hint }) => (
+                    <TableCell key={label} title={hint} className="text-right font-medium text-primary">
+                      {value}
+                    </TableCell>
+                  ))}
+                  <TableCell className="text-right">
+                    {formatTokens(tokens.input)} / {formatTokens(tokens.output)}
+                  </TableCell>
                   <TableCell className="text-right font-medium">
-                    {formatTokens(tokens.total)}
+                    {formatTokens(tokens.total)} / {formatTokens(tokens.cached)}
                   </TableCell>
                   <TableCell className="pr-3 text-right">
                     {formatDuration(getAverageDuration(item))} /{' '}
@@ -105,10 +111,11 @@ export function RequestModelSummary({
         </Table>
       </div>
 
-      <div className="space-y-2.5 md:hidden">
+      <div className="space-y-2.5 @5xl/content:hidden">
         {models.map((item) => {
           const tokens = getSummaryTokens(item)
           const fields = [
+            ['已知用量', formatCount(item.known_usage)],
             ['已完成 / 失败', `${formatCount(item.completed)} / ${formatCount(item.failed)}`],
             ['总量 / 缓存', `${formatTokens(tokens.total)} / ${formatTokens(tokens.cached)}`],
             ['输入 / 输出', `${formatTokens(tokens.input)} / ${formatTokens(tokens.output)}`],
@@ -118,8 +125,9 @@ export function RequestModelSummary({
             ],
           ]
           return (
-            <div
+            <article
               key={item.model}
+              aria-label={item.model || '未知模型'}
               className="space-y-2 rounded-2xl border border-border/80 bg-card p-3.5 text-xs shadow-tile"
             >
               <div className="flex items-center justify-between gap-3 text-sm">
@@ -131,14 +139,20 @@ export function RequestModelSummary({
                 </span>
               </div>
               <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-border pt-2">
+                {performanceStats(item).map(({ label, value, hint }) => (
+                  <div key={label} title={hint} className="min-w-0">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="font-medium break-words text-primary tabular-nums">{value}</dd>
+                  </div>
+                ))}
                 {fields.map(([label, value]) => (
-                  <div key={label} className="min-w-0">
+                  <div key={label} className="min-w-0 last:col-span-2">
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="break-words tabular-nums">{value}</dd>
                   </div>
                 ))}
               </dl>
-            </div>
+            </article>
           )
         })}
       </div>

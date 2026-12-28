@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { MetricTile, resources, share } from '@/components/metrics/MetricTile'
+import { PerformanceStats } from '@/components/metrics/PerformanceStats'
 import { TrendChart } from '@/components/metrics/TrendChart'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -90,6 +91,7 @@ export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
           detail={`排队 ${formatCount(status.queued)}`}
         />
       </div>
+      <PerformanceStats summary={summary} firstSamples={metrics?.first.samples} />
       <div className="grid items-stretch gap-4 @4xl/content:grid-cols-[minmax(0,1.7fr)_minmax(278px,1fr)]">
         <TrendChart metrics={metrics} />
         <Card className="min-w-0 gap-4 rounded-3xl p-4 sm:p-5">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertCircle, RefreshCw, X } from 'lucide-react'
+import { PerformanceStats } from '@/components/metrics/PerformanceStats'
 import { RequestCards } from '@/components/requests/RequestCards'
 import { RequestDetailSheet } from '@/components/requests/RequestDetailSheet'
 import {
@@ -186,6 +187,7 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
           className={cn('space-y-4 transition-opacity', isStale && 'opacity-50')}
         >
           <RequestStats summary={data.summary} />
+          <PerformanceStats summary={isStale ? undefined : data.summary} />
 
           <div className="space-y-3">
             <div

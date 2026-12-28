@@ -45,7 +45,7 @@ const series = {
   tokens: [{ key: 'tokens', label: '已上报 Token', color: 'var(--chart-1)' }],
   latency: [
     { key: 'p95_ms', label: '总耗时', color: 'var(--chart-1)' },
-    { key: 'first_p95_ms', label: '首输出', color: 'var(--chart-2)' },
+    { key: 'first_p95_ms', label: '首字', color: 'var(--chart-2)' },
   ],
 }
 

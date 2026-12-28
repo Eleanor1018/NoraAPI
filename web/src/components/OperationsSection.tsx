@@ -1,6 +1,7 @@
 import { ArrowUpRight, Clock, Layers, Link2, Pause, Server } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { MetricTile, resources, share } from '@/components/metrics/MetricTile'
+import { PerformanceStats } from '@/components/metrics/PerformanceStats'
 import { TrendChart } from '@/components/metrics/TrendChart'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -20,7 +21,7 @@ const outcomes = [
 
 const latencyRows = [
   ['duration', '总耗时', 'bg-chart-1'],
-  ['first', '首输出', 'bg-chart-2'],
+  ['first', '首字', 'bg-chart-2'],
   ['queue', '排队', 'bg-chart-4'],
 ] as const
 
@@ -234,6 +235,7 @@ export function OperationsSection({ status, metrics, onNavigate, onInspect }: Pa
           detail={`待接入实例 ${status.pending.length}`}
         />
       </div>
+      <PerformanceStats summary={metrics?.summary} firstSamples={metrics?.first.samples} />
       <div className={grid}>
         <TrendChart metrics={metrics} operations />
         <LatencyTable metrics={metrics} />
