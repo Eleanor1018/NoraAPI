@@ -1,5 +1,5 @@
 import { parseChannel, type Channel, type ChannelAction, type ModelMapping } from './channels'
-import { parseAccount, type RunnerAccount } from './runner-account'
+import { parseAccount, providerNames, type RunnerAccount } from './runner-account'
 
 export type RunnerAuthMode = 'subscription' | 'api_key'
 export type WorkerKind = 'runner' | 'api'
@@ -11,7 +11,7 @@ export type WorkerProtocol =
   | (string & {})
 export type WorkerConnection = 'http' | 'reverse' | 'direct' | (string & {})
 export type StorageMode = 'sqlite' | 'postgres' | 'memory'
-export type RunnerProvider = 'codex' | 'claude' | 'gemini'
+export type RunnerProvider = 'codex' | 'claude' | 'gemini' | 'antigravity'
 export type ApiProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini'
 
 export interface WorkerStatus {
@@ -210,7 +210,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   const provider = toStringOrEmpty(raw.provider)
   const subscription =
     kind === 'runner' &&
-    (provider === 'codex' || provider === 'claude' || provider === 'gemini') &&
+    Object.hasOwn(providerNames, provider) &&
     (raw.auth_mode === 'subscription' || (provider === 'codex' && !raw.auth_mode))
   const protocol = parseProtocol(raw.protocol)
   const connection = parseConnection(raw.connection, kind)

@@ -4,6 +4,7 @@ export const providerNames = {
   codex: 'Codex',
   claude: 'Claude Code',
   gemini: 'Gemini CLI',
+  antigravity: 'Antigravity CLI',
 } satisfies Record<RunnerProvider, string>
 
 export function providerName(id: string) {

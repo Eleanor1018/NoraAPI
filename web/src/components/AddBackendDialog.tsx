@@ -38,6 +38,7 @@ import {
   formatWorkerProtocol,
   formatWorkerRpm,
 } from '@/lib/format'
+import { providerNames } from '@/lib/runner-account'
 import { cn } from '@/lib/utils'
 
 interface AddBackendDialogProps {
@@ -62,11 +63,7 @@ interface IssuedRunnerToken {
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
-const RUNNER_PROVIDERS: Array<{ value: RunnerProvider; label: string }> = [
-  { value: 'codex', label: 'codex' },
-  { value: 'claude', label: 'claude' },
-  { value: 'gemini', label: 'gemini' },
-]
+const RUNNER_PROVIDERS = Object.keys(providerNames)
 
 const API_PROTOCOLS: Array<{ value: ApiProtocol; label: string }> = [
   { value: 'responses', label: 'Responses' },
@@ -173,7 +170,8 @@ export function AddBackendDialog({
   const [model, setModel] = useState('')
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
   const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
-  const runnerAuth = runnerProvider === 'codex'
+  const subscriptionOnly = runnerProvider === 'codex' || runnerProvider === 'antigravity'
+  const runnerAuth = subscriptionOnly
     ? 'subscription'
     : authChoice ?? (defaultSubscription ? 'subscription' : 'api_key')
   const [runnerConnection, setRunnerConnection] = useState<RunnerConnection>('reverse')
@@ -813,7 +811,7 @@ export function AddBackendDialog({
                     setBackendId(event.target.value)
                     if (submitError) setSubmitError(null)
                   }}
-                  placeholder={kind === 'runner' ? '例如 codex-1' : '例如 openai-1'}
+                  placeholder={kind === 'runner' ? `例如 ${runnerProvider}-1` : '例如 openai-1'}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="off"
@@ -860,7 +858,7 @@ export function AddBackendDialog({
                       setModel(event.target.value)
                       if (submitError) setSubmitError(null)
                     }}
-                    placeholder="例如 gpt-5.4"
+                    placeholder={runnerProvider === 'antigravity' ? '例如 gemini-4-hydrogen-low' : '例如 gpt-5.4'}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
@@ -914,9 +912,9 @@ export function AddBackendDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {RUNNER_PROVIDERS.map((item) => (
-                        <SelectItem key={item.value} value={item.value} className="font-mono">
-                          {item.label}
+                      {RUNNER_PROVIDERS.map((provider) => (
+                        <SelectItem key={provider} value={provider} className="font-mono">
+                          {provider}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -950,7 +948,7 @@ export function AddBackendDialog({
                     </label>
                     <Select
                       value={runnerAuth}
-                      disabled={isSubmitting || runnerProvider === 'codex'}
+                      disabled={isSubmitting || subscriptionOnly}
                       onValueChange={(value) => {
                         setAuthChoice(value as RunnerAuthMode)
                         setSubmitError(null)
@@ -961,7 +959,7 @@ export function AddBackendDialog({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="subscription">订阅登录</SelectItem>
-                        {runnerProvider !== 'codex' && <SelectItem value="api_key">API Key</SelectItem>}
+                        {!subscriptionOnly && <SelectItem value="api_key">API Key</SelectItem>}
                       </SelectContent>
                     </Select>
                   </div>
