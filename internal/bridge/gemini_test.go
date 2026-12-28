@@ -129,3 +129,20 @@ func TestGeminiMixedIDs(t *testing.T) {
 		t.Fatalf("unknown response ID accepted")
 	}
 }
+
+func TestGeminiProtoNames(t *testing.T) {
+	req, err := DecodeGemini([]byte(`{
+		"system_instruction":{"parts":[{"text":"system"}]},
+		"generation_config":{"thinking_config":{"thinking_level":"LOW"}},
+		"tools":[{"function_declarations":[{"name":"get","parameters_json_schema":{"type":"object","properties":{"user_ID":{"type":"integer"}}}}]}],
+		"contents":[
+			{"role":"model","parts":[{"thought_signature":"opaque","function_call":{"name":"get","args":{"user_ID":9007199254740993}}}]},
+			{"role":"user","parts":[{"function_response":{"name":"get","response":{"Result_Key":true}}}]}
+		]
+	}`), "luna")
+	if err != nil || req.Instructions != "system" || req.Effort != "low" || len(req.Input) != 2 || len(req.Tools) != 1 ||
+		!strings.Contains(string(req.Tools[0]), "user_ID") || !strings.Contains(string(req.Input[0]), "user_ID") ||
+		!strings.Contains(string(req.Input[0]), "9007199254740993") || !strings.Contains(string(req.Input[1]), "Result_Key") {
+		t.Fatalf("bad legacy conversion %+v, err %v", req, err)
+	}
+}

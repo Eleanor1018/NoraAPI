@@ -60,9 +60,7 @@ type geminiPart struct {
 // DecodeGemini translates the native request body. The path supplies the model.
 func DecodeGemini(body []byte, model string) (turn.Request, error) {
 	var wire geminiRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if !json.Valid(body) || dec.Decode(&wire) != nil {
+	if !json.Valid(body) || !wire.decode(body) {
 		return turn.Request{}, turn.ErrInvalid
 	}
 	req := turn.Request{Model: model}
@@ -132,6 +130,74 @@ func DecodeGemini(body []byte, model string) (turn.Request, error) {
 	}
 	req.Input = h.Items
 	return req, nil
+}
+
+// ProtoJSON accepts the original snake_case field names as well as lower
+// camel case. Decode modern SDK requests directly, including their raw JSON.
+func (r *geminiRequest) decode(body []byte) bool {
+	strict := func(data []byte) bool {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		return dec.Decode(r) == nil
+	}
+	if strict(body) {
+		return true
+	}
+	if !bytes.Contains(body, []byte("_")) {
+		return false
+	}
+	var tree map[string]any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if dec.Decode(&tree) != nil || !geminiFieldNames(tree, 0) {
+		return false
+	}
+	data, err := json.Marshal(tree)
+	*r = geminiRequest{}
+	return err == nil && strict(data)
+}
+
+func geminiFieldNames(value any, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	switch v := value.(type) {
+	case []any:
+		for _, item := range v {
+			if !geminiFieldNames(item, depth+1) {
+				return false
+			}
+		}
+	case map[string]any:
+		for key, child := range v {
+			switch key {
+			case "function_call", "function_response", "thought_signature", "system_instruction",
+				"function_declarations", "parameters_json_schema", "tool_config", "function_calling_config",
+				"generation_config", "candidate_count", "max_output_tokens", "response_mime_type",
+				"response_modalities", "thinking_config", "thinking_level", "thinking_budget", "include_thoughts":
+				words := strings.Split(key, "_")
+				for i := 1; i < len(words); i++ {
+					words[i] = strings.ToUpper(words[i][:1]) + words[i][1:]
+				}
+				name := strings.Join(words, "")
+				if _, clash := v[name]; clash {
+					return false
+				}
+				delete(v, key)
+				v[name] = child
+				key = name
+			}
+			// Never rewrite user schema, argument or result keys.
+			switch key {
+			case "contents", "parts", "systemInstruction", "tools", "functionDeclarations",
+				"toolConfig", "functionCallingConfig", "generationConfig", "thinkingConfig":
+				if !geminiFieldNames(child, depth+1) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func (r *geminiRequest) configure(req *turn.Request) bool {
