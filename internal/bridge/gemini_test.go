@@ -98,6 +98,10 @@ func TestGeminiRejectsUnrepresentableInput(t *testing.T) {
 		user + `"tools":[{"functionDeclarations":[{"name":"x","parameters":{},"parametersJsonSchema":{}}]}]`,
 		user + `"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}`,
 		user + `"generationConfig":{"candidateCount":2}`,
+		user + `"generationConfig":{"seed":1.2}`,
+		user + `"generationConfig":{"presencePenalty":-2.1}`,
+		user + `"generationConfig":{"frequency_penalty":3}`,
+		user + `"safetySettings":[{"category":"HARM_CATEGORY_HARASSMENT","threshold":"BLOCK_LOW_AND_ABOVE"}]`,
 		user + `"generationConfig":{"temperature":-1}`,
 		user + `"generationConfig":{"temperature":2.1}`,
 		user + `"generationConfig":{"top_p":1.5}`,
@@ -164,8 +168,13 @@ func TestAntigravityResultRole(t *testing.T) {
 }
 
 func TestGeminiSamplingHints(t *testing.T) {
-	for _, cfg := range []string{`{"temperature":0,"topP":0.9,"topK":25}`, `{"top_p":1,"top_k":10}`} {
-		req, err := DecodeGemini([]byte(`{"contents":[{"parts":[{"text":"ok"}]}],"generationConfig":`+cfg+`}`), "luna")
+	for _, cfg := range []string{
+		`{"temperature":0,"topP":0.9,"topK":25,"seed":42}`,
+		`{"top_p":1,"top_k":10}`,
+		`{"presencePenalty":0,"frequencyPenalty":1}`,
+		`{"presence_penalty":-1,"frequency_penalty":0}`,
+	} {
+		req, err := DecodeGemini([]byte(`{"contents":[{"parts":[{"text":"ok"}]}],"safetySettings":[],"generationConfig":`+cfg+`}`), "luna")
 		if err != nil || len(req.Input) != 1 {
 			t.Fatalf("sampling hints rejected %s", cfg)
 		}

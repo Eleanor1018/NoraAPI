@@ -13,6 +13,7 @@ import (
 // Opaque user data (in particular function arguments) stays as raw JSON.
 type geminiRequest struct {
 	SystemInstruction *geminiContent
+	SafetySettings    []json.RawMessage
 	Contents          []geminiContent
 	Tools             []struct {
 		FunctionDeclarations []struct {
@@ -26,13 +27,15 @@ type geminiRequest struct {
 		}
 	}
 	GenerationConfig struct {
-		CandidateCount     *int
-		Temperature, TopP  *float64
-		TopK               *int
-		MaxOutputTokens    *int
-		ResponseMimeType   string
-		ResponseModalities []string
-		ThinkingConfig     struct {
+		CandidateCount                    *int
+		Temperature, TopP                 *float64
+		Seed                              *int32
+		PresencePenalty, FrequencyPenalty *float64
+		TopK                              *int
+		MaxOutputTokens                   *int
+		ResponseMimeType                  string
+		ResponseModalities                []string
+		ThinkingConfig                    struct {
 			IncludeThoughts bool
 			ThinkingLevel   string
 			ThinkingBudget  *int
@@ -175,6 +178,7 @@ func geminiFieldNames(value any, depth int) bool {
 			switch key {
 			case "function_call", "function_response", "thought_signature", "system_instruction",
 				"function_declarations", "parameters_json_schema", "tool_config", "function_calling_config",
+				"safety_settings", "presence_penalty", "frequency_penalty",
 				"generation_config", "candidate_count", "top_p", "top_k", "max_output_tokens", "response_mime_type",
 				"response_modalities", "thinking_config", "thinking_level", "thinking_budget", "include_thoughts":
 				words := strings.Split(key, "_")
@@ -211,6 +215,15 @@ func (r *geminiRequest) configure(req *turn.Request) bool {
 		return false
 	}
 	c := r.GenerationConfig
+	// Never silently drop a caller's safety requirements.
+	if len(r.SafetySettings) != 0 {
+		return false
+	}
+	for _, penalty := range []*float64{c.PresencePenalty, c.FrequencyPenalty} {
+		if penalty != nil && (*penalty < -2 || *penalty > 2) {
+			return false
+		}
+	}
 	if c.CandidateCount != nil && *c.CandidateCount != 1 ||
 		c.MaxOutputTokens != nil && *c.MaxOutputTokens <= 0 ||
 		c.Temperature != nil && (*c.Temperature < 0 || *c.Temperature > 2) ||
