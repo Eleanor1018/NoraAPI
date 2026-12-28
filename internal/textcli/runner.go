@@ -102,10 +102,14 @@ func (r Runner) check(ctx context.Context, s session, model string) (account.Sna
 	return r.geminiProbe(ctx, s.dir, s.env, model)
 }
 
-func (r Runner) Probe(ctx context.Context, model string, _ func(account.Snapshot)) (a account.Snapshot, err error) {
+func (r Runner) Probe(ctx context.Context, model string, publish func(account.Snapshot)) (a account.Snapshot, err error) {
 	err = r.withSession(model, func(s session) error {
 		var e error
-		a, e = r.check(ctx, s, model)
+		if r.Provider == "antigravity" {
+			a, e = r.agyProbe(ctx, s, publish)
+		} else {
+			a, e = r.check(ctx, s, model)
+		}
 		return e
 	})
 	return a, err

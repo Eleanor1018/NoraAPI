@@ -64,3 +64,52 @@ func TestAntigravityProfile(t *testing.T) {
 		t.Fatal("followed redirect")
 	}
 }
+
+func TestAntigravityProbe(t *testing.T) {
+	r := agyFixture(t)
+	write := func(script string) {
+		if err := os.WriteFile(r.Binary, []byte("#!/bin/sh\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`case "$*" in
+"login --status") echo 'Signed in as OWNER@example.org (Google OAuth).';;
+"models") printf 'gemini-test\tGemini\n';;
+"usage --json") echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.73}]}]}}}';;
+*) exit 1;;
+esac`)
+	var early account.Snapshot
+	a, err := r.Probe(t.Context(), "gemini-test", func(s account.Snapshot) { early = s })
+	if err != nil || !a.Valid() || !early.Valid() || early.Login != account.Verified || early.Listed == nil || !*early.Listed || early.Primary != nil || a.Primary == nil || *a.Primary.Used != 27 || a.Blocked() {
+		t.Fatal("failed probe", err, a, early)
+	}
+	a, err = r.Probe(t.Context(), "gemini-t", nil)
+	if err != nil || a.Listed == nil || *a.Listed || a.Primary != nil {
+		t.Fatal("accepted prefix")
+	}
+	for _, tt := range []struct {
+		script string
+		want   error
+	}{
+		{`echo 'Signed in as someone@example.org (Google OAuth).'`, account.ErrMismatch},
+		{`echo 'Signed in as owner@example.org (Other).'`, turn.ErrUnavailable},
+		{`echo 'Error: not signed in' >&2; exit 1`, account.ErrLogin},
+	} {
+		write(tt.script)
+		if _, err := r.Probe(t.Context(), "gemini-test", nil); !errors.Is(err, tt.want) {
+			t.Fatal(err)
+		}
+	}
+}
+func TestAntigravityQuota(t *testing.T) {
+	for _, tc := range []struct {
+		remaining string
+		want      int
+	}{{"null", -1}, {"1.1", -1}, {"-0.01", -1}, {"0", 100}, {"0.001", 99}, {"1", 0}} {
+		a := account.Snapshot{Login: account.Verified, CheckedAt: 100}
+		applyAgyQuota(&a, []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"other","window":"weekly","remaining_fraction":0},{"id":"gemini-weekly","window":"weekly","remaining_fraction":`+tc.remaining+`,"reset_time":"2029-01-01T00:00:00Z"}]}]}}}`))
+		if !a.Valid() || a.Blocked() != (tc.want == 100) || (tc.want < 0) != (a.Allowed == nil) || (tc.want >= 0 && (a.Primary == nil || *a.Primary.Used != tc.want || a.Primary.Reset == 0 || a.Primary.Minutes != 10080)) {
+			t.Fatal(tc, a)
+		}
+	}
+}
