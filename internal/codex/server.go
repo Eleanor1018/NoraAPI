@@ -123,6 +123,14 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 }
 
 func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
+	id, err := s.startThread(req, c)
+	if err != nil {
+		return err
+	}
+	return s.appendTurn(id, req, c, history, emit)
+}
+
+func (s *rpc) startThread(req turn.Request, c *catalog) (string, error) {
 	var start struct {
 		Model  string
 		Thread struct{ ID string }
@@ -134,13 +142,16 @@ func (s *rpc) runTurn(req turn.Request, c *catalog, history []json.RawMessage, e
 		"environments": []string{}, "selectedCapabilityRoots": []string{}, "dynamicTools": c.functions,
 	}, &start)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Do not hand conversation history to an unexpected model.
 	if start.Thread.ID == "" || start.Model != req.Model {
-		return turn.ErrUnavailable
+		return "", turn.ErrUnavailable
 	}
-	id := start.Thread.ID
+	return start.Thread.ID, nil
+}
+
+func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
 	if err := s.call("thread/inject_items", object{"threadId": id, "items": history}, nil); err != nil {
 		return err
 	}
