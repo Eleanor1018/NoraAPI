@@ -207,15 +207,8 @@ func runNativeClient(t *testing.T, client, model, origin, key, dir string, claud
 	} else if client == "agy" {
 		// Even --no-server starts an ephemeral loopback listener.
 		profile += `(allow network-bind network-inbound (local tcp "localhost:*"))`
-		settings := filepath.Join(home, ".gemini", "antigravity-cli")
-		if err := os.MkdirAll(settings, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(settings, "settings.json"), []byte(`{"modelProvider":"gemini"}`), 0600); err != nil {
-			t.Fatal(err)
-		}
 		env = append(env, "GOOGLE_GEMINI_BASE_URL="+origin, "GEMINI_API_KEY="+key)
-		args = append(args, "--no-server", "--model", "gemini-api://"+model, "--disable-slash-commands")
+		args = append(args, "--no-server", "--settings", `{"modelProvider":"gemini"}`, "--model", "gemini-api://"+model, "--disable-slash-commands")
 	} else {
 		// Gemini CLI 0.74 auto-selects "gateway" for a custom URL, but
 		// its headless validation requires the API key auth type.
