@@ -89,14 +89,30 @@ func TestCodexNativeIngress(t *testing.T) {
 			}
 		}
 	}
-	if call(h, "POST", "/v1/messages/count_tokens", "CLIENT", msg).Code != 404 {
-		t.Fatal("counted via inference")
-	}
 	if call(h, "POST", "/v1beta/models/model:generateContent", "CLIENT", `{"model":"other"}`).Code != 400 {
 		t.Fatal("body overrode path model")
 	}
 	if call(h, "DELETE", "/admin/api/keys/"+id, "ADMIN", "").Code != 204 || call(h, "POST", "/v1/messages", "CLIENT", msg).Code != 401 || stub.hits.Load() != 8 {
 		t.Fatal("unexpected worker call")
+	}
+
+	// A feature probe must not spend the only generation on a 1 RPM key.
+	newKey(t, h, "ONE", `"models":["model"],"rpm":1,"max_concurrency":1`)
+	for _, step := range []struct {
+		path string
+		want int
+	}{
+		{"/v1/messages/count_tokens", 404},
+		{"/v1/messages", 200},
+		{"/v1/messages/count_tokens", 404},
+		{"/v1/messages", 429},
+	} {
+		if got := call(h, "POST", step.path, "ONE", msg).Code; got != step.want {
+			t.Fatalf("%s status %d, want %d", step.path, got, step.want)
+		}
+	}
+	if stub.hits.Load() != 9 {
+		t.Fatal("counted via inference")
 	}
 }
 

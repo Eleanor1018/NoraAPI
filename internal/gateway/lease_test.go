@@ -375,7 +375,7 @@ func TestDrainBetweenLeaseAndDispatch(t *testing.T) {
 	})
 	newKey(t, g.Handler(nil), "ONE", `"models":["a"]`)
 	digest := auth.Key(os.Getenv("ONE"))
-	a, reason := g.admit(digest, "a", backend.Responses, map[string]json.RawMessage{})
+	a, reason := g.admit(digest, "a", backend.Responses, map[string]json.RawMessage{}, false)
 	if reason != "" {
 		t.Fatal(reason)
 	}

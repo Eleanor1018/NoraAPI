@@ -22,7 +22,8 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		out := g.begin(w, r, seat, protocol)
 		w = out
 		rec := &out.record
-		if r.URL.Path == "/v1/messages/count_tokens" {
+		countOnly := r.URL.Path == "/v1/messages/count_tokens"
+		if countOnly {
 			rec = nil
 		} else {
 			defer g.saveRequest(out)
@@ -63,19 +64,13 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 		}
 		digest := auth.Platform(r)
-		a, reason := g.admit(digest, model, protocol, fields)
+		a, reason := g.admit(digest, model, protocol, fields, countOnly)
 		if reason != "" {
 			out.deny(r, reason)
 			return
 		}
 		defer g.releaseKey(a.key)
 		route := a.route
-		// Counting is an optional native API capability. Never invoke a
-		// subscription model or invent a token count for this request.
-		if rec == nil && route.Kind == scheduler.Runner {
-			publicError(w, r, http.StatusNotFound)
-			return
-		}
 		out.record.Model, out.record.Provider, out.record.Kind = model, route.Provider, route.Kind
 		handled := false
 		var target *backend.Target

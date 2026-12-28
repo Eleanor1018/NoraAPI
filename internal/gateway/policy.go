@@ -180,12 +180,17 @@ type admission struct {
 	registry *backend.Registry
 }
 
-func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[string]json.RawMessage) (admission, string) {
+func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[string]json.RawMessage, countOnly bool) (admission, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	k, route, reason := g.resolveKey(digest, model, protocol, "")
 	if reason != "" {
 		return admission{}, reason
+	}
+	// Only a direct API can count tokens. Reject capability probes before
+	// reserving concurrency or consuming the key's rate budget.
+	if countOnly && route.Kind != scheduler.API {
+		return admission{}, "model_unavailable"
 	}
 	if route.Kind == scheduler.API && !foreground(fields, protocol) {
 		return admission{}, "invalid_request"
