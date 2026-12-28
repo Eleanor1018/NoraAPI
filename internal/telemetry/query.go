@@ -56,6 +56,8 @@ type Summary struct {
 	CacheSamples  int      `json:"cache_samples"`
 	AvgDurationMS int64    `json:"avg_duration_ms"`
 	AvgFirstMS    *int64   `json:"avg_first_ms"`
+	FirstP50MS    *int64   `json:"first_p50_ms"`
+	FirstP95MS    *int64   `json:"first_p95_ms"`
 }
 
 // ModelSummary flattens Summary fields alongside the public model name.
@@ -118,7 +120,7 @@ func queryRecords(records []Record, f Filter) Page {
 		byModelAcc.add(r)
 	}
 
-	summary := overall.finish()
+	summary, _ := overall.finish()
 	return Page{
 		Items:   items,
 		Total:   summary.Requests,
@@ -162,7 +164,7 @@ type summaryAcc struct {
 	summary    Summary
 	durSum     sum128
 	firstSum   sum128
-	firstCount int
+	firsts     []int64
 	cacheInput sum128
 	cacheHits  sum128
 }
@@ -211,24 +213,27 @@ func (a *summaryAcc) add(r *Record) {
 	a.durSum.add(r.DurationMS)
 	if r.FirstMS != nil {
 		a.firstSum.add(*r.FirstMS)
-		a.firstCount++
+		a.firsts = append(a.firsts, *r.FirstMS)
 	}
 }
 
-func (a *summaryAcc) finish() Summary {
+// Return the full first-output distribution for Metrics without sorting twice.
+func (a *summaryAcc) finish() (Summary, Latency) {
 	s := a.summary
 	if s.Requests > 0 {
 		s.AvgDurationMS = a.durSum.avg(s.Requests)
 	}
-	if a.firstCount > 0 {
-		v := a.firstSum.avg(a.firstCount)
+	first := computeLatency(a.firsts)
+	s.FirstP50MS, s.FirstP95MS = first.P50MS, first.P95MS
+	if first.Samples > 0 {
+		v := a.firstSum.avg(first.Samples)
 		s.AvgFirstMS = &v
 	}
 	if s.CacheSamples > 0 {
 		ratio := a.cacheHits.nonNegativeFloat64() / a.cacheInput.nonNegativeFloat64()
 		s.CacheHitRatio = &ratio
 	}
-	return s
+	return s, first
 }
 
 func addInt64Saturating(a, b int64) int64 {
@@ -296,10 +301,8 @@ func (a modelAcc) add(r *Record) {
 func (a modelAcc) finish() []ModelSummary {
 	byModel := make([]ModelSummary, 0, len(a))
 	for model, acc := range a {
-		byModel = append(byModel, ModelSummary{
-			Model:   model,
-			Summary: acc.finish(),
-		})
+		summary, _ := acc.finish()
+		byModel = append(byModel, ModelSummary{Model: model, Summary: summary})
 	}
 	slices.SortFunc(byModel, func(a, b ModelSummary) int {
 		if a.Requests != b.Requests {

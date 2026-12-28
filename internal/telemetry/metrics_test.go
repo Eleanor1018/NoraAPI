@@ -86,6 +86,39 @@ func TestMetricsNearestRankAndCoverage(t *testing.T) {
 	}
 }
 
+func TestFirstPercentilesAcrossPagesAndModels(t *testing.T) {
+	end := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	start := end.Add(-time.Hour)
+	h := NewHistory(32)
+	for i := 19; i >= 0; i-- {
+		model := "a"
+		if i >= 10 {
+			model = "b"
+		}
+		h.Add(Record{StartedAt: start, Model: model, Outcome: Failed, FirstMS: i64(int64(i))})
+	}
+	h.Add(Record{StartedAt: start, Model: "a", Outcome: Completed})
+	h.Add(Record{StartedAt: end, Model: "b", FirstMS: i64(1000)})
+
+	m := h.Metrics(end, time.Hour)
+	p := h.Query(Filter{Since: start, Until: end, Offset: 21, Limit: 1})
+	if len(p.Items) != 0 || !reflect.DeepEqual(m.Summary, p.Summary) || !reflect.DeepEqual(m.ByModel, p.ByModel) {
+		t.Fatal("summary and model percentiles must cover the same time window independent of pagination")
+	}
+	if !reflect.DeepEqual(m.First, Latency{20, i64(9), i64(18), i64(19)}) || len(m.ByModel) != 2 {
+		t.Fatalf("unexpected first-output distribution: %+v", m.First)
+	}
+	check := func(s Summary, p50, p95 int64) {
+		t.Helper()
+		if s.FirstP50MS == nil || *s.FirstP50MS != p50 || s.FirstP95MS == nil || *s.FirstP95MS != p95 {
+			t.Fatalf("want first P50/P95 = %d/%d, got %+v", p50, p95, s)
+		}
+	}
+	check(m.Summary, 9, 18)
+	check(m.ByModel[0].Summary, 4, 9)
+	check(m.ByModel[1].Summary, 14, 19)
+}
+
 func TestMetricsOverwriteAndConsistency(t *testing.T) {
 	end := time.Now()
 	h := NewHistory(5)

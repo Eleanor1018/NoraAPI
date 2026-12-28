@@ -56,7 +56,6 @@ type Metrics struct {
 type bucketAcc struct {
 	acc       summaryAcc
 	durations []int64
-	firsts    []int64
 }
 
 // Keep the number of samples independent of the selected time range.
@@ -103,7 +102,6 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 	reasonCounts := make(map[string]int)
 
 	var durations []int64
-	var firsts []int64
 	var queues []int64
 
 	affinityHits := 0
@@ -151,10 +149,6 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 			durations = append(durations, r.DurationMS)
 			b.durations = append(b.durations, r.DurationMS)
 		}
-		if r.FirstMS != nil {
-			firsts = append(firsts, *r.FirstMS)
-			b.firsts = append(b.firsts, *r.FirstMS)
-		}
 	}
 
 	reasons := make([]ReasonCount, 0, len(reasonCounts))
@@ -186,21 +180,23 @@ func (h *History) Metrics(until time.Time, window time.Duration) Metrics {
 			TotalTokens: s.TotalTokens,
 			KnownUsage:  s.KnownUsage,
 			P95MS:       computeLatency(b.durations).P95MS,
-			FirstP95MS:  computeLatency(b.firsts).P95MS,
+			FirstP95MS:  computeLatency(b.acc.firsts).P95MS,
 		}
 	}
 
+	summary, first := overall.finish()
+	minute, _ := lastMinute.finish()
 	return Metrics{
 		Since:        since,
 		Until:        until,
 		Capacity:     capacity,
 		Limited:      limited,
-		Summary:      overall.finish(),
-		LastMinute:   lastMinute.finish(),
+		Summary:      summary,
+		LastMinute:   minute,
 		ByModel:      byModelAcc.finish(),
 		Buckets:      buckets,
 		Duration:     computeLatency(durations),
-		First:        computeLatency(firsts),
+		First:        first,
 		Queue:        computeLatency(queues),
 		Reasons:      reasons,
 		Dispatched:   len(queues),
