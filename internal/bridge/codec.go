@@ -49,7 +49,9 @@ func (s *Stream) SSE(event string, value any) error {
 }
 
 func (s *Stream) Heartbeat() error {
-	return s.flush([]byte(": ping\n\n"))
+	// agy rejects SSE comments as malformed data. An empty line keeps
+	// the transport active without emitting a generation event.
+	return s.flush([]byte("\n\n"))
 }
 
 func (s *Stream) flush(frame []byte) error {
