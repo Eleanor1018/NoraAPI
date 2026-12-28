@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -84,7 +87,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 			return nil
 		}
-		err = g.pool.RunChecked(r.Context(), seat, model, a.key.session(responses.SessionHint(r.Header)), rec, check, func(string) error {
+		session := a.key.session(responses.SessionHint(r.Header))
+		if route.Kind == scheduler.Runner && route.Provider == "codex" {
+			session = runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
+			if session != "" {
+				r = backend.WithRunnerScope(r, session)
+			}
+		}
+		err = g.pool.RunChecked(r.Context(), seat, model, session, rec, check, func(string) error {
 			handled = true
 			// Canonicalize duplicate model fields and bind the selected replica.
 			if protocol != backend.Gemini {
@@ -125,6 +135,17 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			protocolError(w, r, err)
 		}
 	}
+}
+
+// Scope the hint before it enters the scheduler or crosses the worker boundary.
+// Include the credential digest even for legacy keys without a public ID.
+func runnerScope(digest auth.Digest, k *accessKey, protocol, model, hint string) string {
+	if hint == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, digest[:])
+	_ = json.NewEncoder(mac).Encode([6]string{k.Seat, k.Project, k.ID, protocol, model, hint})
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // A direct lease only covers synchronous generation. This gateway does not

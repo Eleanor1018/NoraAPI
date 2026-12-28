@@ -15,11 +15,19 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
+type scopeKey struct{}
+
+// WithRunnerScope binds the gateway decision to this request only.
+func WithRunnerScope(r *http.Request, scope string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope))
+}
+
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
 	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
+			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
 			return client.Run(ctx, req, func(event turn.Event) error {
 				if event.Usage != nil {
 					rec.Usage = *event.Usage

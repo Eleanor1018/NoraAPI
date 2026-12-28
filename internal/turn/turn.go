@@ -15,6 +15,9 @@ import (
 // Request carries a complete Responses conversation, normalized to input items.
 // Input may include configuration_update and additional_tools from Codex.
 type Request struct {
+	// Scope is an opaque, gateway-issued hint for a single authorized conversation.
+	// It never comes from a client body and is not an authorization credential.
+	Scope        string            `json:"scope,omitempty"`
 	Model        string            `json:"model"`
 	Instructions string            `json:"instructions,omitempty"`
 	Input        []json.RawMessage `json:"input"`

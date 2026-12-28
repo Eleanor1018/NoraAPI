@@ -490,9 +490,28 @@ func isPresentJSON(raw json.RawMessage) bool {
 }
 
 func SessionHint(h http.Header) string {
-	for _, key := range []string{"Thread-Id", "Thread_id", "Session-Id", "Session_id"} {
-		if s := sanitizeSession(h.Get(key)); s != "" {
+	return sessionHint(h, false)
+}
+
+// ReuseHint never trusts a truncated or duplicated identifier for continuation.
+func ReuseHint(h http.Header) string {
+	return sessionHint(h, true)
+}
+
+func sessionHint(h http.Header, strict bool) string {
+	for _, key := range []string{"Thread-Id", "Thread_id", "Session-Id", "Session_id", "X-Claude-Code-Session-Id", "X-Session-Id"} {
+		values := h.Values(key)
+		if len(values) == 0 {
+			continue
+		}
+		if strict && (len(values) != 1 || len(values[0]) > maxSessionBytes) {
+			return ""
+		}
+		if s := sanitizeSession(values[0]); s != "" {
 			return s
+		}
+		if strict {
+			return ""
 		}
 	}
 	return ""
