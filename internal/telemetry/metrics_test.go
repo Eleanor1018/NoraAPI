@@ -203,6 +203,7 @@ func TestMetricsLastMinuteLongStreamsAndTokenCoverage(t *testing.T) {
 		h.Add(r)
 	}
 
+	cacheRatio := 1.0 / 6
 	want := Summary{
 		Requests:      60,
 		Completed:     60,
@@ -213,6 +214,8 @@ func TestMetricsLastMinuteLongStreamsAndTokenCoverage(t *testing.T) {
 		InputTokens:   1200,
 		OutputTokens:  800,
 		CachedTokens:  200,
+		CacheSamples:  20,
+		CacheHitRatio: &cacheRatio,
 		TotalTokens:   2000,
 		AvgDurationMS: 75_000,
 	}

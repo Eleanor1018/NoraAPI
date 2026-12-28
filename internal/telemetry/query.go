@@ -36,24 +36,26 @@ type Page struct {
 	ByModel []ModelSummary `json:"by_model"`
 }
 
-// Summary aggregates counts, reported token sums, and mean latencies.
+// Summary aggregates outcomes, reported usage and performance for matching requests.
 type Summary struct {
-	Requests      int    `json:"requests"`
-	Completed     int    `json:"completed"`
-	Failed        int    `json:"failed"`
-	Incomplete    int    `json:"incomplete"`
-	Cancelled     int    `json:"cancelled"`
-	Rejected      int    `json:"rejected"`
-	KnownUsage    int    `json:"known_usage"`
-	KnownInput    int    `json:"known_input"`
-	KnownOutput   int    `json:"known_output"`
-	KnownCached   int    `json:"known_cached"`
-	InputTokens   int64  `json:"input_tokens"`
-	OutputTokens  int64  `json:"output_tokens"`
-	CachedTokens  int64  `json:"cached_tokens"`
-	TotalTokens   int64  `json:"total_tokens"`
-	AvgDurationMS int64  `json:"avg_duration_ms"`
-	AvgFirstMS    *int64 `json:"avg_first_ms"`
+	Requests      int      `json:"requests"`
+	Completed     int      `json:"completed"`
+	Failed        int      `json:"failed"`
+	Incomplete    int      `json:"incomplete"`
+	Cancelled     int      `json:"cancelled"`
+	Rejected      int      `json:"rejected"`
+	KnownUsage    int      `json:"known_usage"`
+	KnownInput    int      `json:"known_input"`
+	KnownOutput   int      `json:"known_output"`
+	KnownCached   int      `json:"known_cached"`
+	InputTokens   int64    `json:"input_tokens"`
+	OutputTokens  int64    `json:"output_tokens"`
+	CachedTokens  int64    `json:"cached_tokens"`
+	TotalTokens   int64    `json:"total_tokens"`
+	CacheHitRatio *float64 `json:"cache_hit_ratio"`
+	CacheSamples  int      `json:"cache_samples"`
+	AvgDurationMS int64    `json:"avg_duration_ms"`
+	AvgFirstMS    *int64   `json:"avg_first_ms"`
 }
 
 // ModelSummary flattens Summary fields alongside the public model name.
@@ -161,6 +163,8 @@ type summaryAcc struct {
 	durSum     sum128
 	firstSum   sum128
 	firstCount int
+	cacheInput sum128
+	cacheHits  sum128
 }
 
 func (a *summaryAcc) add(r *Record) {
@@ -195,6 +199,15 @@ func (a *summaryAcc) add(r *Record) {
 		a.summary.TotalTokens = addInt64Saturating(a.summary.TotalTokens, *r.Usage.Total)
 	}
 
+	// Public totals saturate and may include different sets of requests.
+	// Use exact paired counts for a token-weighted cache hit ratio.
+	input, cached := r.Usage.Input, r.Usage.Cached
+	if input != nil && cached != nil && *input > 0 && *cached >= 0 && *cached <= *input {
+		a.cacheInput.add(*input)
+		a.cacheHits.add(*cached)
+		a.summary.CacheSamples++
+	}
+
 	a.durSum.add(r.DurationMS)
 	if r.FirstMS != nil {
 		a.firstSum.add(*r.FirstMS)
@@ -210,6 +223,10 @@ func (a *summaryAcc) finish() Summary {
 	if a.firstCount > 0 {
 		v := a.firstSum.avg(a.firstCount)
 		s.AvgFirstMS = &v
+	}
+	if s.CacheSamples > 0 {
+		ratio := a.cacheHits.nonNegativeFloat64() / a.cacheInput.nonNegativeFloat64()
+		s.CacheHitRatio = &ratio
 	}
 	return s
 }
@@ -239,6 +256,12 @@ func (s *sum128) add(v int64) {
 		sign = ^uint64(0)
 	}
 	s.hi, _ = bits.Add64(s.hi, sign, carry)
+}
+
+// Rate calculations accumulate only non-negative values. Convert once at
+// the end so the result doesn't depend on the order records were scanned.
+func (s sum128) nonNegativeFloat64() float64 {
+	return float64(s.hi)*0x1p64 + float64(s.lo)
 }
 
 func (s sum128) avg(n int) int64 {

@@ -63,8 +63,13 @@ func TestHistoryEmptyAndNil(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected summary object, got %#v", decoded["summary"])
 	}
-	if v, exists := summaryMap["avg_first_ms"]; !exists || v != nil {
-		t.Fatalf("expected avg_first_ms=null, got exists=%v val=%#v", exists, v)
+	for _, key := range []string{"avg_first_ms", "cache_hit_ratio"} {
+		if v, exists := summaryMap[key]; !exists || v != nil {
+			t.Fatalf("expected %s=null, got exists=%v val=%#v", key, exists, v)
+		}
+	}
+	if summaryMap["cache_samples"] != float64(0) {
+		t.Fatal("empty summary should report zero cache samples")
 	}
 }
 
@@ -364,7 +369,7 @@ func TestHistoryUsageOutcomesAveragesAndModelSummaryJSON(t *testing.T) {
 	wantKeys := []string{
 		"model", "requests", "completed", "failed", "incomplete", "cancelled", "rejected",
 		"known_usage", "known_input", "known_output", "known_cached", "input_tokens", "output_tokens", "cached_tokens", "total_tokens",
-		"avg_duration_ms", "avg_first_ms",
+		"avg_duration_ms", "avg_first_ms", "cache_hit_ratio", "cache_samples",
 	}
 	for _, k := range wantKeys {
 		if _, ok := m[k]; !ok {
@@ -373,6 +378,45 @@ func TestHistoryUsageOutcomesAveragesAndModelSummaryJSON(t *testing.T) {
 	}
 	if len(m) != len(wantKeys) {
 		t.Fatalf("unexpected extra keys in ModelSummary JSON: %s", string(raw))
+	}
+}
+
+func TestHistoryCacheHitRatio(t *testing.T) {
+	h := NewHistory(16)
+	h.Add(Record{Seat: "other", Model: "a", Usage: Usage{Input: i64(1000), Cached: i64(1000)}})
+	h.Add(Record{Seat: "s", Model: "a", Outcome: Failed, Usage: Usage{Input: i64(30), Cached: i64(30)}})
+	h.Add(Record{Seat: "s", Model: "b", Usage: Usage{Input: i64(10), Cached: i64(0)}})
+	for _, u := range []Usage{
+		{Input: i64(100)}, {Cached: i64(5)}, {Input: i64(0), Cached: i64(0)},
+		{Input: i64(2), Cached: i64(3)}, {Input: i64(2), Cached: i64(-1)},
+	} {
+		h.Add(Record{Seat: "s", Model: "c", Usage: u})
+	}
+
+	p := h.Query(Filter{Seat: "s", Limit: 1})
+	s := p.Summary
+	if s.CacheSamples != 2 || s.CacheHitRatio == nil || *s.CacheHitRatio != 0.75 || s.KnownCached != 6 {
+		t.Fatalf("wrong paired token ratio across pages: %+v", s)
+	}
+	if len(p.ByModel) != 3 {
+		t.Fatalf("unexpected by_model: %+v", p.ByModel)
+	}
+	c, a, b := p.ByModel[0], p.ByModel[1], p.ByModel[2]
+	if c.CacheSamples != 0 || c.CacheHitRatio != nil ||
+		a.CacheSamples != 1 || a.CacheHitRatio == nil || *a.CacheHitRatio != 1 ||
+		b.CacheSamples != 1 || b.CacheHitRatio == nil || *b.CacheHitRatio != 0 {
+		t.Fatalf("missing, full and zero cache hits should differ: %+v", p.ByModel)
+	}
+}
+
+func TestHistoryCacheRatioBeyondUint64(t *testing.T) {
+	h := NewHistory(4)
+	for range 4 {
+		h.Add(Record{Usage: Usage{Input: i64(1 << 62), Cached: i64(1 << 60)}})
+	}
+	s := h.Query(Filter{}).Summary
+	if s.CacheSamples != 4 || s.CacheHitRatio == nil || *s.CacheHitRatio != 0.25 {
+		t.Fatalf("saturated totals distorted ratio: %+v", s)
 	}
 }
 
