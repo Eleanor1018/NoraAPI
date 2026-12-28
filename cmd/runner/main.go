@@ -106,6 +106,11 @@ func run() {
 }
 
 func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, secret, connect, addr string) error {
+	if r, ok := cli.(codex.Runner); ok && id.AuthMode == account.Subscription && os.Getenv("NORA_CODEX_REUSE") == "1" {
+		warm := r.WithReuse()
+		defer warm.Close() // Stop the monitor before releasing its CLI profile.
+		cli = warm
+	}
 	var executor worker.Runner = cli
 	if id.AuthMode == account.Subscription {
 		monitor := account.Monitor(ctx, cli, id.Model, account.RefreshInterval)

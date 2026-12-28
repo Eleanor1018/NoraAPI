@@ -49,6 +49,8 @@ docker compose -f runner.yaml run --rm --no-deps --entrypoint codex runner \
 
 在该主机的 `runner.env` 填入 `NORA_ACCOUNT_EMAIL`、`NORA_WORKER_ID=codex-test-01`、`NORA_SEAT=codex-test` 和 `NORA_MODEL`。仅选择当前账号可用的真实模型 ID。此模板设置 `NORA_CODEX_PLAN=free`，每轮核对官方 CLI 返回的账号与套餐。预检要求限额快照可核实、未报告封锁且模型在 CLI 的清单中。预检不产生推理。
 
+可在专用 Codex 订阅实例的 `runner.env` 中设置 `NORA_CODEX_REUSE=1`，排空后重建 Runner。删除该行或设为 `0` 并重建即可关闭。默认关闭。开启后同一进程会短暂保留临时线程并持有独占锁，手动登录或运行诊断前应排空并停止实例。详见[运行边界](../../docs/architecture.md#24luna-会话进程复用与缓存实验)。
+
 ```sh
 docker compose -f runner.yaml run --rm --no-deps runner -provider codex -verify
 ```

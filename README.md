@@ -84,7 +84,7 @@ flowchart LR
 | 客户端 | `GET /v1/models`、`POST /v1/responses`、`POST /v1/chat/completions`、Anthropic Messages、Gemini generateContent，JSON 或 SSE。Codex 尝试 WebSocket 时返回 426，引导回退到 HTTP |
 | 路由 | 按平台 Key 所属席位、模型和协议授权。禁止同一公开模型混用 CLI 与付费 API，不自动切换或重放 |
 | 调度 | 共享席位并发上限，CLI 单实例单并发，API 多并发、令牌桶限速与独立冷却。有界排队，健康探测、排空和会话亲和 |
-| 会话 | 同一席位、模型和线程串行，缺少会话标识时独立调度。每次携带完整历史，网关不持久化聊天正文 |
+| 会话 | 同一席位、模型和线程串行，缺少会话标识时独立调度。每次携带完整历史，网关不持久化聊天正文。可选 [Codex 进程和线程复用](docs/luna-cache.md) |
 | CLI | Runner 用专用状态目录和每轮独立临时目录运行 Codex App Server。客户端执行获批的本地工具。支持 HTTP 直达与主动回连 |
 | API | 支持 Responses、Chat Completions、Anthropic Messages 和 Gemini generateContent。模型别名、同步流式响应、用量和工具事件透传 |
 | 管理 | React、Tailwind、Shadcn Admin。管理三家 CLI 订阅，新建席位、Runner 和 API 后端，签发和吊销密钥，激活、排空和恢复实例 |
