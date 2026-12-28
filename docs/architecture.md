@@ -1,6 +1,6 @@
 # NoraAPI 多后端网关与调度
 
-**RFC 004 · v0.8 ｜ 已采纳的目标架构 ｜ 沿用 RFC 003 的单活网关与独立 Runner**
+**RFC 005 · v0.9 ｜ 已采纳的目标架构 ｜ 沿用 RFC 004 的席位、项目与路由授权**
 
 用户在本地 Harness 里只设置平台 Key、Base URL 和可用的模型。设备、项目和会话数不预设上限。上游按授权、容量与限额接单。本文描述目标和验收条件，已交付范围以 [README](../README.md) 和 [部署说明](../deploy/README.md) 为准。
 
@@ -60,6 +60,23 @@ flowchart LR
 首个测试环境只启用一个授权席位、一个 Codex 订阅 Runner 和一个实测可用模型。客户端通过 HTTPS 访问网关的模型接口。网关在回环地址监听，反向代理关闭流缓冲。管理接口走 SSH 转发。Runner 可与网关分机部署。运行环境须获授权且可直接使用官方 CLI。容器主动通过 WSS 连接网关为该实例预留的独立路径，无需开放入站端口。专用卷只保存该实例的 CLI 状态。详见[分机部署](../deploy/edge/README.md)。网关配置和平台 Key 摘要存入独立 SQLite 卷。每套环境单独生成管理、数据库和实例凭据。
 
 由账号持有人在官方设备登录页面授权。先核对身份和模型，再验证远端模型列表、最短文本流、客户端本机工具往返和取消。两台设备分别使用不同项目和 Key，核对各自本地标记、续聊和吊销隔离。无可用免费模型时停止推理验收，不配置按量兜底。保留脱敏结果与版本，不保存登录码、账号或聊天内容。
+
+### 2.3　跨协议调用 Codex Runner
+
+首批目标是让 Antigravity CLI 和 Claude Code 使用同一条 Luna 订阅路由。客户端选择输入和输出格式，注册表决定可用模型、计费方式和后端。现有 Responses 客户端与直连 API 的行为保持不变。
+
+| 客户端 | 入口 | 允许的转换目标 |
+| --- | --- | --- |
+| Antigravity CLI | Gemini `generateContent` 和 `streamGenerateContent?alt=sse` | 以 Responses 注册的 Codex Runner |
+| Claude Code | Anthropic `POST /v1/messages`，含 SSE | 同上 |
+
+1. **准入**　根据路径取得客户端协议。列表、准入、出队复核共用一个能力判断。先核对席位、项目、Key、公开模型，再决定路由能否接受该协议。直接 API 仍须匹配原生协议。禁止自动改名、跨厂商重试或切换到付费路径。
+2. **转换**　Gateway 内的协议适配器将系统指令、完整消息历史、工具声明、调用及结果直接映射到已有的 `turn.Request`。Runner 传输协议保持不变。一个客户端请求只拿一次调度租约，不经 HTTP 自调用或二次排队。原生 API 保留透明转发。
+3. **工具边界**　每轮最多向客户端返回一个函数调用。名称、参数和调用标识须可在下一轮关联。工具由客户端审批并执行。无法保真的图片、托管工具或强制执行选项须明确拒绝，不把客户端配置当作服务器指令。可选的原生计数接口不触发推理，也不伪造精确值。
+4. **返回**　每个请求独占编码状态。把 `turn.Event` 映射回客户端 JSON 或 SSE，及时刷新首个增量，区分文本结束、工具等待、错误和客户端取消。只有 Runner 正常结束才发送成功终态。日志只记录入站协议、实际后端、用量和结果等脱敏字段。
+5. **验收**　用离线样例验证多轮历史、工具关联、逐帧顺序、限权和中途断开。再用隔离的真实 CLI 目录、限定模型的临时 Key 和独立标记验证 Luna。分别报告文本和本机工具结果。网关更新前保留原版本和配置，验证原有 Codex 入口不受影响。
+
+参考 New API 的[请求转换注册](https://github.com/QuantumNous/new-api/blob/712452ffe007248016bf678228210b73af3f1204/relaykit/relayconvert/request_registry.go)、[响应转换](https://github.com/QuantumNous/new-api/blob/712452ffe007248016bf678228210b73af3f1204/relaykit/relayconvert/response_registry.go)和[协议样例](https://github.com/QuantumNous/new-api/tree/712452ffe007248016bf678228210b73af3f1204/relaykit/relayconvert/testdata/golden)。首期只有两种新增输入，使用静态能力判断和已有的 turn 边界。
 
 ## 3　注册、凭据与运维
 
