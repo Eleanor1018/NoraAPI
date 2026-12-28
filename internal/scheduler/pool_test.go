@@ -361,3 +361,17 @@ func TestObservedLease(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedReservationDoesNotBindAffinity(t *testing.T) {
+	p := pool(2)
+	reject := func(string) error { return turn.ErrInvalid }
+	if err := p.RunChecked(t.Context(), "a", "m", "session", nil, reject, accept); err != turn.ErrInvalid {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true} {
+		var record telemetry.Record
+		if err := p.RunObserved(t.Context(), "a", "m", "session", &record, accept); err != nil || record.Affinity != want {
+			t.Fatalf("expected affinity %v, got %v (err %v)", want, record.Affinity, err)
+		}
+	}
+}

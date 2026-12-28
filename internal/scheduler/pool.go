@@ -195,6 +195,10 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 		if w.AuthMode == account.Subscription && errors.Is(err, turn.ErrQuota) {
 			p.seats[seat].setPaused(w.Provider, true)
 		}
+		// Reservations serialize turns, but only dispatch establishes affinity.
+		if started && t.session != "" {
+			p.affinity.Add(t.thread, w)
+		}
 		// Only an independent probe changes health. A rejected turn or
 		// disconnected client is not evidence that the runner is offline.
 		p.release(t)
@@ -416,7 +420,6 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	s.Active++
 	if t.session != "" {
 		p.active[t.thread] = true
-		p.affinity.Add(t.thread, best)
 	}
 	return true
 }
