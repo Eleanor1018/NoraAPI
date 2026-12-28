@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Eleanor1018/NoraAPI/internal/bridge"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -36,30 +37,11 @@ func isGemini(path string) bool {
 }
 
 func publicError(w http.ResponseWriter, r *http.Request, code int) {
-	var anthropic, google string
-	switch code {
-	case 400:
-		anthropic, google = "invalid_request_error", "INVALID_ARGUMENT"
-	case 401:
-		anthropic, google = "authentication_error", "UNAUTHENTICATED"
-	case 404:
-		anthropic, google = "not_found_error", "NOT_FOUND"
-	case 413:
-		anthropic, google = "request_too_large", "INVALID_ARGUMENT"
-	case 429:
-		anthropic, google = "rate_limit_error", "RESOURCE_EXHAUSTED"
-	case 503:
-		anthropic, google = "overloaded_error", "UNAVAILABLE"
-	case 504:
-		anthropic, google = "timeout_error", "DEADLINE_EXCEEDED"
-	default:
-		anthropic, google = "api_error", "INTERNAL"
-	}
 	switch {
 	case isMessages(r.URL.Path):
-		respond(w, code, map[string]any{"type": "error", "error": map[string]string{"type": anthropic, "message": http.StatusText(code)}})
+		respond(w, code, bridge.AnthropicError(code))
 	case isGemini(r.URL.Path):
-		respond(w, code, map[string]any{"error": map[string]any{"code": code, "status": google, "message": http.StatusText(code)}})
+		respond(w, code, bridge.GeminiError(code))
 	default:
 		reject(w, code)
 	}

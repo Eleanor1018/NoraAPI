@@ -37,7 +37,7 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 		return codec.Emit(ev)
 	})
 	if ctx.Err() != nil && !errors.Is(err, turn.ErrQuota) {
-		return ctx.Err()
+		err = ctx.Err()
 	}
 	if err == nil && !content {
 		err = turn.ErrUnavailable
@@ -45,7 +45,8 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 	if err == nil {
 		return codec.Finish()
 	}
-	if stream.Started() && ctx.Err() == nil {
+	// A gateway deadline ends generation, but the client can still be listening.
+	if stream.Started() && !errors.Is(ctx.Err(), context.Canceled) {
 		// Preserve quota and cancellation signals for the lease owner.
 		_ = codec.Fail(err)
 	}

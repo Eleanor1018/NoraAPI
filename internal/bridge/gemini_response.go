@@ -80,8 +80,6 @@ func (g *geminiEncoder) write(text string, final bool) error {
 	return g.w.JSON(response)
 }
 
-func (g *geminiEncoder) Fail(error) error {
-	return g.w.SSE("", map[string]any{"error": map[string]any{
-		"code": 503, "status": "UNAVAILABLE", "message": "Generation interrupted",
-	}})
+func (g *geminiEncoder) Fail(err error) error {
+	return g.w.SSE("", GeminiError(streamStatus(err)))
 }

@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -82,6 +85,38 @@ func TestRelayTerminalAndToolValidation(t *testing.T) {
 			if !errors.Is(err, tc.want) || enc.finished != (tc.want == nil) || enc.failed != tc.failed {
 				t.Fatalf("terminal: %v %+v", err, enc)
 			}
+		})
+	}
+}
+
+func TestNativeStreamDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		encode     func(*Stream, string, bool) Encoder
+		want, stop string
+	}{
+		{"messages", NewAnthropic, "timeout_error", "message_stop"},
+		{"gemini", NewGemini, "DEADLINE_EXCEEDED", "STOP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+				out := httptest.NewRecorder()
+				stream := &Stream{Writer: out}
+				req := turn.Request{Input: []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":"hi"}`)}}
+				err := Relay(ctx, stream, tc.encode(stream, "luna", true), req, func(ctx context.Context, _ string, _ turn.Request, emit turn.Emit) error {
+					if err := emit(turn.Event{Delta: "visible"}); err != nil {
+						return err
+					}
+					<-ctx.Done()
+					return turn.ErrUnavailable
+				})
+				body := out.Body.String()
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(body, tc.want) || strings.Contains(body, tc.stop) {
+					t.Fatalf("deadline missing: %v %s", err, body)
+				}
+			})
 		})
 	}
 }

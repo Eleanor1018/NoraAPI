@@ -150,6 +150,6 @@ func (a *anthropicEncoder) Finish() error {
 	return a.send("message_stop", map[string]any{})
 }
 
-func (a *anthropicEncoder) Fail(error) error {
-	return a.send("error", map[string]any{"error": map[string]string{"type": "api_error", "message": "Generation failed"}})
+func (a *anthropicEncoder) Fail(err error) error {
+	return a.w.SSE("error", AnthropicError(streamStatus(err)))
 }

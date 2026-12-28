@@ -57,7 +57,7 @@ func (s *Stream) Heartbeat() error {
 func (s *Stream) flush(frame []byte) error {
 	if !s.started {
 		s.Writer.Header().Set("Content-Type", "text/event-stream")
-		s.Writer.Header().Set("Cache-Control", "no-cache")
+		s.Writer.Header().Set("Cache-Control", "no-store")
 		s.Writer.Header().Set("X-Accel-Buffering", "no")
 		s.started = true
 	}
