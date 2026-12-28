@@ -129,3 +129,41 @@ func TestAgyProcessTermination(t *testing.T) {
 		t.Fatal("reopened slot")
 	}
 }
+
+func TestAgyIdleExpiryAndCancelledDelivery(t *testing.T) {
+	r := agyProcessFixture(t)
+	emit := func(turn.Event) error { return nil }
+	q := agyQuestion()
+	if err := r.Run(t.Context(), q, emit); err != nil {
+		t.Fatal(err)
+	}
+	slot := r.slot
+	slot.mu.Lock()
+	dir := slot.p.dir
+	slot.idle.Stop()
+	slot.expireAfter(5 * time.Millisecond)
+	slot.mu.Unlock()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		slot.mu.Lock()
+		expired := slot.p == nil && slot.idle == nil
+		slot.mu.Unlock()
+		if expired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle process not retired")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("idle directory retained")
+	}
+	if err := r.Run(t.Context(), q, emit); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("disconnected")
+	if err := r.Run(t.Context(), followAgy(q, "new"), func(turn.Event) error { return stop }); !errors.Is(err, stop) || slot.p != nil {
+		t.Fatal("reused interrupted conversation", err)
+	}
+}
