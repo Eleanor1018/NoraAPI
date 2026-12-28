@@ -70,6 +70,9 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		return err
 	}
 	return r.withServer(ctx, func(s *rpc) error {
+		if r.slot != nil && len(req.Scope) == 64 {
+			return s.continueTurn(req, c, history, emit)
+		}
 		return s.runTurn(req, c, history, emit)
 	})
 }
@@ -100,6 +103,7 @@ func (s *rpc) startThread(req turn.Request, c *catalog) (string, error) {
 	if start.Thread.ID == "" || start.Model != req.Model {
 		return "", turn.ErrUnavailable
 	}
+	s.started++
 	return start.Thread.ID, nil
 }
 
@@ -120,6 +124,9 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
+	started     int
+	threads     map[string]checkpoint
+	receipt     *turnReceipt
 	interrupted bool // Interrupted tool turns leave unread RPC state.
 	plan        string
 	accountID   string // Local comparison only. Never leave the Runner.
@@ -220,6 +227,16 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 				return errLogin
 			}
 			continue
+		case "item/started", "item/completed":
+			if s.receipt != nil {
+				s.receipt.observe(thread, m.Params, m.Method == "item/completed")
+			}
+			continue
+		case "thread/compacted":
+			if s.receipt != nil {
+				s.receipt.unsafe = true
+			}
+			continue
 		case "thread/tokenUsage/updated":
 			var u struct {
 				ThreadID   string `json:"threadId"`
@@ -241,6 +258,9 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 		switch m.Method {
 		case "item/agentMessage/delta":
 			if p.Delta != "" {
+				if s.receipt != nil {
+					_, _ = io.WriteString(s.receipt.visible, p.Delta)
+				}
 				if err := emit(turn.Event{Delta: p.Delta}); err != nil {
 					return err
 				}

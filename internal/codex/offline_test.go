@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -86,25 +87,35 @@ func TestOfflineCLI(t *testing.T) {
 			t.Error("local tool result or call ID lost")
 
 			return emit(turn.Event{Delta: "missing"})
-		case 3, 4, 5:
+		case 3, 4, 5, 6:
 			// Full history must be sent exactly once. No state may leak from another turn.
 			raw, _ := json.Marshal(q.Input)
 			text := string(raw)
-			if strings.Contains(text, marker) || strings.Count(text, "EGRET") > 1 || strings.Contains(text, "call_test") {
+			if strings.Contains(text, marker) || strings.Count(text, "Remember EGRET") > 1 || strings.Contains(text, "call_test") {
 				t.Error("duplicated or cross-session history")
 			}
-			if strings.Contains(text, "EGRET") {
+			if strings.Contains(text, "Remember EGRET") {
 				return emit(turn.Event{Delta: "EGRET"})
 			}
 			return emit(turn.Event{Delta: "UNKNOWN"})
 		}
 		return turn.ErrInvalid
 	})
+	keys := make(chan string, 8)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" || r.Header.Get("Authorization") != "Bearer offline-placeholder" {
 			w.WriteHeader(403)
 			return
 		}
+		body, err := io.ReadAll(r.Body)
+		var envelope struct {
+			Key string `json:"prompt_cache_key"`
+		}
+		if err != nil || json.Unmarshal(body, &envelope) != nil {
+			t.Error("invalid upstream request")
+		}
+		keys <- envelope.Key
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		fake.ServeHTTP(w, r)
 	}))
 	defer upstream.Close()
@@ -118,6 +129,8 @@ func TestOfflineCLI(t *testing.T) {
 	if err := cli.Verify(ctx); err != nil {
 		t.Fatal("runner setup:", err)
 	}
+	cli = cli.WithReuse()
+	defer cli.Close()
 	monitored := cli.Monitor(ctx, "gpt-5.4")
 	defer monitored.Close()
 	if a := monitored.AccountStatus(); !a.Valid() || a.Blocked() {
@@ -147,8 +160,9 @@ func TestOfflineCLI(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ thread, input, want string }{
-		{"one", `"Remember EGRET"`, "EGRET"},
+		{"one", `[{"role":"user","content":"Remember EGRET"}]`, "EGRET"},
 		{"two", `"What name?"`, "UNKNOWN"},
+		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"EGRET"},{"role":"user","content":"What name?"}]`, "EGRET"},
 		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"OK"},{"role":"user","content":"What name?"}]`, "EGRET"},
 	} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, edge.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.4","input":`+tc.input+`}`))
@@ -167,7 +181,16 @@ func TestOfflineCLI(t *testing.T) {
 			t.Fatalf("thread %s: %d, %.300s", tc.thread, resp.StatusCode, data)
 		}
 	}
-	if n.Load() != 5 {
+	if n.Load() != 6 {
 		t.Fatal("unexpected upstream replay", n.Load())
+	}
+	// A tool interrupt must retire its process. A stable scoped conversation
+	// retains its upstream cache key even after another session intervenes.
+	var k [6]string
+	for i := range k {
+		k[i] = <-keys
+	}
+	if k[0] == k[1] || k[2] == "" || k[2] == k[3] || k[2] != k[4] || k[4] == k[5] {
+		t.Fatalf("unexpected upstream key changes %q", k)
 	}
 }

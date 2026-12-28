@@ -29,6 +29,7 @@ type process struct {
 const (
 	idleLimit      = 90 * time.Second
 	maxProcessUses = 32
+	maxThreads     = 8
 )
 
 // WithReuse shares the isolated CLI across calls on the returned Runner.
@@ -104,7 +105,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 	stop := context.AfterFunc(ctx, p.cancel)
 	keep := false
 	defer func() {
-		if !stop() || !keep || ctx.Err() != nil || p.interrupted || r.slot == nil || p.uses >= maxProcessUses {
+		if !stop() || !keep || ctx.Err() != nil || p.interrupted || r.slot == nil || p.uses >= maxProcessUses || p.started >= maxThreads {
 			slot.discard()
 		} else {
 			slot.expire()

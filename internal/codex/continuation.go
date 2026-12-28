@@ -1,0 +1,121 @@
+package codex
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"hash"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// A checkpoint stores no prompt or reply. The CLI owns the ephemeral thread.
+// A caller can only append one user turn to an exact, acknowledged transcript.
+type checkpoint struct {
+	thread string
+	items  int
+	prefix [sha256.Size]byte
+	reply  [sha256.Size]byte
+}
+
+func fingerprint(req turn.Request, c *catalog, history []json.RawMessage) [sha256.Size]byte {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	// These values have already passed decoding and catalog validation.
+	_ = enc.Encode([]string{req.Model, req.Instructions, req.Effort, req.ToolChoice})
+	_ = enc.Encode(req.Tools)
+	_ = enc.Encode(c.functions)
+	for _, raw := range history {
+		_, _ = h.Write(raw)
+		_, _ = h.Write([]byte{'\n'})
+	}
+	return [sha256.Size]byte(h.Sum(nil))
+}
+
+func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMessage) bool {
+	if p.thread == "" || len(history) != p.items+2 {
+		return false
+	}
+	var next struct{ Type, Role string }
+	if json.Unmarshal(history[p.items+1], &next) != nil || next.Type != "message" || next.Role != "user" {
+		return false
+	}
+	// The wire protocols assign their own response IDs. Ignore only envelope
+	// metadata which carries no extra assistant content.
+	var reply struct {
+		Type, ID, Role, Status, Phase string
+		Content                       []struct {
+			Type, Text  string
+			Annotations []json.RawMessage
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(history[p.items]))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&reply) != nil || reply.Type != "message" || reply.Role != "assistant" ||
+		(reply.Status != "" && reply.Status != "completed") || (reply.Phase != "" && reply.Phase != "final_answer") || len(reply.Content) != 1 {
+		return false
+	}
+	part := reply.Content[0]
+	return part.Type == "output_text" && len(part.Annotations) == 0 &&
+		sha256.Sum256([]byte(part.Text)) == p.reply &&
+		fingerprint(req, c, history[:p.items]) == p.prefix
+}
+
+// The CLI may keep reasoning, compaction or intermediate assistant messages
+// the client never received. Continue only after one verified text reply.
+type turnReceipt struct {
+	visible      hash.Hash
+	final        [sha256.Size]byte
+	seen, unsafe bool
+}
+
+func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) {
+	var item struct {
+		ThreadID string
+		Item     struct{ Type, Phase, Text string }
+	}
+	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread || item.Item.Type != "agentMessage" ||
+		(item.Item.Phase != "" && item.Item.Phase != "final_answer") {
+		r.unsafe = true
+		return
+	}
+	if completed {
+		if r.seen || item.Item.Text == "" {
+			r.unsafe = true
+		}
+		r.seen = true
+		r.final = sha256.Sum256([]byte(item.Item.Text))
+	}
+}
+func (r *turnReceipt) valid() bool {
+	return !r.unsafe && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
+}
+
+func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
+	previous := s.threads[req.Scope]
+	delete(s.threads, req.Scope)
+	id := previous.thread
+	inject := history
+	if previous.matches(req, c, history) {
+		inject = history[previous.items+1:]
+	} else {
+		var err error
+		id, err = s.startThread(req, c)
+		if err != nil {
+			return err
+		}
+	}
+	receipt := &turnReceipt{visible: sha256.New()}
+	s.receipt = receipt
+	defer func() { s.receipt = nil }()
+	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
+		return err
+	}
+	if !s.interrupted && receipt.valid() {
+		if s.threads == nil {
+			s.threads = make(map[string]checkpoint)
+		}
+		s.threads[req.Scope] = checkpoint{thread: id, items: len(history), prefix: fingerprint(req, c, history), reply: receipt.final}
+	}
+	return nil
+}
