@@ -134,7 +134,8 @@ func TestNativeStreamCancellation(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
 			out := &cancelBridgeStream{httptest.NewRecorder(), cancel}
 			h.ServeHTTP(out, req)
-			if !strings.Contains(out.Body.String(), "partial") || strings.Contains(out.Body.String(), "message_stop") || strings.Contains(out.Body.String(), "STOP") {
+			body := out.Body.String()
+			if !strings.Contains(body, "partial") || strings.Contains(body, "message_stop") || strings.Contains(body, "STOP") || strings.Contains(body, `"error"`) {
 				t.Fatal("invalid stream on cancel", out.Body.String())
 			}
 			select {

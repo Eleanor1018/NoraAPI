@@ -120,3 +120,29 @@ func TestNativeStreamDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeStreamRateLimit(t *testing.T) {
+	for _, tc := range []struct {
+		encode func(*Stream, string, bool) Encoder
+		want   string
+	}{
+		{NewAnthropic, "rate_limit_error"},
+		{NewGemini, "RESOURCE_EXHAUSTED"},
+	} {
+		for _, failure := range []error{turn.ErrQuota, turn.ErrBusy} {
+			out := httptest.NewRecorder()
+			stream := &Stream{Writer: out}
+			req := turn.Request{Input: []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":"hi"}`)}}
+			err := Relay(t.Context(), stream, tc.encode(stream, "luna", true), req, func(_ context.Context, _ string, _ turn.Request, emit turn.Emit) error {
+				if err := emit(turn.Event{Delta: "visible"}); err != nil {
+					return err
+				}
+				return failure
+			})
+			body := out.Body.String()
+			if !errors.Is(err, failure) || !strings.Contains(body, tc.want) || strings.Contains(body, failure.Error()) || out.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("unsafe rate limit: %v %s", err, body)
+			}
+		}
+	}
+}
