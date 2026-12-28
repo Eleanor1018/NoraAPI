@@ -8,20 +8,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-// Runner runs one CLI process per request. Only a dedicated, pre-authenticated
-// CODEX_HOME persists in this worker. Never start it with a desktop user's home.
+// Runner uses a dedicated, pre-authenticated CODEX_HOME. Reuse is opt-in.
+// Never start it with a desktop user's home.
 type Runner struct {
 	Binary       string
 	Account      string
 	ExpectedPlan string
 	// Only set in integration tests with isolated credentials and a fake upstream.
 	offlineArgs []string
+	slot        *processSlot
 }
 
 // Verify fails closed for older CLIs that could silently ignore isolation flags.
@@ -62,54 +62,6 @@ func cliEnv() []string {
 		}
 	}
 	return env
-}
-
-func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
-	lock, err := lockHome()
-	if err != nil {
-		return turn.ErrUnavailable
-	}
-	defer lock.Close()
-	dir, err := os.MkdirTemp("", "nora-turn-")
-	if err != nil {
-		return turn.ErrUnavailable
-	}
-	defer os.RemoveAll(dir)
-	args := []string{"app-server", "--stdio", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-c", "check_for_update_on_startup=false", "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`}
-	cmd := r.command(ctx, dir, append(args, r.offlineArgs...)...)
-	if len(r.offlineArgs) > 0 {
-		cmd.Env = append(cmd.Env, "OPENAI_API_KEY=offline-placeholder")
-	}
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return turn.ErrUnavailable
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return turn.ErrUnavailable
-	}
-	if cmd.Start() != nil {
-		return turn.ErrUnavailable
-	}
-	defer func() {
-		// Give the official CLI a chance to flush its own state. Context
-		// cancellation still terminates the entire process group immediately.
-		_ = in.Close()
-		kill := time.AfterFunc(2*time.Second, func() { _ = cmd.Cancel() })
-		_, _ = io.Copy(io.Discard, out)
-		_ = cmd.Wait()
-		kill.Stop()
-	}()
-	s := newRPC(in, out)
-	if err = s.initialize(); err != nil {
-		return err
-	}
-	if len(r.offlineArgs) == 0 {
-		if err := s.verifyAccount(r.Account, r.ExpectedPlan); err != nil {
-			return err
-		}
-	}
-	return fn(s)
 }
 
 func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
@@ -168,11 +120,12 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
-	plan      string
-	accountID string // Local comparison only. Never leave the Runner.
-	write     *json.Encoder
-	scan      *bufio.Scanner
-	seq       int
+	interrupted bool // Interrupted tool turns leave unread RPC state.
+	plan        string
+	accountID   string // Local comparison only. Never leave the Runner.
+	write       *json.Encoder
+	scan        *bufio.Scanner
+	seq         int
 }
 type message struct {
 	ID     json.RawMessage
@@ -300,6 +253,7 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if err != nil {
 				return err
 			}
+			s.interrupted = true
 			// No tool runs here. The next HTTP request supplies the result in history.
 			_ = s.write.Encode(object{"id": s.seq + 1, "method": "turn/interrupt", "params": object{"threadId": thread, "turnId": p.TurnID}})
 			return emit(event)
