@@ -237,6 +237,86 @@ test('switching windows hides the previous snapshot and ignores late results', a
   await expect(page.getByText('24,242', { exact: true })).toHaveCount(0)
 })
 
+test('legacy summaries do not infer performance from unpaired token counts or averages', async ({ page }) => {
+  await page.route(`**${endpoint}?*`, async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const summary = json.summary
+    for (const key of ['cache_hit_ratio', 'cache_samples', 'first_p50_ms', 'first_p95_ms', 'output_tps', 'tps_samples']) {
+      delete summary[key]
+    }
+    Object.assign(summary, { requests: 2, completed: 2, input_tokens: 890, cached_tokens: 450, avg_first_ms: 135 })
+    await route.fulfill({ response, json })
+  })
+  await connect(page)
+  await expect(page.getByText('已完成 2', { exact: true })).toBeVisible()
+  const stats = page.getByRole('group', { name: '请求性能' })
+  await expect(stats.getByRole('button')).toContainText(['—', '—', '—', '—'])
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+for (const width of [1440, 320]) {
+  test.describe(`performance at ${width}px`, () => {
+    test.use({ viewport: { width, height: 920 }, hasTouch: width === 320 })
+
+    test('uses the full filtered summary and distinguishes a model with no cache hits', async ({ page }) => {
+      const overall = {
+        requests: 80, cache_hit_ratio: 0.624, cache_samples: 71,
+        first_p50_ms: 650, first_p95_ms: 1250, output_tps: 53.78, tps_samples: 63,
+      }
+      const filtered = {
+        model: 'luna-test', requests: 29, cache_hit_ratio: 0, cache_samples: 25,
+        first_p50_ms: 0, first_p95_ms: 939, output_tps: 27.21, tps_samples: 23,
+      }
+      await page.route(/\/admin\/api\/(metrics|requests)\?/, async (route) => {
+        const response = await route.fetch()
+        const json = await response.json()
+        const model = new URL(route.request().url()).searchParams.get('model')
+        Object.assign(json.summary, model === filtered.model ? filtered : overall)
+        json.by_model = [{ ...json.summary, ...filtered }]
+        if (json.first) json.first = { samples: 73, p50_ms: 650, p95_ms: 1250, p99_ms: 3000 }
+        else json.total = json.summary.requests
+        await route.fulfill({ response, json })
+      })
+      const stats = page.getByRole('group', { name: '请求性能' })
+      const verify = async (values: string[]) => {
+        await expect(stats.getByRole('button')).toContainText(values)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+      const hint = async (label: string, text: string) => {
+        const trigger = stats.getByRole('button', { name: new RegExp(label) })
+        if (width === 320) await trigger.tap()
+        else await trigger.hover()
+        await expect(page.getByRole('tooltip')).toContainText(text)
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('tooltip')).toBeHidden()
+      }
+      const totals = ['62.4%', '650ms', '1.25s', '53.8']
+      await connect(page)
+      await verify(totals)
+      await hint('缓存命中率', '71 个样本')
+      await hint('首字 P95', '73 个样本')
+      if (width === 320) await page.getByRole('button', { name: '切换侧栏' }).click()
+      await page.getByRole('button', { name: '运维监控', exact: true }).click()
+      await verify(totals)
+      await hint('输出 TPS', '63 个样本 · 估算')
+      await page.getByRole('button', { name: '查看日志' }).click()
+      await verify(totals)
+      await page.getByRole('button', { name: '按模型汇总' }).click()
+      const model = page.getByRole('button', { name: filtered.model, exact: true })
+      const row = page.getByRole(width === 320 ? 'article' : 'row', { name: /luna-test/ })
+      await expect(row).toContainText('27.2')
+      await expect(row).toContainText('939ms')
+      if (process.env.SNAPSHOT_DIR) await page.screenshot({
+        path: `${process.env.SNAPSHOT_DIR}/performance-${width}.png`, fullPage: true, animations: 'disabled',
+      })
+      await model.click()
+      await verify(['0%', '0ms', '939ms', '27.2'])
+      await hint('输出 TPS', '23 个样本 · 估算')
+    })
+  })
+}
+
 test('rounded proportions cannot claim a perfect or empty result', () => {
   expect(formatRate(null)).toBe('—')
   expect(formatRate(0)).toBe('0%')
