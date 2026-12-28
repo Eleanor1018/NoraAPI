@@ -39,6 +39,15 @@ server {
     location = /v1/responses {
         proxy_pass http://127.0.0.1:18081/v1/responses;
     }
+    location = /v1/messages {
+        proxy_pass http://127.0.0.1:18081;
+    }
+    location = /v1beta/models {
+        proxy_pass http://127.0.0.1:18081;
+    }
+    location ~ ^/v1(beta)?/models/[A-Za-z0-9][A-Za-z0-9._-]*:(generateContent|streamGenerateContent)$ {
+        proxy_pass http://127.0.0.1:18081;
+    }
     location = /internal/runners/codex-test-01/connect {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
