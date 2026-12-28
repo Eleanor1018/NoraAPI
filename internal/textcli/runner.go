@@ -28,14 +28,18 @@ type Runner struct {
 }
 
 type session struct {
-	dir       string
-	env, args []string
+	dir, model string
+	env, args  []string
 }
 
 // A status check and the turn it authorizes use the same private workspace.
 // A second runner cannot change the profile between them.
 func (r Runner) withSession(model string, f func(session) error) error {
-	if r.Binary == "" || (!filepath.IsAbs(r.Binary) && r.Binary != r.Provider) {
+	binary := r.Provider
+	if r.Provider == "antigravity" {
+		binary = "agy"
+	}
+	if r.Binary == "" || (!filepath.IsAbs(r.Binary) && r.Binary != binary) {
 		return turn.ErrUnavailable
 	}
 	if r.Home != "" {
@@ -57,6 +61,8 @@ func (r Runner) withSession(model string, f func(session) error) error {
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8"}
 	args := []string{"--model", model, "--output-format", "stream-json"}
 	switch r.Provider {
+	case "antigravity":
+		env, args, err = r.agyConfig(home, env, args)
 	case "claude":
 		env, args, err = r.claudeConfig(home, env, args)
 	case "gemini":
@@ -67,7 +73,7 @@ func (r Runner) withSession(model string, f func(session) error) error {
 	if err != nil {
 		return err
 	}
-	return f(session{dir: dir, env: env, args: args})
+	return f(session{dir: dir, model: model, env: env, args: args})
 }
 
 func (r Runner) Verify(ctx context.Context) error {
@@ -75,9 +81,12 @@ func (r Runner) Verify(ctx context.Context) error {
 		env := slices.DeleteFunc(s.env, func(v string) bool {
 			return strings.HasPrefix(v, "ANTHROPIC_API_KEY=") || strings.HasPrefix(v, "GEMINI_API_KEY=") || strings.HasPrefix(v, "GOOGLE_APPLICATION_CREDENTIALS=")
 		})
-		_, _, _, err := r.output(ctx, s.dir, env, []string{"--version"})
+		out, _, _, err := r.output(ctx, s.dir, env, []string{"--version"})
 		if err != nil {
 			return errors.New("cannot run CLI --version")
+		}
+		if r.Provider == "antigravity" && strings.TrimSpace(string(out)) != agyVersion {
+			return errors.New("unsupported agy version, expected " + agyVersion)
 		}
 		return nil
 	})

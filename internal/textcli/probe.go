@@ -5,11 +5,17 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
 func (r Runner) command(ctx context.Context, dir string, env, args []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, r.Binary, args...)
+	var cmd *exec.Cmd
+	if r.Provider == "antigravity" && runtime.GOOS == "darwin" {
+		cmd = r.agyMacCommand(ctx, dir, args)
+	} else {
+		cmd = exec.CommandContext(ctx, r.Binary, args...)
+	}
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
 	isolate(cmd)
 	return cmd
