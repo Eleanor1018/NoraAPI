@@ -17,7 +17,7 @@ var (
 // that predate auth_mode. Empty means an unsupported combination.
 func Mode(provider, requested string) string {
 	switch provider {
-	case "codex":
+	case "codex", "antigravity":
 		if requested == "" || requested == Subscription {
 			return Subscription
 		}

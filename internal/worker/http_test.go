@@ -381,3 +381,34 @@ func TestBillingModePinnedForHealthAndTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravitySubscriptionPath(t *testing.T) {
+	id := Identity{ID: "r", Provider: "antigravity", Seat: "s", Model: "m"}
+	if got := id.runPath(); got != "/internal/subscriptions/antigravity/run" {
+		t.Fatalf("unexpected default subscription endpoint %q", got)
+	}
+	srv := httptest.NewServer(Handler(id, "key", reportingRunner{
+		status: &account.Snapshot{Login: account.Verified, CheckedAt: 100},
+		Runner: runFunc(func(context.Context, turn.Request, turn.Emit) error { return nil }),
+	}))
+	defer srv.Close()
+	c := Client{Identity: id, URL: srv.URL, Secret: "key"}
+	c.AuthMode = account.Subscription
+	if got, ok := c.Probe(t.Context()); !ok || got == nil || got.Login != account.Verified {
+		t.Fatal("missing subscription heartbeat")
+	}
+	req := turn.Request{Model: id.Model}
+	if err := c.Run(t.Context(), req, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"codex", "gemini", "claude"} {
+		c.Provider = provider
+		if c.Healthy(t.Context()) || c.Run(t.Context(), req, nil) != turn.ErrUnavailable {
+			t.Fatalf("accepted %s client for Antigravity", provider)
+		}
+	}
+	c.Provider, c.AuthMode = id.Provider, account.APIKey
+	if c.runPath() != "" || c.Healthy(t.Context()) || c.Run(t.Context(), req, nil) != turn.ErrUnavailable {
+		t.Fatal("unsupported billing mode fell back to a legacy endpoint")
+	}
+}

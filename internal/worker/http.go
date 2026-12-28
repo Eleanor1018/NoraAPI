@@ -28,11 +28,24 @@ type Identity struct {
 	Model    string `json:"model"`
 }
 
+func (id Identity) normalized() Identity {
+	// Pre-v0.5 runners could only run Codex.
+	if id.Provider == "" {
+		id.Provider = "codex"
+	}
+	id.AuthMode = account.Mode(id.Provider, id.AuthMode)
+	return id
+}
+
 // Legacy runners used Codex login or provider API keys. A distinct
 // subscription endpoint prevents an old or recently replaced HTTP runner
 // from silently accepting a turn under the wrong billing method.
 func (id Identity) runPath() string {
-	if id.AuthMode == account.Subscription && (id.Provider == "claude" || id.Provider == "gemini") {
+	id = id.normalized()
+	if id.AuthMode == "" {
+		return ""
+	}
+	if id.AuthMode == account.Subscription && id.Provider != "codex" {
 		return "/internal/subscriptions/" + id.Provider + "/run"
 	}
 	return "/internal/run"
@@ -68,6 +81,10 @@ func terminal(err error) string {
 }
 
 func Handler(identity Identity, secret string, runner Runner) http.Handler {
+	path := identity.runPath()
+	if path == "" {
+		return http.NotFoundHandler()
+	}
 	key := auth.Key(secret)
 	active := make(chan struct{}, 1)
 	var waiting atomic.Bool
@@ -80,7 +97,7 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(h)
 	})
-	mux.HandleFunc("POST "+identity.runPath(), func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
 		// A stream reset can free the gateway lease just before the old CLI
 		// finishes teardown. Allow one successor to wait without replaying it.
 		select {
@@ -209,15 +226,8 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &h) != nil {
 		return nil, false
 	}
-	// Pre-v0.5 runners could only run Codex.
-	if h.Provider == "" {
-		h.Provider = "codex"
-	}
-	if c.Provider == "" {
-		c.Provider = "codex"
-	}
-	h.AuthMode = account.Mode(h.Provider, h.AuthMode)
-	c.AuthMode = account.Mode(c.Provider, c.AuthMode)
+	h.Identity = h.Identity.normalized()
+	c.Identity = c.Identity.normalized()
 	if c.AuthMode == "" || h.Identity != c.Identity || (h.Account != nil && (c.AuthMode != account.Subscription || !h.Account.Valid())) {
 		return nil, false
 	}
@@ -225,13 +235,17 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 }
 
 func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	path := c.runPath()
+	if path == "" {
+		return turn.ErrUnavailable
+	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(req); err != nil {
 		return turn.ErrInvalid
 	}
-	body, err := c.request(ctx, http.MethodPost, c.runPath(), &b)
+	body, err := c.request(ctx, http.MethodPost, path, &b)
 	if err != nil {
 		return err
 	}
