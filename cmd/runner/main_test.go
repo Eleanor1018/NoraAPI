@@ -39,3 +39,27 @@ func TestExplicitSubscription(t *testing.T) {
 		t.Fatal("unexpected default")
 	}
 }
+
+func TestAntigravitySubscription(t *testing.T) {
+	const p = "antigravity"
+	t.Setenv("NORA_ACCOUNT_EMAIL", "test@example.org")
+	t.Setenv("NORA_CLI_HOME", t.TempDir())
+	for _, k := range []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"} {
+		t.Setenv(k, "")
+	}
+	r, err := selectCLI(p, account.Mode(p, ""))
+	if err != nil || r.(textcli.Runner).Binary != "agy" || r.(textcli.Runner).Key != "" || r.(textcli.Runner).Account != "test@example.org" {
+		t.Fatal(err)
+	}
+	if _, err := selectCLI(p, account.APIKey); err == nil {
+		t.Fatal("accepted API mode")
+	}
+	for k, v := range map[string]string{"NORA_ACCOUNT_EMAIL": "", "NORA_CLI_HOME": "relative", "GEMINI_API_KEY": "test", "GOOGLE_API_KEY": "test", "GOOGLE_APPLICATION_CREDENTIALS": "path"} {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, v)
+			if _, err := selectCLI(p, account.Subscription); err == nil {
+				t.Fatal("accepted conflicting configuration")
+			}
+		})
+	}
+}

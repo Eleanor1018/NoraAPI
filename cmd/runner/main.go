@@ -42,6 +42,13 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 		}
 		return codex.Runner{Binary: "codex", Account: email, ExpectedPlan: plan}, nil
 	}
+	if provider == "antigravity" {
+		home := os.Getenv("NORA_CLI_HOME")
+		if !filepath.IsAbs(home) || os.Getenv("GEMINI_API_KEY") != "" || os.Getenv("GOOGLE_API_KEY") != "" || os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
+			return nil, errors.New("antigravity requires an absolute NORA_CLI_HOME and no Google API credentials")
+		}
+		return textcli.Runner{Provider: provider, Binary: "agy", Account: email, Home: filepath.Clean(home)}, nil
+	}
 	keyName := "ANTHROPIC_API_KEY"
 	if provider == "gemini" {
 		keyName = "GEMINI_API_KEY"
@@ -63,7 +70,7 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 }
 
 func run() {
-	provider := flag.String("provider", "codex", "CLI to run: codex, claude or gemini")
+	provider := flag.String("provider", "codex", "CLI to run: codex, claude, gemini or antigravity")
 	addr := flag.String("listen", "127.0.0.1:8090", "private HTTP listen address")
 	connect := flag.String("connect", "", "gateway origin for outbound-only operation")
 	verify := flag.Bool("verify", false, "check CLI setup and subscription identity, then exit")
@@ -86,6 +93,9 @@ func run() {
 		a, err = cli.Probe(startup, id.Model, func(account.Snapshot) {})
 		if err == nil && a.Login != account.Verified {
 			err = errors.New("could not verify the subscription login")
+		}
+		if err == nil && *provider == "antigravity" && (a.Blocked() || a.Listed == nil || !*a.Listed) {
+			err = errors.New("could not confirm availability of the requested agy model")
 		}
 		if err == nil && *provider == "codex" && os.Getenv("NORA_CODEX_PLAN") != "" {
 			if a.Plan != os.Getenv("NORA_CODEX_PLAN") || a.Blocked() || a.Listed == nil || !*a.Listed {
