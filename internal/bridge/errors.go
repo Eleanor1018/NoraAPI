@@ -12,6 +12,10 @@ import (
 // Use the same sanitized envelopes as a pre-stream HTTP rejection.
 func streamStatus(err error) int {
 	switch {
+	case errors.Is(err, turn.ErrInvalid):
+		return http.StatusBadRequest
+	case errors.Is(err, turn.ErrModel):
+		return http.StatusNotFound
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
 	case errors.Is(err, turn.ErrQuota), errors.Is(err, turn.ErrBusy):

@@ -121,27 +121,32 @@ func TestNativeStreamDeadline(t *testing.T) {
 	}
 }
 
-func TestNativeStreamRateLimit(t *testing.T) {
+func TestNativeStreamErrorClassification(t *testing.T) {
 	for _, tc := range []struct {
-		encode func(*Stream, string, bool) Encoder
-		want   string
+		failure          error
+		messages, gemini string
 	}{
-		{NewAnthropic, "rate_limit_error"},
-		{NewGemini, "RESOURCE_EXHAUSTED"},
+		{turn.ErrQuota, "rate_limit_error", "RESOURCE_EXHAUSTED"},
+		{turn.ErrBusy, "rate_limit_error", "RESOURCE_EXHAUSTED"},
+		{turn.ErrInvalid, "invalid_request_error", "INVALID_ARGUMENT"},
+		{turn.ErrModel, "not_found_error", "NOT_FOUND"},
 	} {
-		for _, failure := range []error{turn.ErrQuota, turn.ErrBusy} {
+		for _, protocol := range []struct {
+			encode func(*Stream, string, bool) Encoder
+			want   string
+		}{{NewAnthropic, tc.messages}, {NewGemini, tc.gemini}} {
 			out := httptest.NewRecorder()
 			stream := &Stream{Writer: out}
 			req := turn.Request{Input: []json.RawMessage{json.RawMessage(`{"type":"message","role":"user","content":"hi"}`)}}
-			err := Relay(t.Context(), stream, tc.encode(stream, "luna", true), req, func(_ context.Context, _ string, _ turn.Request, emit turn.Emit) error {
+			err := Relay(t.Context(), stream, protocol.encode(stream, "luna", true), req, func(_ context.Context, _ string, _ turn.Request, emit turn.Emit) error {
 				if err := emit(turn.Event{Delta: "visible"}); err != nil {
 					return err
 				}
-				return failure
+				return tc.failure
 			})
 			body := out.Body.String()
-			if !errors.Is(err, failure) || !strings.Contains(body, tc.want) || strings.Contains(body, failure.Error()) || out.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("unsafe rate limit: %v %s", err, body)
+			if !errors.Is(err, tc.failure) || !strings.Contains(body, protocol.want) || strings.Contains(body, tc.failure.Error()) || out.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("wrong native error: %v %s", err, body)
 			}
 		}
 	}
