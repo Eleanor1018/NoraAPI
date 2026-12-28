@@ -107,3 +107,25 @@ func TestGeminiRejectsUnrepresentableInput(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiMixedIDs(t *testing.T) {
+	req, err := DecodeGemini([]byte(`{"contents":[
+		{"role":"model","parts":[{"functionCall":{"name":"read"}},{"functionCall":{"name":"write","id":"gemini_call_1"}}]},
+		{"role":"user","parts":[{"functionResponse":{"name":"write","response":{}}},{"functionResponse":{"name":"read","response":{}}}]}
+	]}`), "luna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"gemini_call_2", "gemini_call_1", "gemini_call_1", "gemini_call_2"}
+	for i, id := range want {
+		if !strings.Contains(string(req.Input[i]), `"call_id":"`+id+`"`) {
+			t.Fatalf("mismatched calls %s", req.Input)
+		}
+	}
+	if _, err := DecodeGemini([]byte(`{"contents":[
+		{"role":"model","parts":[{"functionCall":{"name":"read"}}]},
+		{"role":"user","parts":[{"functionResponse":{"id":"gemini_call_1","name":"read","response":{}}}]}
+	]}`), "luna"); !errors.Is(err, turn.ErrInvalid) {
+		t.Fatalf("unknown response ID accepted")
+	}
+}

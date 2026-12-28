@@ -103,7 +103,20 @@ func DecodeGemini(body []byte, model string) (turn.Request, error) {
 			}
 		}
 	}
-	var h History
+	h := geminiHistory{
+		reserved: make(map[string]bool),
+		pending:  make(map[string]map[string]bool),
+	}
+	for _, content := range wire.Contents {
+		for _, p := range content.Parts {
+			if c := p.FunctionCall; c != nil {
+				h.reserved[c.ID] = true
+			}
+			if r := p.FunctionResponse; r != nil {
+				h.reserved[r.ID] = true
+			}
+		}
+	}
 	for _, content := range wire.Contents {
 		if len(content.Parts) == 0 {
 			return turn.Request{}, turn.ErrInvalid
@@ -158,7 +171,26 @@ func (r *geminiRequest) configure(req *turn.Request) bool {
 	return true
 }
 
-func (p geminiPart) appendTo(h *History, role string) error {
+// Legacy requests can mix calls with and without IDs. Reserve all explicit
+// IDs, including results, so a synthesized ID cannot bind a stray result.
+type geminiHistory struct {
+	History
+	reserved map[string]bool
+	pending  map[string]map[string]bool
+	nextID   int
+}
+
+func (h *geminiHistory) newID() string {
+	for {
+		h.nextID++
+		id := "gemini_call_" + strconv.Itoa(h.nextID)
+		if !h.reserved[id] {
+			return id
+		}
+	}
+}
+
+func (p geminiPart) appendTo(h *geminiHistory, role string) error {
 	if role == "" {
 		role = "user"
 	}
@@ -172,11 +204,15 @@ func (p geminiPart) appendTo(h *History, role string) error {
 		}
 		call := p.FunctionCall
 		if call.ID == "" {
-			call.ID = "gemini_call_" + strconv.Itoa(len(h.Items))
+			call.ID = h.newID()
 		}
 		if len(call.Args) == 0 {
 			call.Args = json.RawMessage(`{}`)
 		}
+		if h.pending[call.Name] == nil {
+			h.pending[call.Name] = make(map[string]bool)
+		}
+		h.pending[call.Name][call.ID] = true
 		return h.Call(call.ID, call.Name, call.Args)
 	case p.FunctionResponse != nil:
 		result := p.FunctionResponse
@@ -184,16 +220,16 @@ func (p geminiPart) appendTo(h *History, role string) error {
 			return turn.ErrInvalid
 		}
 		// Earlier clients omit IDs. Match by name only if unambiguous.
+		ids := h.pending[result.Name]
 		if result.ID == "" {
-			for id, name := range h.calls {
-				if name == result.Name {
-					if result.ID != "" {
-						return turn.ErrInvalid
-					}
-					result.ID = id
-				}
+			if len(ids) != 1 {
+				return turn.ErrInvalid
+			}
+			for id := range ids {
+				result.ID = id
 			}
 		}
+		delete(ids, result.ID)
 		return h.Result(result.ID, result.Name, string(result.Response))
 	case role == "model" && (p.Thought || p.Text == nil && p.ThoughtSignature != ""):
 		// Never inject Gemini reasoning or opaque signatures as visible text.
