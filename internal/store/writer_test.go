@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,11 +22,20 @@ func TestJournalBackpressureAndShutdown(t *testing.T) {
 	defer s.Close()
 	// Simulate a stalled transaction. Inference must not queue behind it.
 	s.mu.Lock()
+	const attempts = 1200
+	accepted := make([]string, 0, attempts)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := range 1200 {
-			s.EnqueueRequest(makeJournalRecord(i))
+		// The writer can free queue slots even while persistence is stalled.
+		// Only this producer can increment the drop count while we hold s.mu.
+		for i := range attempts {
+			r := makeJournalRecord(i)
+			before := s.DroppedRequests()
+			s.EnqueueRequest(r)
+			if s.DroppedRequests() == before {
+				accepted = append(accepted, r.ID)
+			}
 		}
 	}()
 	select {
@@ -41,10 +49,10 @@ func TestJournalBackpressureAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	lost := s.DroppedRequests()
-	if lost == 0 || lost >= 1200 {
+	if lost == 0 || lost >= attempts {
 		t.Fatal("expected bounded overflow", lost)
 	}
-	s.EnqueueRequest(makeJournalRecord(1201))
+	s.EnqueueRequest(makeJournalRecord(attempts))
 	if s.DroppedRequests() != lost+1 {
 		t.Fatal("enqueue after shutdown")
 	}
@@ -54,12 +62,12 @@ func TestJournalBackpressureAndShutdown(t *testing.T) {
 	}
 	defer restored.Close()
 	rows, err := restored.ReadRequests(t.Context())
-	if err != nil || len(rows) != 1200-int(lost) {
-		t.Fatal("drain", len(rows), err)
+	if err != nil || len(rows) != attempts-int(lost) || len(rows) != len(accepted) {
+		t.Fatalf("drain: restored %d, accepted %d, dropped %d, error %v", len(rows), len(accepted), lost, err)
 	}
 	for i, r := range rows {
-		if r.ID != fmt.Sprintf("rec-%d", i) {
-			t.Fatal("reordered", i)
+		if r.ID != accepted[i] {
+			t.Fatalf("row %d: got %q, want %q", i, r.ID, accepted[i])
 		}
 	}
 }
