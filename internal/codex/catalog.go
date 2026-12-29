@@ -49,7 +49,7 @@ func plainReply(raw json.RawMessage) bool {
 
 func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 	c := &catalog{functions: []function{}, aliases: map[name]string{}, calls: map[string]turn.Call{}}
-	if err := c.register(req.Model, "", req.Tools); err != nil {
+	if err := c.register("", req.Tools); err != nil {
 		return nil, nil, err
 	}
 	history := make([]json.RawMessage, 0, len(req.Input))
@@ -64,7 +64,7 @@ func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 		}
 		switch item.Type {
 		case "additional_tools":
-			if err := c.register(req.Model, "", item.Tools); err != nil {
+			if err := c.register("", item.Tools); err != nil {
 				return nil, nil, err
 			}
 			continue
@@ -133,7 +133,7 @@ func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 
 // Isolated dynamic tools only accept standalone functions. Keep the reverse
 // mapping local to this turn, including for namespaced and free-form calls.
-func (c *catalog) register(model, ns string, tools []json.RawMessage) error {
+func (c *catalog) register(ns string, tools []json.RawMessage) error {
 	for _, raw := range tools {
 		var t tool
 		if json.Unmarshal(raw, &t) != nil {
@@ -148,7 +148,7 @@ func (c *catalog) register(model, ns string, tools []json.RawMessage) error {
 			return turn.ErrInvalid
 		}
 		if t.Type == "namespace" && ns == "" {
-			if err := c.register(model, t.Name, t.Tools); err != nil {
+			if err := c.register(t.Name, t.Tools); err != nil {
 				return err
 			}
 			continue
@@ -161,13 +161,6 @@ func (c *catalog) register(model, ns string, tools []json.RawMessage) error {
 			return turn.ErrInvalid
 		}
 		alias := "nora_" + strconv.Itoa(len(c.functions))
-		// Luna puts isolated functions under "functions" upstream. Keep
-		// these two client references aligned with the prompt. Both still
-		// use the dynamic RPC; no other tool can claim a non-numbered alias.
-		if model == "gpt-5.6-luna" && ns == "functions" &&
-			((t.Name == "exec" && t.Type == "custom") || (t.Name == "wait" && t.Type == "function")) {
-			alias = t.Name
-		}
 		qualified := t.Name
 		if ns != "" {
 			qualified = ns + "." + qualified
@@ -176,7 +169,10 @@ func (c *catalog) register(model, ns string, tools []json.RawMessage) error {
 		switch t.Type {
 		case "custom":
 			t.Parameters = json.RawMessage(`{"type":"object","properties":{"input":{"type":"string"}},"required":["input"],"additionalProperties":false}`)
-			desc += "\nPass the raw tool input in the input field. Format: " + string(t.Format)
+			// State the wire format before long tool instructions. Keep the
+			// original grammar, description and local name intact.
+			desc = qualified + " — Call " + alias + " with the raw tool input in the input field.\n" +
+				t.Description + "\nFormat: " + string(t.Format)
 		case "function":
 			if len(t.Parameters) == 0 {
 				t.Parameters = json.RawMessage(`{"type":"object","properties":{}}`)

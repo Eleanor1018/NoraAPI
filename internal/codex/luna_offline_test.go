@@ -58,9 +58,9 @@ func offlineLunaRunner(t *testing.T, handler http.Handler) Runner {
 // A built-in handler, an extra upstream request, or a silent fallback fails.
 func TestOfflineLunaDynamicTools(t *testing.T) {
 
-	for _, tc := range []struct{ name, args, want string }{
-		{"exec", `{"input":"sample"}`, "sample"},
-		{"wait", `{"id":"local"}`, `{"id":"local"}`},
+	for _, tc := range []struct{ name, alias, args, want string }{
+		{"exec", "nora_0", `{"input":"sample"}`, "sample"},
+		{"wait", "nora_1", `{"id":"local"}`, `{"id":"local"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -85,10 +85,10 @@ func TestOfflineLunaDynamicTools(t *testing.T) {
 					}
 					names = append(names, f.Name)
 				}
-				if strings.Join(names, ",") != "exec,wait,nora_2" {
+				if strings.Join(names, ",") != "nora_0,nora_1,nora_2" {
 					t.Errorf("unexpected tools: %q", names)
 				}
-				item := object{"type": "function_call", "namespace": "functions", "name": tc.name, "id": "fc_x", "call_id": "call_test", "arguments": tc.args}
+				item := object{"type": "function_call", "namespace": "functions", "name": tc.alias, "id": "fc_x", "call_id": "call_test", "arguments": tc.args}
 				w.Header().Set("Content-Type", "text/event-stream")
 				for _, e := range []object{
 					{"type": "response.created", "response": object{"id": "resp_x", "status": "in_progress"}},
@@ -127,9 +127,9 @@ func TestOfflineLunaToolChain(t *testing.T) {
 	fake := responses.New(func(ctx context.Context, _ string, q turn.Request, emit turn.Emit) error {
 		switch n.Add(1) {
 		case 1:
-			return emit(turn.Event{Call: &turn.Call{Namespace: "functions", Name: "exec", ID: "call_exec", Arguments: `{"input":"SAMPLE_EXEC"}`}})
+			return emit(turn.Event{Call: &turn.Call{Namespace: "functions", Name: "nora_0", ID: "call_exec", Arguments: `{"input":"SAMPLE_EXEC"}`}})
 		case 2:
-			return emit(turn.Event{Call: &turn.Call{Namespace: "functions", Name: "wait", ID: "call_wait", Arguments: `{"id":"SAMPLE_WAIT"}`}})
+			return emit(turn.Event{Call: &turn.Call{Namespace: "functions", Name: "nora_1", ID: "call_wait", Arguments: `{"id":"SAMPLE_WAIT"}`}})
 		case 3:
 			return emit(turn.Event{Delta: "CHAIN_ANSWER"})
 		case 4:

@@ -25,15 +25,15 @@ func TestLunaClientToolNames(t *testing.T) {
 	if err != nil || len(c.functions) != 4 || len(c.calls) != 4 || len(h) != 3 {
 		t.Fatal("catalog", err)
 	}
-	for i, alias := range []string{"nora_0", "exec", "wait", "nora_3"} {
+	for i, alias := range []string{"nora_0", "nora_1", "nora_2", "nora_3"} {
 		if c.functions[i].Name != alias {
 			t.Fatalf("tool %d: got %q, want %q", i, c.functions[i].Name, alias)
 		}
 	}
-	if !strings.Contains(c.functions[1].Description, "Client action") || !strings.Contains(c.functions[1].Description, `"syntax":"lark"`) || !strings.Contains(string(c.functions[1].Schema), `"input"`) || !strings.Contains(string(c.functions[2].Schema), `"id"`) {
+	if !strings.HasPrefix(c.functions[1].Description, "functions.exec — Call nora_1 ") || !strings.Contains(c.functions[1].Description, "Client action") || !strings.Contains(c.functions[1].Description, `"syntax":"lark"`) || !strings.Contains(string(c.functions[1].Schema), `"input"`) || !strings.Contains(string(c.functions[2].Schema), `"id"`) {
 		t.Fatal("lost description, grammar or parameters")
 	}
-	for i, alias := range []string{"exec", "wait"} {
+	for i, alias := range []string{"nora_1", "nora_2"} {
 		var call struct {
 			Type, Name, Arguments string
 			ID                    string `json:"call_id"`
@@ -42,7 +42,7 @@ func TestLunaClientToolNames(t *testing.T) {
 			t.Fatal("lost history alias", alias)
 		}
 		event, err := c.resolve(alias, call.ID, json.RawMessage(call.Arguments))
-		if err != nil || event.Call == nil || event.Call.Namespace != "functions" || event.Call.Name != alias || event.Call.Custom != (i == 0) || event.Call.Arguments != []string{"sample", "{}"}[i] {
+		if err != nil || event.Call == nil || event.Call.Namespace != "functions" || event.Call.Name != []string{"exec", "wait"}[i] || event.Call.Custom != (i == 0) || event.Call.Arguments != []string{"sample", "{}"}[i] {
 			t.Fatal("bad round trip", alias, err)
 		}
 	}
@@ -55,7 +55,7 @@ func TestLunaClientToolNames(t *testing.T) {
 	}
 }
 
-func TestLunaAliasesRequireExactIdentity(t *testing.T) {
+func TestLunaAlwaysUsesIsolatedAliases(t *testing.T) {
 	for _, tc := range []struct{ model, tools string }{
 		{"gpt-5.4", lunaNamespace},
 		{"gpt-5.6-luna", strings.Replace(lunaNamespace, "functions", "other", 1)},
