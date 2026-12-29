@@ -32,6 +32,12 @@ func TestOfflineCLI(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("requires macOS sandbox-exec")
 	}
+	t.Run("default", func(t *testing.T) { offlineCLI(t, false) })
+	t.Run("websocket", func(t *testing.T) { offlineCLI(t, true) })
+}
+
+func offlineCLI(t *testing.T, requireSocket bool) {
+	t.Helper()
 	path, err := exec.LookPath("codex")
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +170,30 @@ func TestOfflineCLI(t *testing.T) {
 	g.Monitor(ctx)
 	edge := httptest.NewServer(g.Handler(nil))
 	defer edge.Close()
-	cmd := exec.CommandContext(ctx, path, "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
-		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false", "-c", `openai_base_url="`+edge.URL+`/v1"`, "Check the offline local tool fixture.")
+	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
+		"--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
+		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false"}
+	if requireSocket {
+		// Give this client an upgrade-only listener. A silent HTTP fallback
+		// must not pass the two-process tool and cache continuity checks.
+		h := g.Handler(nil)
+		ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/responses" && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				t.Error("WebSocket client fell back to HTTP")
+				w.WriteHeader(http.StatusUpgradeRequired)
+				return
+			}
+			h.ServeHTTP(w, r)
+		}))
+		defer ws.Close()
+		args = append(args, "-c", `model_provider="loopback"`, "-c", `model_providers.loopback.name="Loopback"`,
+			"-c", `model_providers.loopback.env_key="CODEX_API_KEY"`,
+			"-c", `model_providers.loopback.wire_api="responses"`, "-c", `model_providers.loopback.supports_websockets=true`,
+			"-c", `model_providers.loopback.base_url="`+ws.URL+`/v1"`)
+	} else {
+		args = append(args, "-c", `openai_base_url="`+edge.URL+`/v1"`)
+	}
+	cmd := exec.CommandContext(ctx, path, append(args, "Check the offline local tool fixture.")...)
 	cmd.Env = append(cliEnv(), "HOME="+t.TempDir(), "CODEX_HOME="+t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY="+os.Getenv("PLATFORM"))
 	cmd.Dir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(cmd.Dir, "README.md"), []byte(marker), 0600); err != nil {
