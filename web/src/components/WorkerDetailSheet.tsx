@@ -1,6 +1,7 @@
-import { RunnerAccountCard } from './RunnerAccountCard'
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { RunnerAccountCard } from '@/components/RunnerAccountCard'
+import { WorkerSchedulingCard } from '@/components/WorkerSchedulingCard'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,7 +12,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import type { SeatStatus, WorkerStatus } from '@/lib/api'
+import type { SeatStatus, WorkerScheduling, WorkerStatus } from '@/lib/api'
 import {
   computeSuccessRate,
   formatCount,
@@ -29,6 +30,7 @@ interface Props {
   worker: WorkerStatus | null
   seat?: SeatStatus
   onClose: () => void
+  onSaveScheduling: (id: string, policy: WorkerScheduling) => Promise<void>
   onRequestDrainAction: (worker: WorkerStatus, targetDraining: boolean) => void
 }
 
@@ -37,6 +39,7 @@ export function WorkerDetailSheet({
   worker,
   seat,
   onClose,
+  onSaveScheduling,
   onRequestDrainAction,
 }: Props) {
   const [copied, setCopied] = useState('')
@@ -104,6 +107,7 @@ export function WorkerDetailSheet({
               <WorkerStatusBadges worker={worker} seat={seat} />
             </div>
             <RunnerAccountCard worker={worker} />
+            <WorkerSchedulingCard key={worker.id} worker={worker} onSave={onSaveScheduling} />
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (
                 <div key={label} className="flex justify-between gap-4 py-3">

@@ -415,6 +415,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           workerId={inspectedWorkerId}
           worker={inspectedWorker}
           seat={inspectedWorkerSeat}
+          onSaveScheduling={gateway.updateWorkerScheduling}
           onClose={() => setInspectedWorkerId(null)}
           onRequestDrainAction={handleRequestDrainAction}
         />
