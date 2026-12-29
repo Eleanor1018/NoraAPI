@@ -61,9 +61,9 @@ func TestRequestLogAfterRestart(t *testing.T) {
 	}
 }
 
-type usageRunner struct{}
+type usageRunner struct{ empty bool }
 
-func (usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) error {
+func (u usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) error {
 	one, in, out, total := int64(1), int64(10), int64(3), int64(13)
 	for _, e := range []turn.Event{
 		{KeepAlive: true},
@@ -71,6 +71,9 @@ func (usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) error 
 		{Delta: "private-output"},
 		{Usage: &telemetry.Usage{Input: &in, Output: &out, Total: &total}},
 	} {
+		if u.empty && e.Delta != "" {
+			continue
+		}
 		if err := emit(e); err != nil {
 			return err
 		}
@@ -79,8 +82,13 @@ func (usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) error 
 }
 
 func TestRunnerLogDoesNotAlterPublicEvents(t *testing.T) {
+	t.Run("text", func(t *testing.T) { testRunnerLog(t, usageRunner{}) })
+	t.Run("usage only", func(t *testing.T) { testRunnerLog(t, usageRunner{empty: true}) })
+}
+
+func testRunnerLog(t *testing.T, source usageRunner) {
 	tokens(t)
-	runner := httptest.NewServer(worker.Handler(worker.Identity{ID: "pod", Seat: "s", Model: "model"}, os.Getenv("SECRET"), usageRunner{}))
+	runner := httptest.NewServer(worker.Handler(worker.Identity{ID: "pod", Seat: "s", Model: "model"}, os.Getenv("SECRET"), source))
 	defer runner.Close()
 	g, err := Load(strings.NewReader(strings.Replace(config, "http://localhost:9000", runner.URL, 1)))
 	if err != nil {
@@ -89,12 +97,21 @@ func TestRunnerLogDoesNotAlterPublicEvents(t *testing.T) {
 	g.pool.Observe("pod", true)
 	h := g.Handler(nil)
 	out := call(h, "POST", "/v1/responses", "KEY", `{"model":"model","input":"private-input","stream":true}`)
-	if out.Code != 200 || !strings.Contains(out.Body.String(), "response.completed") || strings.Contains(out.Body.String(), `"total_tokens":13`) {
+	if out.Code != 200 || !strings.Contains(out.Body.String(), "response.completed") || strings.Contains(out.Body.String(), `"total_tokens":13`) || strings.Contains(out.Body.String(), "empty_output") {
 		t.Fatal("wire events changed")
 	}
 	p := requestLog(t, h, "", "private-", os.Getenv("KEY"))
-	if len(p.Items) != 1 || p.Summary.Completed != 1 || p.Summary.TotalTokens != 13 || p.Summary.OutputTokens != 3 || p.Items[0].FirstMS == nil {
+	if len(p.Items) != 1 || p.Summary.Completed != 1 || p.Summary.TotalTokens != 13 || p.Summary.OutputTokens != 3 || (p.Items[0].FirstMS == nil) != source.empty {
 		t.Fatalf("snapshot %+v", p.Summary)
+	}
+	if (p.Items[0].Reason == "empty_output") != source.empty {
+		t.Fatalf("unexpected logged reason %q", p.Items[0].Reason)
+	}
+	if source.empty {
+		m := readMetrics(t, h, "")
+		if m.Summary.Completed != 1 || len(m.Reasons) != 0 || m.First.Samples != 0 {
+			t.Fatal("empty response distorted failure or first-content metrics")
+		}
 	}
 }
 
