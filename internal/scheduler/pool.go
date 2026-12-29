@@ -240,11 +240,11 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 			return err
 		}
 	}
-	if t.budget != nil && !p.charge(t) {
+	if reason, rejected := p.commitLease(t); rejected != nil {
 		if record != nil {
-			record.Reason = "rate_limited"
+			record.Reason = reason
 		}
-		return turn.ErrBusy
+		return rejected
 	}
 	started = true
 	err = run(t.worker.ID)
@@ -294,20 +294,43 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 	return turn.ErrBusy
 }
 
-// Other tickets and channel trials see the reservation until we commit it.
-// A concurrent capacity reduction can shrink the bucket below its holds.
-func (p *Pool) charge(t *ticket) bool {
+// The authorization callback runs without the scheduler lock. A probe,
+// another request or an operator may have withdrawn the grant meanwhile.
+// Check it again and spend any reserved RPM token in the same critical section.
+func (p *Pool) commitLease(t *ticket) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	ok := t.budget.Allow()
-	t.worker.reserved--
+	w := t.worker
+	if w.registered != t.registration || w.Pending {
+		return "model_unavailable", turn.ErrModel
+	}
+	if w.AuthMode == account.Subscription && slices.Contains(p.seats[t.seat].PausedProviders, w.Provider) {
+		return "seat_paused", turn.ErrBusy
+	}
+	switch w.readiness(t.model, time.Now()) {
+	case "draining":
+		return "model_unavailable", turn.ErrModel
+	case "blocked":
+		return "account_unavailable", turn.ErrUnavailable
+	case "offline":
+		return "no_healthy_backend", turn.ErrUnavailable
+	case "limited":
+		return "rate_limited", turn.ErrBusy
+	}
+	if t.budget == nil {
+		return "", nil
+	}
+	if !t.budget.Allow() {
+		return "rate_limited", turn.ErrBusy
+	}
+	w.reserved--
 	t.budget = nil
 	// With spare concurrency a waiter may be blocked only by our hold.
 	// Report a spent token now, without waiting for the stream to end.
-	if ok && !t.worker.Busy && len(p.queue) > 0 {
+	if !w.Busy && len(p.queue) > 0 {
 		p.dispatch()
 	}
-	return ok
+	return "", nil
 }
 
 func (p *Pool) release(t *ticket) {

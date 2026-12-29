@@ -64,9 +64,9 @@ func (p *Pool) pick(r route, peers []*Worker) (*Worker, string) {
 	return best, "weight"
 }
 
-// A reserved RPM token may still be returned. Only a spent one is a
-// hard limit. This classification drives both queueing and explanations.
-func (p *Pool) unavailable(w *Worker, model string, now time.Time) string {
+// Eligibility shared by replica selection and the final lease check.
+// A reserved slot may itself make a worker busy.
+func (w *Worker) readiness(model string, now time.Time) string {
 	switch {
 	case w.Draining:
 		return "draining"
@@ -76,7 +76,17 @@ func (p *Pool) unavailable(w *Worker, model string, now time.Time) string {
 		return "offline"
 	case now.Before(w.limitedUntil):
 		return "limited"
-	case w.Busy:
+	}
+	return ""
+}
+
+// A reserved RPM token may still be returned. Only a spent one is a
+// hard limit. This classification drives both queueing and explanations.
+func (p *Pool) unavailable(w *Worker, model string, now time.Time) string {
+	if reason := w.readiness(model, now); reason != "" {
+		return reason
+	}
+	if w.Busy {
 		return "busy"
 	}
 	if limiter := p.rates[w.ID]; limiter != nil {
