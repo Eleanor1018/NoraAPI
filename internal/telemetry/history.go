@@ -71,10 +71,18 @@ func (h *History) snapshot() []Record {
 }
 
 func cloneRecord(r Record) Record {
-	if r.FirstMS == nil && r.Usage.Input == nil && r.Usage.Output == nil && r.Usage.Total == nil && r.Usage.Cached == nil {
+	if r.RunnerPath != nil {
+		path := *r.RunnerPath
+		r.RunnerPath = &path
+	}
+	if r.FirstMS == nil && r.DispatchMS == nil && r.Usage.Empty() {
 		return r
 	}
-	var vals [5]int64
+	var vals [6]int64
+	if r.DispatchMS != nil {
+		vals[5] = *r.DispatchMS
+		r.DispatchMS = &vals[5]
+	}
 	if r.FirstMS != nil {
 		vals[0] = *r.FirstMS
 		r.FirstMS = &vals[0]

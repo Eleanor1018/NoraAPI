@@ -10,6 +10,16 @@ import (
 
 func i64(v int64) *int64 { return &v }
 
+func TestPathIsPerTurn(t *testing.T) {
+	parent := t.Context()
+	var a, b telemetry.RunnerPath
+	first, second := WithPath(parent, &a), WithPath(parent, &b)
+	Path(first).Mode = "new"
+	if Path(parent) != nil || a.Mode != "new" || Path(second) != &b || b.Mode != "" {
+		t.Fatal("turn diagnostics were shared or lost")
+	}
+}
+
 func TestEventUsageJSON(t *testing.T) {
 	raw, err := json.Marshal(Event{Delta: "hi"})
 	if err != nil {

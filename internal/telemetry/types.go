@@ -20,29 +20,45 @@ type Usage struct {
 	Cached *int64 `json:"cached_tokens"`
 }
 
+// RunnerPath contains only bounded Codex decisions and runner-local elapsed
+// times. FirstMS is measured from the start of the internal run request.
+type RunnerPath struct {
+	ProcessReused bool   `json:"process_reused"`
+	Mode          string `json:"mode"`
+	Fallback      string `json:"fallback,omitempty"`
+	Decision      string `json:"decision,omitempty"`
+	StartupMS     int64  `json:"startup_ms"`
+	VerifyMS      int64  `json:"verify_ms"`
+	PrepareMS     int64  `json:"prepare_ms"`
+	WaitMS        int64  `json:"wait_ms"`
+	FirstMS       int64  `json:"first_ms"`
+}
+
 type Record struct {
-	ID           string    `json:"id"`
-	StartedAt    time.Time `json:"started_at"`
-	Seat         string    `json:"seat"`
-	KeyID        string    `json:"key_id"`
-	Model        string    `json:"model"`
-	Protocol     string    `json:"protocol"`
-	Provider     string    `json:"provider"`
-	Backend      string    `json:"backend"`
-	Kind         string    `json:"kind"`
-	Stream       bool      `json:"stream"`
-	Status       int       `json:"status"`
-	Outcome      string    `json:"outcome"`
-	Transport    string    `json:"transport"`
-	Reason       string    `json:"reason"`
-	QueueMS      int64     `json:"queue_ms"`
-	FirstMS      *int64    `json:"first_ms"`
-	DurationMS   int64     `json:"duration_ms"`
-	Candidates   int       `json:"candidates"`
-	Selection    string    `json:"selection,omitempty"`
-	AffinityMiss string    `json:"affinity_miss,omitempty"`
-	Affinity     bool      `json:"affinity"`
-	Usage        Usage     `json:"usage"`
+	ID           string      `json:"id"`
+	StartedAt    time.Time   `json:"started_at"`
+	Seat         string      `json:"seat"`
+	KeyID        string      `json:"key_id"`
+	Model        string      `json:"model"`
+	Protocol     string      `json:"protocol"`
+	Provider     string      `json:"provider"`
+	Backend      string      `json:"backend"`
+	Kind         string      `json:"kind"`
+	Stream       bool        `json:"stream"`
+	Status       int         `json:"status"`
+	Outcome      string      `json:"outcome"`
+	Transport    string      `json:"transport"`
+	Reason       string      `json:"reason"`
+	QueueMS      int64       `json:"queue_ms"`
+	DispatchMS   *int64      `json:"dispatch_ms,omitempty"`
+	RunnerPath   *RunnerPath `json:"runner_path,omitempty"`
+	FirstMS      *int64      `json:"first_ms"`
+	DurationMS   int64       `json:"duration_ms"`
+	Candidates   int         `json:"candidates"`
+	Selection    string      `json:"selection,omitempty"`
+	AffinityMiss string      `json:"affinity_miss,omitempty"`
+	Affinity     bool        `json:"affinity"`
+	Usage        Usage       `json:"usage"`
 }
 
 // MarkContent is called on the first text or tool output, never on heartbeats.

@@ -423,31 +423,40 @@ func TestHistoryCacheRatioBeyondUint64(t *testing.T) {
 func TestHistoryPointerImmutability(t *testing.T) {
 	h := NewHistory(4)
 	first := int64(15)
+	dispatch := int64(2)
+	path := RunnerPath{FirstMS: 8}
 	in, out, cached, total := int64(10), int64(20), int64(5), int64(30)
 
 	h.Add(Record{
-		ID:      "r1",
-		Model:   "m1",
-		Outcome: Completed,
-		FirstMS: &first,
-		Usage:   Usage{Input: &in, Output: &out, Cached: &cached, Total: &total},
+		ID:         "r1",
+		Model:      "m1",
+		Outcome:    Completed,
+		FirstMS:    &first,
+		DispatchMS: &dispatch,
+		RunnerPath: &path,
+		Usage:      Usage{Input: &in, Output: &out, Cached: &cached, Total: &total},
 	})
 
 	// Mutate caller pointers after Add.
 	first, in, out, cached, total = 999, 999, 999, 999, 999
+	dispatch, path.FirstMS = 999, 999
 
 	p1 := h.Query(Filter{})
-	if *p1.Items[0].FirstMS != 15 || *p1.Items[0].Usage.Total != 30 || p1.Summary.InputTokens != 10 {
+	if *p1.Items[0].FirstMS != 15 || *p1.Items[0].Usage.Total != 30 || p1.Summary.InputTokens != 10 ||
+		*p1.Items[0].DispatchMS != 2 || p1.Items[0].RunnerPath.FirstMS != 8 {
 		t.Fatalf("caller mutation after Add affected stored record: %+v", p1)
 	}
 
 	// Mutate returned pointers after Query.
 	*p1.Items[0].FirstMS = 888
+	*p1.Items[0].DispatchMS = 888
+	p1.Items[0].RunnerPath.FirstMS = 888
 	*p1.Items[0].Usage.Input = 888
 	*p1.Items[0].Usage.Total = 888
 
 	p2 := h.Query(Filter{})
-	if *p2.Items[0].FirstMS != 15 || *p2.Items[0].Usage.Input != 10 || *p2.Items[0].Usage.Total != 30 {
+	if *p2.Items[0].FirstMS != 15 || *p2.Items[0].Usage.Input != 10 || *p2.Items[0].Usage.Total != 30 ||
+		*p2.Items[0].DispatchMS != 2 || p2.Items[0].RunnerPath.FirstMS != 8 {
 		t.Fatalf("caller mutation after Query affected stored record: %+v", p2)
 	}
 }

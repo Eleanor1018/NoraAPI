@@ -69,6 +69,19 @@ type Emit func(Event) error
 // affinity hint, never an identity or permission. Empty disables affinity.
 type Execute func(ctx context.Context, session string, req Request, emit Emit) error
 
+type pathKey struct{}
+
+// WithPath attaches an optional diagnostics sink for a single synchronous Run.
+// It is local to this process and never part of a request or public event.
+func WithPath(ctx context.Context, path *telemetry.RunnerPath) context.Context {
+	return context.WithValue(ctx, pathKey{}, path)
+}
+
+func Path(ctx context.Context) *telemetry.RunnerPath {
+	path, _ := ctx.Value(pathKey{}).(*telemetry.RunnerPath)
+	return path
+}
+
 var (
 	ErrInvalid     = errors.New("unsupported or malformed input")
 	ErrBusy        = errors.New("worker capacity exceeded")
