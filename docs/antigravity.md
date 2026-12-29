@@ -1,6 +1,6 @@
 # Antigravity 订阅 Runner
 
-在独立实例里使用 Google 登录的 `agy`，通过 NoraAPI 的 `POST /v1/responses` 收发文本。此处 Antigravity 是网关后端。若希望在本地用 Antigravity CLI 调用 Luna，请看[客户端配置](../deploy/README.md#原生协议接入-codex-runner)。
+在独立实例里使用 Google 登录的 `agy`，通过 NoraAPI 的 `POST /v1/responses` 或 [Gemini generateContent](native-protocols.md) 收发文本。此处 Antigravity 是网关后端。若希望在本地用 Antigravity CLI 调用 Luna，请看[客户端配置](../deploy/README.md#原生协议接入-codex-runner)。
 
 ## 接入
 
