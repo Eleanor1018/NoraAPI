@@ -180,7 +180,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
 	key := route{r.Seat, r.Model}
-	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, ready: make(chan struct{})}
+	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -530,6 +530,7 @@ func (p *Pool) enqueue(t *ticket) bool {
 			t.round = max(t.round, q.round+1)
 		}
 	}
+	t.ready = make(chan struct{})
 	t.cutoff = p.revision
 	i := slices.IndexFunc(p.queue, func(q *ticket) bool { return q.seat == t.seat && q.round > t.round })
 	if i < 0 {
