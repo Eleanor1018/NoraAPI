@@ -49,7 +49,13 @@ func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(a
 			s.retire = true
 		} else {
 			// Only a complete, affirmative observation can extend a blank lease.
-			s.probeReady = a.Allowed != nil && *a.Allowed && a.ValidFor(models)
+			s.probeReady = a.Allowed != nil && *a.Allowed && a.ValidFor(models) && a.Plan == s.plan
+			for _, model := range models {
+				if listed := a.ListedFor(model); listed == nil || !*listed {
+					s.probeReady = false
+					break
+				}
+			}
 		}
 		return nil
 	})

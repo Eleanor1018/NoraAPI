@@ -87,27 +87,33 @@ func TestExpiredToolCannotWinDelayedTimerRace(t *testing.T) {
 // Exercise the real probe path, including the usage and model list responses.
 // Verify alone, incomplete checks and user leases must not earn a longer TTL.
 func TestIdleRenewalRequiresHealthyBlankCLI(t *testing.T) {
-	for _, tc := range []string{"verify", "refresh", "no_allowance", "limited", "incomplete", "served"} {
+	for _, tc := range []string{"verify", "refresh", "no_allowance", "unlisted", "plan_change", "limited", "incomplete", "served"} {
 		t.Run(tc, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var wire bytes.Buffer
 				allow := "true"
+				plan := "free"
 				models := `{"data":[{"id":"m"}]}`
 				switch tc {
 				case "no_allowance":
 					allow = "null"
+				case "plan_change":
+					plan = "plus"
+				case "unlisted":
+					models = `{"data":[]}`
 				case "limited":
 					allow = "false"
 				case "incomplete":
 					models = "{}"
 				}
 				for i := 1; i <= 5; i += 2 {
-					fmt.Fprintf(&wire, "{\"id\":%d,\"result\":{\"rateLimits\":{},\"ordinaryUsageAllowed\":%s}}\n", i, allow)
+					fmt.Fprintf(&wire, "{\"id\":%d,\"result\":{\"rateLimits\":{\"planType\":\"%s\"},\"ordinaryUsageAllowed\":%s}}\n", i, plan, allow)
 					fmt.Fprintf(&wire, "{\"id\":%d,\"result\":%s}\n", i+1, models)
 				}
 				r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
 				defer r.Close()
 				p := &process{rpc: newRPC(io.Discard, &wire), uses: 1, cancel: func() {}, close: func() {}}
+				p.plan = "free"
 				r.slot.proc = p
 				// Initial Verify has a normal deadline.
 				if err := r.withServer(t.Context(), func(*rpc) error { return nil }); err != nil {
@@ -135,7 +141,7 @@ func TestIdleRenewalRequiresHealthyBlankCLI(t *testing.T) {
 				switch tc {
 				case "limited", "incomplete":
 					after(0, false)
-				case "verify", "no_allowance":
+				case "verify", "no_allowance", "unlisted", "plan_change":
 					after(idleLimit, false)
 				case "refresh":
 					after(account.RefreshInterval, true)
