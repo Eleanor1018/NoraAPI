@@ -51,6 +51,10 @@ docker compose -f runner.yaml run --rm --no-deps --entrypoint codex runner \
 
 可在专用 Codex 订阅实例的 `runner.env` 中设置 `NORA_CODEX_REUSE=1`，排空后重建 Runner。删除该行或设为 `0` 并重建即可关闭。默认关闭。开启后同一进程会短暂保留临时线程并持有独占锁，手动登录或运行诊断前应排空并停止实例。详见[运行边界](../../docs/architecture.md#24luna-会话进程复用与缓存实验)。
 
+开启复用后，每个 CLI 进程默认累计最多新建 8 个线程。可在 `runner.env` 中设置 `NORA_CODEX_MAX_THREADS=12` 等 1 至 16 的整数，排空并重建 Runner 后生效。空值、非整数或越界值会阻止服务启动。独立的 `-verify` 预检和关闭复用的实例忽略此项。删除该行并重建即可恢复默认值。
+
+线程上限不改变席位并发数。达到上限或借用满 32 次后，现有会话仍可精确续接，需要新线程时先轮换进程，单进程最多借用 128 次。提高上限可能减少轮换，也会增加内存占用。用 `docker stats` 观察真实长上下文下的内存峰值，接近模板的 1536 MiB 限制时调低上限。
+
 ```sh
 docker compose -f runner.yaml run --rm --no-deps runner -provider codex -verify
 ```
