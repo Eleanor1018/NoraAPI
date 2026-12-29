@@ -24,7 +24,18 @@ func TestRoundRobinByProject(t *testing.T) {
 			}()
 			synctest.Wait()
 		}
-		for _, name := range []string{"A0", "A1", "A2", "A3", "B1", "B2", "C1", "C2"} {
+		start(t.Context(), "A0")
+		// Cancelling the front of a project backlog should immediately
+		// transfer its next service slot to the first surviving request.
+		abandoned, drop := context.WithCancel(t.Context())
+		start(abandoned, "Ax")
+		start(abandoned, "Ay")
+		for _, name := range []string{"A1", "A2", "A3"} {
+			start(t.Context(), name)
+		}
+		drop()
+		synctest.Wait()
+		for _, name := range []string{"B1", "B2", "C1", "C2"} {
 			start(t.Context(), name)
 		}
 		ctx, cancel := context.WithCancel(t.Context())

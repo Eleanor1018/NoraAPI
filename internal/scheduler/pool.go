@@ -285,7 +285,7 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		p.release(t)
 		p.dispatch()
 	} else if i := slices.Index(p.queue, t); i >= 0 {
-		p.queue = slices.Delete(p.queue, i, i+1)
+		p.cancelQueued(i)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -536,6 +536,22 @@ func (p *Pool) enqueue(t *ticket) bool {
 	}
 	p.queue = slices.Insert(p.queue, i, t)
 	return true
+}
+
+// A cancelled ticket gives its service slot to the next ticket in the
+// same project. Preserve each request's deadline and publication cutoff.
+func (p *Pool) cancelQueued(i int) {
+	gone := p.queue[i]
+	round := gone.round
+	for j := i + 1; j < len(p.queue); j++ {
+		q := p.queue[j]
+		if q.seat == gone.seat && q.project == gone.project {
+			q.round, round = round, q.round
+			p.queue[i] = q
+			i = j
+		}
+	}
+	p.queue = slices.Delete(p.queue, i, i+1)
 }
 
 // Skip blocked tickets without letting one project stall another.
