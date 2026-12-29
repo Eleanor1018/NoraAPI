@@ -234,6 +234,7 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 		receipt = &turnReceipt{}
 	}
 	receipt.turnID = turnID
+	var final finalMessage
 	for {
 		m, err := s.next()
 		if err != nil {
@@ -244,7 +245,7 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			Arguments                                        json.RawMessage
 			Turn                                             struct {
 				ID, Status string
-				Error      struct{ CodexErrorInfo json.RawMessage }
+				Error      *struct{ CodexErrorInfo json.RawMessage }
 			}
 		}
 		if m.Method != "item/tool/call" && m.ID != nil {
@@ -263,14 +264,10 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 				return turn.ErrUnavailable
 			}
 		case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta":
-			if s.receipt != nil {
-				s.receipt.reasoningDelta(thread, m.Params)
-			}
+			receipt.reasoningDelta(thread, m.Params)
 			continue
 		case "error":
-			if s.receipt != nil {
-				s.receipt.block("unknown")
-			}
+			receipt.block("unknown")
 			var event struct {
 				ThreadID  string
 				WillRetry *bool
@@ -283,14 +280,13 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 		case "item/started", "item/completed":
 			completed := m.Method == "item/completed"
 			item := receipt.observe(thread, m.Params, completed)
+			final.observe(item, completed)
 			if !completed && turnID != "" && item.TurnID == turnID && item.Item.ID != "" {
 				s.markFirstEvent(item.Item.Type)
 			}
 			continue
 		case "thread/compacted":
-			if s.receipt != nil {
-				s.receipt.block("compaction")
-			}
+			receipt.block("compaction")
 			continue
 		case "thread/tokenUsage/updated":
 			var u struct {
@@ -313,6 +309,7 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 		switch m.Method {
 		case "item/agentMessage/delta":
 			if p.Delta != "" {
+				final = finalMessage{emitted: true}
 				if s.receipt != nil {
 					if s.receipt.reasoningID != "" {
 						s.receipt.block("reasoning")
@@ -349,7 +346,13 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			return emit(event)
 		case "turn/completed":
 			if p.Turn.Status == "completed" {
-				return nil
+				if p.Turn.Error != nil {
+					final.unsafe = true
+				}
+				return final.finish(s, receipt, emit)
+			}
+			if p.Turn.Error == nil {
+				return turn.ErrUnavailable
 			}
 			if unauthorized(p.Turn.Error.CodexErrorInfo) {
 				return errLogin
