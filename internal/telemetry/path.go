@@ -40,6 +40,18 @@ func (p RunnerPath) Valid() bool {
 		}
 		left -= ms
 	}
+	switch p.FirstEvent {
+	case "":
+		if p.FirstEventUS != 0 {
+			return false
+		}
+	case "reasoning", "message", "tool":
+		if p.FirstEventUS <= 0 || p.FirstEventUS < p.StartAckUS || p.FirstEventUS/1000 > p.WaitMS {
+			return false
+		}
+	default:
+		return false
+	}
 	return p.StartAckUS >= 0 && p.StartAckUS/1000 <= p.WaitMS && (p.Mode != "tool" || p.StartAckUS == 0)
 }
 
@@ -51,6 +63,7 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 	}
 	var p RunnerPath
 	fields := map[string]any{
+		"first_event": &p.FirstEvent, "first_event_us": &p.FirstEventUS, "final_only": &p.FinalOnly,
 		"start_ack_us": &p.StartAckUS, "paired_reasoning": &p.PairedReasoning,
 		"process_reused": &p.ProcessReused, "mode": &p.Mode, "fallback": &p.Fallback,
 		"decision": &p.Decision, "startup_ms": &p.StartupMS, "verify_ms": &p.VerifyMS,
@@ -71,6 +84,14 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 		}
 		delete(fields, key)
 	}
+	_, missingKind := fields["first_event"]
+	_, missingOffset := fields["first_event_us"]
+	if missingKind != missingOffset || (!missingKind && p.FirstEvent == "") {
+		return nil
+	}
+	delete(fields, "first_event")
+	delete(fields, "first_event_us")
+	delete(fields, "final_only")
 	delete(fields, "start_ack_us")
 	delete(fields, "paired_reasoning")
 	delete(fields, "fallback")

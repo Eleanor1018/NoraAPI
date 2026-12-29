@@ -9,6 +9,8 @@ import (
 func TestRunnerPathValidation(t *testing.T) {
 	for _, p := range []RunnerPath{
 		{Mode: "new"},
+		{Mode: "new", StartAckUS: 124, FirstEvent: "reasoning", FirstEventUS: 1999, FirstMS: 1, WaitMS: 1, FinalOnly: true},
+		{Mode: "tool", ProcessReused: true, FirstEvent: "tool", FirstEventUS: 750},
 		{Mode: "new", Fallback: "tool_mismatch", Decision: "tool_wait", StartupMS: 50, VerifyMS: 10, PrepareMS: 5, WaitMS: 27, FirstMS: 92, StartAckUS: 1317},
 		{Mode: "continue", ProcessReused: true, Decision: "text", PairedReasoning: true},
 		{Mode: "tool", ProcessReused: true, Decision: "untracked"},
@@ -39,6 +41,12 @@ func TestRunnerPathValidation(t *testing.T) {
 		strings.Replace(good, "{", `{"start_ack_us":-1,`, 1),
 		strings.Replace(good, "{", `{"start_ack_us":5000,`, 1),
 		strings.Replace(good, "{", `{"thread_id":"private",`, 1),
+		strings.Replace(good, "{", `{"first_event":"unknown","first_event_us":23,`, 1),
+		strings.Replace(good, "{", `{"first_event":"message",`, 1),
+		strings.Replace(good, "{", `{"first_event_us":0,`, 1),
+		strings.Replace(good, "{", `{"first_event":"tool","first_event_us":5000,`, 1),
+		strings.Replace(good, "{", `{"first_event":"message","first_event_us":10,"start_ack_us":11,`, 1),
+		strings.Replace(good, "{", `{"final_only":null,`, 1),
 	} {
 		if p := DecodeRunnerPath([]byte(bad)); p != nil {
 			t.Errorf("accepted invalid path %s: %+v", bad, p)
