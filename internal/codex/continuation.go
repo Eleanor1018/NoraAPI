@@ -190,6 +190,7 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
 		return err
 	}
+	save := !s.retire && !c.ambiguousReply && receipt.valid()
 	if s.path != nil {
 		s.path.PairedReasoning = receipt.paired
 		switch {
@@ -199,7 +200,9 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 			s.path.Decision = "tool_wait"
 		case s.retire:
 			s.path.Decision = "tool_rejected"
-		case receipt.valid():
+		case c.ambiguousReply:
+			s.path.Decision = "unknown"
+		case save:
 			s.path.Decision = "text"
 		default:
 			s.path.Decision = "incomplete"
@@ -209,7 +212,7 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 		p.scope, p.items, p.prefix = req.Scope, len(req.Input), fingerprint(req, c, req.Input)
 		return nil
 	}
-	if !s.retire && !c.ambiguousReply && receipt.valid() {
+	if save {
 		if s.threads == nil {
 			s.threads = make(map[string]checkpoint)
 		}

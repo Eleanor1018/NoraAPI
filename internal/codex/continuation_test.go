@@ -3,7 +3,11 @@ package codex
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"strings"
 	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -71,6 +75,31 @@ func TestReceiptRequiresOneCompleteVisibleAnswer(t *testing.T) {
 		r.visible.Write([]byte("s"))
 		if r.valid() != (extra == "") {
 			t.Errorf("unexpected result with extra event %q", extra)
+		}
+	}
+}
+
+func TestCheckpointDecisionMatchesSavedState(t *testing.T) {
+	const wire = `{"id":1,"result":{"model":"m","thread":{"id":"t"}}}
+{"id":2,"result":{}}
+{"id":3,"result":{"turn":{"id":"u"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"u","delta":"yes"}}
+{"method":"item/completed","params":{"threadId":"t","turnId":"u","item":{"type":"agentMessage","text":"yes"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}
+`
+	for status, want := range map[string]string{"completed": "text", "incomplete": "unknown"} {
+		q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64), Input: []json.RawMessage{
+			json.RawMessage(`{"role":"assistant","status":"` + status + `","content":"ok"}`), turn.TextMessage("user", "repeat")}}
+		c, h, err := prepare(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newRPC(io.Discard, strings.NewReader(wire))
+		s.path = &telemetry.RunnerPath{}
+		err = s.continueTurn(q, c, h, func(turn.Event) error { return nil })
+		_, saved := s.threads[q.Scope]
+		if err != nil || s.path.Decision != want || saved != (want == "text") {
+			t.Fatalf("status=%s decision=%s saved=%t err=%v", status, s.path.Decision, saved, err)
 		}
 	}
 }
