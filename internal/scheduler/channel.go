@@ -66,6 +66,7 @@ func (p *Pool) removeAPIRoutes(w *Worker) {
 	}
 	for _, model := range w.models() {
 		r := route{w.Seat, model}
+		delete(p.credits, r)
 		peers := slices.DeleteFunc(p.routes[r], func(other *Worker) bool { return other == w })
 		if len(peers) == 0 {
 			delete(p.routes, r)

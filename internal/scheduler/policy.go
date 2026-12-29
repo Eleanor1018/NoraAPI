@@ -39,6 +39,9 @@ func (p *Pool) SetPolicy(id string, policy Policy) bool {
 	}
 	if w.Scheduling != policy {
 		w.Scheduling = policy
+		for _, m := range w.models() {
+			delete(p.credits, route{w.Seat, m})
+		}
 		p.dispatch()
 	}
 	return true

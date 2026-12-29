@@ -70,15 +70,17 @@ type thread struct {
 
 type ticket struct {
 	thread
-	ready      chan struct{}
-	candidates int
-	affinity   bool
-	rejection  string
-	worker     *Worker
-	budget     *rate.Limiter
-	version    uint64
-	cutoff     uint64
-	err        error
+	ready           chan struct{}
+	candidates      int
+	affinity        bool
+	selection, miss string
+	registration    uint64
+	rejection       string
+	worker          *Worker
+	budget          *rate.Limiter
+	version         uint64
+	cutoff          uint64
+	err             error
 }
 
 type Pool struct {
@@ -91,16 +93,17 @@ type Pool struct {
 	workers  map[string]*Worker
 	routes   map[route][]*Worker
 	active   map[thread]bool
-	affinity *simplelru.LRU[thread, *Worker]
+	affinity *simplelru.LRU[thread, binding]
+	credits  map[route]map[*Worker]int64
 	queue    []*ticket
 	rates    map[string]*rate.Limiter
 }
 
 // New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
-	cache, _ := simplelru.NewLRU[thread, *Worker](16384, nil)
+	cache, _ := simplelru.NewLRU[thread, binding](16384, nil)
 	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
-		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache}
+		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache, credits: map[route]map[*Worker]int64{}}
 	p.Extend(seats, workers)
 	return p
 }
@@ -167,6 +170,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 		if err == nil {
 			record.Backend = t.worker.ID
 			record.Affinity = t.affinity
+			record.Selection, record.AffinityMiss = t.selection, t.miss
 		}
 	}
 	if err != nil {
@@ -180,6 +184,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 		successful := finished && err == nil
 		if record != nil && !started {
 			record.Backend, record.Affinity = "", false
+			record.Selection, record.AffinityMiss = "", ""
 		}
 		if record != nil && record.Backend != "" {
 			successful = finished && record.Outcome == telemetry.Completed
@@ -198,7 +203,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
 		if started && t.session != "" {
-			p.affinity.Add(t.thread, w)
+			p.affinity.Add(t.thread, binding{w, t.registration})
 		}
 		// Only an independent probe changes health. A rejected turn or
 		// disconnected client is not evidence that the runner is offline.
@@ -341,8 +346,14 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if p.active[t.thread] {
 		return false
 	}
-	preferred, _ := p.affinity.Peek(t.thread)
-	var best *Worker
+	prior, _ := p.affinity.Peek(t.thread)
+	t.miss = ""
+	if prior.worker != nil {
+		t.miss = "changed"
+	}
+	var local [8]*Worker
+	peers := local[:0]
+	var second *Worker
 	available, throttled, saturated := false, false, false
 	reconnecting, blocked := false, false
 	now := time.Now()
@@ -350,46 +361,49 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		if changed && w.replaced && w.registered > t.cutoff {
 			continue
 		}
-		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
+		preferred := w == prior.worker && w.registered == prior.registration
+		skip := p.unavailable(w, now)
+		switch skip {
+		case "offline":
+			reconnecting = reconnecting || w.Kind == Runner
+		case "blocked":
 			blocked = true
-			continue
-		}
-		if !w.Healthy && w.Kind == Runner && !w.Draining {
-			reconnecting = true
-			continue
-		}
-		if !w.Healthy || w.Draining || now.Before(w.unavailableUntil) {
-			continue
-		}
-		available = true
-		if now.Before(w.limitedUntil) {
-			throttled = true
-			continue
-		}
-		if w.Busy {
+		case "busy":
 			saturated = true
+		case "limited":
+			throttled = true
+		case "":
+			available = true
+		}
+		if skip != "" {
+			if preferred {
+				t.miss = skip
+			}
 			continue
 		}
-		if limiter := p.rates[w.ID]; limiter != nil {
-			tokens := limiter.TokensAt(now)
-			if tokens < 1 {
-				throttled = true
-				continue
-			}
-			if tokens < float64(w.reserved+1) {
-				saturated = true
-				continue
-			}
-		}
-		if w == preferred {
-			best = w
+		if preferred {
+			peers = append(peers[:0], w)
+			t.miss = ""
 			break
 		}
-		if best == nil || lessLoaded(w, best) {
-			best = w
+		if len(peers) > 0 {
+			order, _ := compareRank(w, peers[0], now)
+			if order < 0 {
+				if second == nil {
+					second = w
+				} else if order, _ := compareRank(w, second, now); order > 0 {
+					second = w
+				}
+				continue
+			}
+			if order > 0 {
+				second = peers[0]
+				peers = peers[:0]
+			}
 		}
+		peers = append(peers, w)
 	}
-	if !available {
+	if !available && !saturated && !throttled {
 		// A brief probe failure must not flush an existing queue. Its
 		// original timeout remains in force and no execution is replayed.
 		if queued && reconnecting {
@@ -403,19 +417,28 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		return true
 	}
 	// A refill alone cannot wake the capacity queue. Signal backpressure now.
-	if best == nil && throttled && !saturated {
+	if len(peers) == 0 && throttled && !saturated {
 		t.rejection = "rate_limited"
 		t.err = turn.ErrBusy
 		return true
 	}
-	if best == nil || s.Active >= s.Capacity {
+	if len(peers) == 0 || s.Active >= s.Capacity {
 		return false
 	}
+	best, reason := p.pick(t.route, peers)
+	t.affinity = best == prior.worker && best.registered == prior.registration
+	if t.affinity {
+		reason = "affinity"
+	} else if len(peers) == 1 && second != nil {
+		_, reason = compareRank(best, second, now)
+	}
+	t.selection = reason
+	t.registration = best.registered
 	if t.budget = p.rates[best.ID]; t.budget != nil {
 		best.reserved++
 	}
 	t.worker, t.version = best, best.Version
-	t.affinity = best == preferred
+
 	best.Active++
 	best.Busy = best.Active == best.Capacity
 	s.Active++
@@ -444,15 +467,6 @@ func (w *Worker) recordAPI(err error, now time.Time) {
 			w.consecutive = 0
 		}
 	}
-}
-
-// Compare occupancy without rounding. Favor less-used replicas on ties.
-func lessLoaded(a, b *Worker) bool {
-	x, y := int64(a.Active)*int64(b.Capacity), int64(b.Active)*int64(a.Capacity)
-	if x != y {
-		return x < y
-	}
-	return a.Completed+a.Failed < b.Completed+b.Failed
 }
 
 // Visit oldest first. An unrelated busy seat cannot block an idle one.
