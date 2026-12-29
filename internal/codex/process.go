@@ -90,6 +90,8 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	if slot == nil {
 		slot = &processSlot{}
 	}
+	// Include waiting for idle cleanup and retiring a mismatched process.
+	start := time.Now()
 	// Only a concurrent borrower is busy. Idle teardown holds the lifecycle
 	// lock until it releases the CLI home and is safe to wait for.
 	if !slot.leased.CompareAndSwap(false, true) {
@@ -134,7 +136,6 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			slot.discard()
 		}
 	}
-	start := time.Now()
 	if path != nil {
 		path.ProcessReused = slot.proc != nil
 	}

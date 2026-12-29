@@ -5,12 +5,14 @@ package codex
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -162,4 +164,26 @@ func TestWaitingToolReleasesProfile(t *testing.T) {
 			t.Fatal("unresolved tool retained")
 		}
 	})
+}
+
+func TestStartupIncludesIdleCleanup(t *testing.T) {
+	r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+	defer r.Close()
+	r.slot.proc = &process{rpc: &rpc{}, uses: 1, cancel: func() {}, close: func() {}}
+	// Simulate an idle cleanup already holding the lifecycle mutex. Wait
+	// until the client claims the lease before starting the delay.
+	const delay = 25 * time.Millisecond
+	r.slot.mu.Lock()
+	go func() {
+		for !r.slot.leased.Load() {
+			runtime.Gosched()
+		}
+		time.Sleep(delay)
+		r.slot.mu.Unlock()
+	}()
+	path := new(telemetry.RunnerPath)
+	err := r.withServer(turn.WithPath(t.Context(), path), func(*rpc) error { return nil })
+	if err != nil || path.StartupMS < delay.Milliseconds() {
+		t.Fatalf("cleanup missing from startup: %+v err=%v", path, err)
+	}
 }
