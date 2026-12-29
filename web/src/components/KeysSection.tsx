@@ -181,7 +181,7 @@ export function KeysSection({
   }
 
   return (
-    <section aria-label="密钥" className="space-y-3">
+    <section aria-label="密钥" className="space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <FilterSelect
@@ -189,7 +189,7 @@ export function KeysSection({
             className="w-auto max-w-56 sm:w-auto"
             options={[
               { value: '*', label: '全部项目' },
-              ...projects.map(p => ({ value: p.id, label: `${p.name} · ${p.seat}${p.paused ? ' · 已暂停' : ''}` })),
+              ...projects.map(p => ({ value: p.id, label: `${p.name}（${p.seat}${p.paused ? '，已暂停' : ''}）` })),
             ]}
           />
           {selected && (
@@ -202,10 +202,10 @@ export function KeysSection({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setProjectDialog('new')}>
+          <Button variant="outline" size="sm" className="h-9 px-4 text-xs" onClick={() => setProjectDialog('new')}>
             <FolderPlus />新建项目
           </Button>
-          <Button size="sm" disabled={selected?.paused} onClick={() => setEditor('new')}>
+          <Button size="sm" className="h-9 px-4 text-xs" disabled={selected?.paused} onClick={() => setEditor('new')}>
             <Plus />新建密钥
           </Button>
         </div>
@@ -220,21 +220,21 @@ export function KeysSection({
       )}
 
       <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel">
-        <Table className="block xl:table">
-          <TableHeader className="hidden xl:table-header-group">
+        <Table className="block @5xl/content:table">
+          <TableHeader className="hidden @5xl/content:table-header-group">
             <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead>密钥</TableHead>
               <TableHead>项目 / 席位</TableHead>
               <TableHead>模型权限</TableHead>
               <TableHead>并发 / RPM</TableHead>
-              <TableHead>状态 / 到期时间</TableHead>
+              <TableHead>状态 / 到期</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody className="block xl:table-row-group">
+          <TableBody className="block @5xl/content:table-row-group">
             {!sortedKeys.length && (
-              <TableRow className="block xl:table-row">
-                <TableCell colSpan={6} className="block py-10 text-center text-muted-foreground xl:table-cell">
+              <TableRow className="block @5xl/content:table-row">
+                <TableCell colSpan={6} className="block py-10 text-center text-muted-foreground @5xl/content:table-cell">
                   暂无密钥
                 </TableCell>
               </TableRow>
@@ -245,34 +245,41 @@ export function KeysSection({
               const scope = item.models?.join('、') ?? '跟随席位'
               return (
                 <TableRow key={item.id} className={cn(
-                  'grid grid-cols-2 gap-y-2 p-3.5 xl:table-row max-xl:[&>td]:p-0',
+                  'grid grid-cols-2 gap-x-3 gap-y-2 p-3.5 @3xl/content:grid-cols-5 @5xl/content:table-row @max-5xl/content:[&>td]:p-0',
                   item.revoked && 'opacity-65',
                 )}>
-                  <TableCell className="col-span-2 min-w-0 xl:max-w-44">
+                  <TableCell className="col-span-2 min-w-0 @3xl/content:col-span-1 @5xl/content:max-w-44">
                     <div className="truncate font-medium" title={item.name}>{item.name}</div>
                     <div className="mt-1 font-mono text-xs text-muted-foreground" title={formatExactTimestamp(item.created_at)}>
                       {item.id}
                     </div>
                   </TableCell>
-                  <TableCell className="min-w-0 xl:max-w-36">
+                  <TableCell className="min-w-0 @5xl/content:max-w-36">
                     <div className="truncate" title={project?.name}>{project?.name ?? '未分组'}</div>
                     <div className="mt-1 truncate text-xs text-muted-foreground" title={item.seat}>{item.seat}</div>
                   </TableCell>
-                  <TableCell className="min-w-0 xl:max-w-36">
-                    <div className="text-xs text-muted-foreground xl:hidden">模型权限</div>
-                    <div className="truncate max-xl:mt-1" title={scope}>{scope}</div>
+                  <TableCell className="min-w-0 @5xl/content:max-w-36">
+                    <div className="text-xs text-muted-foreground @5xl/content:hidden">模型权限</div>
+                    <div className="truncate @max-5xl/content:mt-1" title={scope}>{scope}</div>
                   </TableCell>
                   <TableCell className="text-xs tabular-nums">
-                    <div>并发 {item.active} / {item.max_concurrency || '不限'}</div>
-                    <div className="mt-1 text-muted-foreground">{item.rpm ? `${formatCount(item.rpm)} RPM` : 'RPM 不限'}</div>
+                    <div className="text-muted-foreground @5xl/content:hidden">并发 / RPM</div>
+                    <div className="@max-5xl/content:mt-1">
+                      {formatCount(item.active)} / {item.max_concurrency ? formatCount(item.max_concurrency) : '不限'}
+                    </div>
+                    {item.rpm > 0 && (
+                      <div className="mt-1 text-muted-foreground">{formatCount(item.rpm)} RPM</div>
+                    )}
                   </TableCell>
                   <TableCell>
                     <KeyStateBadge state={label} />
-                    <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                      {item.expires_at ? formatExactTimestamp(item.expires_at) : '长期有效'}
-                    </div>
+                    {item.expires_at && !item.revoked && (
+                      <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                        {formatExactTimestamp(item.expires_at)}
+                      </div>
+                    )}
                   </TableCell>
-                  <TableCell className="col-span-2 text-right">
+                  <TableCell className="col-span-2 text-right @3xl/content:col-span-5 @5xl/content:col-span-1">
                     <div className="flex justify-end gap-1">
                       {label === '有效' && (
                         <Button size="sm" variant="secondary" className="px-2.5 text-xs" onClick={() => setClientId(item.id)}>
@@ -378,7 +385,8 @@ export function KeysSection({
           <AlertDialogHeader>
             <AlertDialogTitle>吊销密钥</AlertDialogTitle>
             <AlertDialogDescription className="break-all">
-              {revokeTarget ? `${revokeTarget.name || revokeTarget.id} · ${revokeTarget.id}` : ''}
+              <span className="font-medium text-foreground">{revokeTarget?.name || revokeTarget?.id}</span>{' '}
+              将立即失效，且无法恢复。
             </AlertDialogDescription>
           </AlertDialogHeader>
 

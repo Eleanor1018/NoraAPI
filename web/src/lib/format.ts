@@ -1,6 +1,5 @@
 import type {
   SeatStatus,
-  StorageMode,
   WorkerConnection,
   WorkerKind,
   WorkerProtocol,
@@ -53,6 +52,23 @@ export function formatExactTimestamp(iso: string | null): string {
   return dateTimeFormatter.format(date)
 }
 
+const shortTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+/** Drops the year for the current year. Pair it with formatExactTimestamp in a title. */
+export function formatShortTimestamp(iso: string | null): string {
+  const date = new Date(iso ?? '')
+  return date.getFullYear() === new Date().getFullYear()
+    ? shortTimeFormatter.format(date)
+    : formatExactTimestamp(iso)
+}
+
 export function computeSuccessRate(completed: number, failed: number): number | null {
   const total = completed + failed
   if (total <= 0) return null
@@ -78,12 +94,6 @@ export function formatWorkerProtocol(protocol: WorkerProtocol): string {
   if (protocol === 'anthropic') return 'Claude Messages'
   if (protocol === 'gemini') return 'Gemini'
   return protocol || '—'
-}
-
-export function formatStorageMode(storage: StorageMode): string {
-  if (storage === 'sqlite') return 'SQLite'
-  if (storage === 'postgres') return 'PostgreSQL'
-  return '内存'
 }
 
 export function formatWorkerConnection(connection: WorkerConnection): string {

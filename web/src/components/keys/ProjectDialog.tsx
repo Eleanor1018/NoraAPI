@@ -58,7 +58,7 @@ export function ProjectDialog({ project, seats, onSave, onClose }: {
         <DialogHeader>
           <DialogTitle>{project ? '编辑项目' : '新建项目'}</DialogTitle>
           <DialogDescription className={project ? 'break-all' : 'sr-only'}>
-            {project ? `${seat} · ${project.id}` : '选择席位并填写项目名称'}
+            {project ? `席位 ${seat}` : '选择席位并填写项目名称'}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">

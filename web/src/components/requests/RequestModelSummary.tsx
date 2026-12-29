@@ -62,7 +62,7 @@ export function RequestModelSummary({
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
               <TableHead className="h-9 pl-3">模型</TableHead>
-              <TableHead className="h-9 text-right">请求数 / 已知用量</TableHead>
+              <TableHead className="h-9 text-right">请求数 / 已上报</TableHead>
               <TableHead className="h-9 text-right">已完成 / 失败</TableHead>
               {performanceStats().map(({ label }) => (
                 <TableHead key={label} className="h-9 text-right text-primary">{label}</TableHead>
@@ -115,7 +115,7 @@ export function RequestModelSummary({
         {models.map((item) => {
           const tokens = getSummaryTokens(item)
           const fields = [
-            ['已知用量', formatCount(item.known_usage)],
+            ['已上报', formatCount(item.known_usage)],
             ['已完成 / 失败', `${formatCount(item.completed)} / ${formatCount(item.failed)}`],
             ['总量 / 缓存', `${formatTokens(tokens.total)} / ${formatTokens(tokens.cached)}`],
             ['输入 / 输出', `${formatTokens(tokens.input)} / ${formatTokens(tokens.output)}`],

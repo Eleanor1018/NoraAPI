@@ -48,12 +48,17 @@ export function WorkerDetailSheet({
     ? [
         ['类型', formatWorkerKind(worker.kind)],
         ['连接', formatWorkerConnection(worker.connection)],
-        ['认证方式', worker.auth_mode === 'subscription' ? '订阅登录' : 'API Key'],
+        ...(worker.kind === 'runner'
+          ? [['认证方式', worker.auth_mode === 'subscription' ? '订阅登录' : 'API Key']]
+          : []),
         ['协议', formatWorkerProtocol(worker.protocol)],
-        ['模型', worker.models.join('、') || '—'],
         ['提供方', worker.provider || '—'],
+        // The account card already lists every model of a multi-model subscription.
+        ...(worker.auth_mode === 'subscription' && worker.models.length > 1
+          ? []
+          : [['模型', worker.models.join('、') || '—']]),
         ['并发', `${formatCount(worker.active)} / ${formatCount(worker.capacity)}`],
-        ['速率上限', formatWorkerRpm(worker.rpm)],
+        ...(worker.rpm > 0 ? [['速率上限', formatWorkerRpm(worker.rpm)]] : []),
         ['席位', worker.seat || '—'],
         [
           '席位并发',
@@ -63,8 +68,7 @@ export function WorkerDetailSheet({
               ? `${formatCount(seat.active)} / ${formatCount(seat.capacity)}`
               : '—',
         ],
-        ['已完成', formatCount(worker.completed)],
-        ['失败', formatCount(worker.failed)],
+        ['完成 / 失败', `${formatCount(worker.completed)} / ${formatCount(worker.failed)}`],
         ['成功率', formatRate(computeSuccessRate(worker.completed, worker.failed))],
         [worker.kind === 'api' ? '最近请求' : '最近心跳', formatWorkerLastSeenExact(worker)],
       ]
@@ -110,14 +114,14 @@ export function WorkerDetailSheet({
             <WorkerSchedulingCard key={worker.id} worker={worker} onSave={onSaveScheduling} />
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (
-                <div key={label} className="flex justify-between gap-4 py-3">
+                <div key={label} className="flex justify-between gap-4 py-2.5">
                   <dt className="shrink-0 text-muted-foreground">{label}</dt>
                   <dd className="break-all text-right tabular-nums">{value}</dd>
                 </div>
               ))}
             </dl>
-            <SheetFooter className="p-0">
-              <Button onClick={() => onRequestDrainAction(worker, !worker.draining)}>
+            <SheetFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-card px-6 py-4">
+              <Button variant={worker.draining ? 'default' : 'outline'} onClick={() => onRequestDrainAction(worker, !worker.draining)}>
                 {worker.draining ? '恢复调度' : '排空实例'}
               </Button>
             </SheetFooter>

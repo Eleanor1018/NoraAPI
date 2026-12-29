@@ -77,7 +77,7 @@ function buildFilterOptions(
     ]),
     keys: status.keys.map(key => ({
       value: key.id,
-      label: [key.name || key.id, projects.get(key.project)].filter(Boolean).join(' · '),
+      label: [key.name || key.id, projects.get(key.project)].filter(Boolean).join('，'),
     })),
   }
 }
@@ -129,17 +129,12 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
     <section aria-label="使用日志" className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <TimeRangePicker logs value={filters.range} onChange={(range) => patchFilters({ range })} />
-        {data ? (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {formatCount(data.total)} 条 · 容量 {formatCount(data.capacity)}
-          </span>
-        ) : null}
         {data && data.dropped > 0 ? (
           <Badge
             variant="outline"
             className="border-amber-500/30 bg-amber-500/10 text-amber-800 tabular-nums dark:text-amber-300"
           >
-            丢弃 {formatCount(data.dropped)}
+            {formatCount(data.dropped)} 条未保存
           </Badge>
         ) : null}
         {filtered && (
@@ -193,7 +188,7 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
             <div
               role="group"
               aria-label="日志视图"
-              className="inline-flex rounded-md bg-muted p-0.5"
+              className="inline-flex rounded-full bg-muted p-1"
             >
               {PANELS.map((item) => (
                 <button
@@ -202,9 +197,9 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
                   aria-pressed={panel === item.id}
                   onClick={() => setPanel(item.id)}
                   className={cn(
-                    'h-7 rounded-[5px] px-3 text-xs font-medium transition-colors',
+                    'rounded-full px-3 py-1 text-xs font-medium transition-colors',
                     panel === item.id
-                      ? 'bg-background text-foreground shadow-xs'
+                      ? 'bg-card text-primary shadow-control'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -231,6 +226,8 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
                   <RequestPagination
                     page={page}
                     pageCount={pageCount}
+                    total={data.total}
+                    retained={data.capacity > 0 && data.total >= data.capacity ? data.capacity : undefined}
                     pageSize={pageSize}
                     onPageChange={(nextPage) =>
                       setView((current) => ({ ...current, page: nextPage }))

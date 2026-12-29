@@ -38,7 +38,7 @@ export default memo(function Dashboard({
         {page === 'operations' && minute && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
             <span className="text-muted-foreground" title="按请求结束时间统计">
-              {typeof range === 'string' ? '近 60 秒结束' : '结束前 60 秒'}
+              {typeof range === 'string' ? '近 60 秒' : '结束前 60 秒'}
             </span>
             <span>
               <strong>{formatCount(minute.requests)}</strong> RPM

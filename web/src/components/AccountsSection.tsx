@@ -69,19 +69,8 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
 
   return (
     <section aria-label="订阅实例" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          订阅实例
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-            {formatCount(visible.length)} / {formatCount(subscriptions.length)}
-          </span>
-        </h2>
-        <Button size="sm" className="h-9 px-4 text-xs" onClick={onAdd}>
-          <Plus className="size-4" /> 接入订阅
-        </Button>
-      </div>
       <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative w-full sm:max-w-[280px]">
+        <div className="relative min-w-0 flex-1 sm:max-w-[280px]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="搜索订阅实例"
@@ -102,10 +91,18 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
             </Button>
           )}
         </div>
-        <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+        <div className="grid w-full grid-cols-2 gap-2 max-sm:order-1 sm:w-auto">
           <FilterSelect label="筛选提供方" value={provider} options={providers} onValueChange={setProvider} />
           <FilterSelect label="筛选状态" value={state} options={states} onValueChange={setState} />
         </div>
+        {visible.length < subscriptions.length && (
+          <span className="text-xs text-muted-foreground tabular-nums max-sm:order-2">
+            {formatCount(visible.length)} / {formatCount(subscriptions.length)}
+          </span>
+        )}
+        <Button size="sm" className="ml-auto h-9 px-4 text-xs" onClick={onAdd}>
+          <Plus className="size-4" /> 接入订阅
+        </Button>
       </div>
       {visible.length === 0 && (
         <Card className="py-12 text-center text-sm text-muted-foreground">
@@ -120,8 +117,11 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
                 <h3 className="truncate font-mono text-sm font-semibold" title={worker.id}>{worker.id}</h3>
                 <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
               </div>
-              <div className="truncate text-xs text-muted-foreground" title={worker.seat}>
-                席位 {worker.seat} · {worker.models.length > 1 ? `${worker.models.length} 个模型` : worker.model}
+              <div className="flex gap-3 text-xs text-muted-foreground">
+                <span className="max-w-1/2 shrink-0 truncate" title={worker.seat}>席位 {worker.seat}</span>
+                {worker.models.length === 1 && (
+                  <span className="truncate font-mono" title={worker.models[0]}>{worker.models[0]}</span>
+                )}
               </div>
             </div>
             <RunnerAccountCard worker={worker} />

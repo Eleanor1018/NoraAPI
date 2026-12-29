@@ -31,7 +31,7 @@ export function StatusToast({ notice, onDismiss }: StatusToastProps) {
           aria-hidden="true"
           className={cn(
             'h-4 w-4 shrink-0',
-            notice.tone === 'success' ? 'text-[#87E0B5]' : 'text-[#A9DBFA]',
+            notice.tone === 'success' ? 'text-[#87E0B5]' : notice.tone === 'error' ? 'text-[#FFB4AB]' : 'text-[#A9DBFA]',
           )}
         />
         <span className="leading-snug">{notice.message}</span>

@@ -40,7 +40,7 @@ export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
       icon: Layers,
       label: '席位',
       value: formatCount(status.seats.length),
-      extra: paused ? `${paused} 个席位有暂停订阅` : '',
+      extra: paused ? `${paused} 个有订阅暂停` : '',
     },
     {
       route: 'keys',
@@ -66,7 +66,12 @@ export function OverviewSection({ status, metrics, onNavigate }: PanelProps) {
           color="teal"
           value={summary ? share(summary.completed, summary.requests) : null}
           detail={
-            summary ? `失败 ${formatCount(summary.failed)} · 拒绝 ${formatCount(summary.rejected)}` : '—'
+            summary ? (
+              <>
+                <span>失败 {formatCount(summary.failed)}</span>
+                <span>拒绝 {formatCount(summary.rejected)}</span>
+              </>
+            ) : '—'
           }
         />
         <MetricTile

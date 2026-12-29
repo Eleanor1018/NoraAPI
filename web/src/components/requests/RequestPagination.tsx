@@ -12,6 +12,9 @@ import { formatCount } from '@/lib/format'
 interface RequestPaginationProps {
   page: number
   pageCount: number
+  total: number
+  /** Retention limit, set once the log is full. */
+  retained?: number
   pageSize: number
   onPageChange: (page: number) => void
   onPageSizeChange: (pageSize: number) => void
@@ -22,14 +25,17 @@ const PAGE_SIZES = [25, 50, 100]
 export function RequestPagination({
   page,
   pageCount,
+  total,
+  retained,
   pageSize,
   onPageChange,
   onPageSizeChange,
 }: RequestPaginationProps) {
   return (
-    <nav aria-label="日志分页" className="flex items-center justify-between gap-2">
-      <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
-        <SelectTrigger size="sm" aria-label="每页条数" className="w-[112px] text-xs">
+    <nav aria-label="日志分页" className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+        <Select value={String(pageSize)} onValueChange={(value) => onPageSizeChange(Number(value))}>
+        <SelectTrigger size="sm" aria-label="每页条数" className="w-[112px] text-xs text-foreground">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -39,7 +45,9 @@ export function RequestPagination({
             </SelectItem>
           ))}
         </SelectContent>
-      </Select>
+        </Select>
+        <span>{retained ? `仅保留最近 ${formatCount(retained)} 条` : `共 ${formatCount(total)} 条`}</span>
+      </div>
 
       <div className="flex items-center gap-2">
         <span className="text-xs text-muted-foreground tabular-nums">

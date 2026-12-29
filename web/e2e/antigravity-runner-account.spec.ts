@@ -45,7 +45,7 @@ for (const width of [1440, 390]) {
     await expect(agy).toContainText('订阅额度未知')
     await expect(agy.getByRole('listitem')).toHaveCount(2)
     await expect(agy).not.toContainText('foreign-model')
-    await expect(agy.getByRole('listitem').filter({ hasText: 'gemini-second' })).toContainText('未列出 · 停派')
+    await expect(agy.getByRole('listitem').filter({ hasText: 'gemini-second' })).toContainText('未列出，已停派')
     const search = list.getByLabel('搜索订阅实例')
     await search.fill('gemini-second')
     await expect(list.getByRole('article')).toHaveCount(1)

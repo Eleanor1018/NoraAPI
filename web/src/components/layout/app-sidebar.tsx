@@ -83,7 +83,7 @@ export function AppSidebar({
     },
     {
       id: 'keys',
-      label: '密钥',
+      label: '项目与密钥',
       icon: KeyRound,
       count: keyCount,
     },
@@ -144,13 +144,14 @@ export function AppSidebar({
                       <span
                         className={cn(
                           'ml-auto inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 text-[11px] leading-none tabular-nums transition-colors group-data-[collapsible=icon]:hidden',
-                          item.alert
-                            ? 'bg-amber-500/15 font-semibold text-amber-700 dark:text-amber-300'
-                            : isActive
-                              ? 'bg-primary/14 font-semibold text-sidebar-accent-foreground'
-                              : 'bg-primary/[0.06] font-medium text-sidebar-foreground/75',
+                          isActive
+                            ? 'bg-primary/14 font-semibold text-sidebar-accent-foreground'
+                            : 'bg-primary/[0.06] font-medium text-sidebar-foreground/75',
                         )}
                       >
+                        {item.alert && (
+                          <span aria-hidden="true" className="mr-1.5 size-1.5 rounded-full bg-amber-500" />
+                        )}
                         {formatCount(item.count)}
                       </span>
                     ) : null}

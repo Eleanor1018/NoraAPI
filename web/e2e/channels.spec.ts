@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
       // Editing an active grant preserves retired aliases until explicitly removed.
       await page.goto('/admin/#/keys')
       const edit = row.getByRole('button', { name: '编辑权限' })
-      const retired = dialog.getByRole('checkbox', { name: `${models[1]} · 已下线` })
+      const retired = dialog.getByRole('checkbox', { name: `${models[1]}（已下线）` })
       await edit.click()
       await expect(retired).toBeChecked()
       await dialog.getByRole('checkbox', { name: models[0], exact: true }).check()

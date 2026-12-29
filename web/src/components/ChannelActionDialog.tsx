@@ -6,7 +6,6 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ApiError, isAbortError } from '@/lib/api'
 import type { Channel, ChannelAction, ChatLimitField } from '@/lib/channels'
-import { formatWorkerProtocol } from '@/lib/format'
 
 export interface ActionTarget {
   channel: Channel
@@ -57,7 +56,7 @@ export function ChannelActionDialog({ channel, action, onChange, onClose }: Prop
         <DialogHeader>
           <DialogTitle>{labels[action]}</DialogTitle>
           <DialogDescription className="break-all">
-            {id} · {channel.provider} · {formatWorkerProtocol(channel.protocol)} · 按量 API
+            {id}
           </DialogDescription>
         </DialogHeader>
         {action === 'test' && (

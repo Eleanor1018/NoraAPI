@@ -85,7 +85,7 @@ export function KeyDialog({
         <DialogHeader>
           <DialogTitle>{existing ? '编辑权限' : '新建密钥'}</DialogTitle>
           <DialogDescription className={existing ? 'break-all' : 'sr-only'}>
-            {existing ? `${name} · ${owner?.name ?? '未分组'} · ${seat}` : '设置密钥归属、模型和限额'}
+            {existing ? `${name}，席位 ${seat}` : '设置密钥归属、模型和限额'}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="min-w-0 space-y-4">
@@ -111,7 +111,7 @@ export function KeyDialog({
                         <SelectItem value="-">未分组</SelectItem>
                         {projects.filter(p => p.seat === seat).map(p =>
                           <SelectItem key={p.id} value={p.id} disabled={p.paused}>
-                            {p.name}{p.paused ? ' · 已暂停' : ''}
+                            {p.name}{p.paused ? '（已暂停）' : ''}
                           </SelectItem>,
                         )}
                       </SelectContent>
@@ -150,7 +150,7 @@ export function KeyDialog({
                   <label key={m} className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
                     <input type="checkbox" checked className="accent-primary"
                       onChange={() => setSelected(selected.filter(item => item !== m))} />
-                    {m} · 已下线
+                    {m}（已下线）
                   </label>
                 ))}
               </div>
@@ -158,7 +158,7 @@ export function KeyDialog({
             </div>
             <div className="space-y-1.5">
               <label htmlFor="expiry" className="text-sm font-medium">到期时间</label>
-              <span className="ml-2 text-xs text-muted-foreground">本地时间，留空长期有效</span>
+              <span className="ml-2 text-xs text-muted-foreground">留空则长期有效</span>
               <Input id="expiry" type="datetime-local" step="1" value={expiry} onChange={e => {
                 setExpiry(e.target.value)
                 setError('')

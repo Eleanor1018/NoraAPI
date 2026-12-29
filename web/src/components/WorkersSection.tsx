@@ -49,6 +49,9 @@ const SORT_OPTIONS = [
   { value: 'last_seen', label: '最近活动' },
 ]
 
+// Counters stay available in the detail sheet when the table is too narrow for them.
+const WIDE_ONLY = 'hidden @5xl/content:table-cell'
+
 const compareNatural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' }).compare
 const priorityRank = (w: WorkerStatus) =>
   !w.healthy ? 0 : w.draining ? 1 : w.busy ? 2 : w.active > 0 ? 3 : 4
@@ -63,7 +66,7 @@ const uniqueSorted = (values: string[], extra?: string) => {
 }
 
 function KindBadge({ worker }: { worker: WorkerStatus }) {
-  const { kind, auth_mode } = worker
+  const { kind } = worker
   return (
     <Badge
       variant="outline"
@@ -74,9 +77,13 @@ function KindBadge({ worker }: { worker: WorkerStatus }) {
       )}
     >
       {formatWorkerKind(kind)}
-      {kind === 'runner' && (auth_mode === 'subscription' ? ' · 订阅' : ' · 按量')}
     </Badge>
   )
+}
+
+function billingLabel(worker: WorkerStatus) {
+  if (worker.kind === 'api') return ''
+  return worker.auth_mode === 'subscription' ? '订阅' : '按量'
 }
 
 function RequestCounts({ completed, failed }: { completed: number; failed: number }) {
@@ -194,61 +201,20 @@ export function WorkersSection({
 
   return (
     <section aria-label="工作实例列表" className="space-y-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <h2 className="truncate text-base font-semibold tracking-[-0.015em] text-foreground sm:text-[1.0625rem]">
-            工作实例
-          </h2>
-          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums">
-            {formatCount(filteredWorkers.length)} / {formatCount(workers.length)}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {hasFilters && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={resetFilters}
-              className="h-8 px-2.5 text-xs text-muted-foreground hover:text-accent-foreground"
-            >
-              <X className="size-3.5" />
-              重置
-            </Button>
-          )}
-          <Button
-            variant="default"
-            size="sm"
-            onClick={onOpenAddBackend}
-            className="h-9 gap-1.5 px-3.5 text-xs font-medium sm:px-4"
-          >
-            <Plus className="size-3.5" />
-            添加后端
-            {pendingCount > 0 ? (
-              <span
-                aria-hidden="true"
-                className="ml-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary-foreground/20 px-1.5 text-[11px] leading-none font-semibold text-primary-foreground tabular-nums"
-              >
-                {formatCount(pendingCount)}
-              </span>
-            ) : null}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-        <div className="relative w-full xl:max-w-[260px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 @3xl/content:max-w-[260px]">
           <Search
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             type="text"
             inputMode="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索实例…"
+            placeholder="搜索实例、席位或模型"
             aria-label="搜索工作实例"
-            className="h-9 rounded-full pr-8 pl-9 text-sm"
+            className="rounded-full pr-8 pl-9"
           />
           {searchQuery && (
             <Button
@@ -263,60 +229,88 @@ export function WorkersSection({
             </Button>
           )}
         </div>
-
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <FilterSelect
-            value={kindFilter}
-            onValueChange={(v) => setKindFilter(v as KindFilter)}
-            label="类型筛选"
-            options={[
-              { value: '*', label: '全部类型' },
-              { value: 'runner', label: `Runner (${formatCount(kindCounts.runner)})` },
-              { value: 'api', label: `API (${formatCount(kindCounts.api)})` },
-            ]}
-          />
-          <FilterSelect
-            value={statusFilter}
-            onValueChange={(v) => setStatusFilter(v as StatusFilter)}
-            label="状态筛选"
-            options={[
-              { value: '*', label: `全部 (${formatCount(counts.all)})` },
-              { value: 'schedulable', label: `可调度 (${formatCount(counts.schedulable)})` },
-              { value: 'busy', label: `执行中 (${formatCount(counts.busy)})` },
-              { value: 'draining', label: `排空中 (${formatCount(counts.draining)})` },
-              { value: 'unhealthy', label: `异常 (${formatCount(counts.unhealthy)})` },
-            ]}
-          />
-          <FilterSelect
-            value={providerFilter}
-            onValueChange={setProviderFilter}
-            label="提供方筛选"
-            options={[
-              { value: '*', label: '全部提供方' },
-              ...providerOptions.map((p) => ({ value: p, label: p })),
-            ]}
-          />
-          <FilterSelect
-            value={selectedSeat}
-            onValueChange={onSeatChange}
-            label="席位筛选"
-            options={[
-              { value: '*', label: '全部席位' },
-              ...seatOptions.map((s) => ({ value: s, label: s })),
-            ]}
-          />
-          <FilterSelect
-            value={sortBy}
-            onValueChange={(v) => setSortBy(v as SortKey)}
-            label="排序方式"
-            icon
-            className="col-span-2 sm:col-span-1"
-            options={SORT_OPTIONS}
-          />
-        </div>
+        <Button size="sm" onClick={onOpenAddBackend} className="ml-auto h-9 px-4 text-xs">
+          <Plus className="size-4" />
+          添加后端
+          {pendingCount > 0 ? (
+            <span
+              aria-hidden="true"
+              className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary-foreground/20 px-1.5 text-[11px] leading-none font-semibold tabular-nums"
+            >
+              {formatCount(pendingCount)}
+            </span>
+          ) : null}
+        </Button>
       </div>
 
-      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <FilterSelect
+          value={statusFilter}
+          onValueChange={(v) => setStatusFilter(v as StatusFilter)}
+          label="状态筛选"
+          options={[
+            { value: '*', label: '全部状态' },
+            { value: 'schedulable', label: `可调度 (${formatCount(counts.schedulable)})` },
+            { value: 'busy', label: `执行中 (${formatCount(counts.busy)})` },
+            { value: 'draining', label: `排空 (${formatCount(counts.draining)})` },
+            { value: 'unhealthy', label: `异常 (${formatCount(counts.unhealthy)})` },
+          ]}
+        />
+        <FilterSelect
+          value={kindFilter}
+          onValueChange={(v) => setKindFilter(v as KindFilter)}
+          label="类型筛选"
+          options={[
+            { value: '*', label: '全部类型' },
+            { value: 'runner', label: `Runner (${formatCount(kindCounts.runner)})` },
+            { value: 'api', label: `API (${formatCount(kindCounts.api)})` },
+          ]}
+        />
+        <FilterSelect
+          value={providerFilter}
+          onValueChange={setProviderFilter}
+          label="提供方筛选"
+          options={[
+            { value: '*', label: '全部提供方' },
+            ...providerOptions.map((p) => ({ value: p, label: p })),
+          ]}
+        />
+        <FilterSelect
+          value={selectedSeat}
+          onValueChange={onSeatChange}
+          label="席位筛选"
+          options={[
+            { value: '*', label: '全部席位' },
+            ...seatOptions.map((s) => ({ value: s, label: s })),
+          ]}
+        />
+        {hasFilters && (
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="px-2.5 text-xs text-muted-foreground"
+            >
+              <X className="size-3.5" />
+              重置
+            </Button>
+            <span className="self-center text-xs text-muted-foreground tabular-nums">
+              {formatCount(filteredWorkers.length)} / {formatCount(workers.length)}
+            </span>
+          </>
+        )}
+        <FilterSelect
+          value={sortBy}
+          onValueChange={(v) => setSortBy(v as SortKey)}
+          label="排序方式"
+          icon
+          className="col-span-2 sm:ml-auto"
+          options={SORT_OPTIONS}
+        />
+      </div>
+
+      <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel @3xl/content:block">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
@@ -326,16 +320,15 @@ export function WorkersSection({
                   onClick={() => setSortBy('id')}
                   className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
                 >
-                  实例
+                  实例 / 席位
                   <ArrowUpDown className="size-3 text-muted-foreground/80" />
                 </button>
               </TableHead>
               <TableHead>类型</TableHead>
-              <TableHead>提供方 / 模型</TableHead>
-              <TableHead>席位</TableHead>
+              <TableHead>模型 / 提供方</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">并发</TableHead>
-              <TableHead className="text-right">
+              <TableHead className={cn(WIDE_ONLY, 'text-right')}>
                 <button
                   type="button"
                   onClick={() => setSortBy(sortBy === 'completed' ? 'failed' : 'completed')}
@@ -345,7 +338,7 @@ export function WorkersSection({
                   <ArrowUpDown className="size-3 text-muted-foreground/80" />
                 </button>
               </TableHead>
-              <TableHead className="text-right">
+              <TableHead className={cn(WIDE_ONLY, 'text-right')}>
                 <button
                   type="button"
                   onClick={() => setSortBy('last_seen')}
@@ -361,7 +354,7 @@ export function WorkersSection({
           <TableBody>
             {filteredWorkers.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
                   {emptyLabel}
                 </TableCell>
               </TableRow>
@@ -387,32 +380,28 @@ export function WorkersSection({
                       >
                         {worker.id}
                       </button>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1.5">
-                        <KindBadge worker={worker} />
-                        <span className="text-xs text-muted-foreground">
-                          {formatWorkerConnection(worker.connection)}
-                        </span>
+                      <div className="mt-1 font-mono text-xs text-muted-foreground">
+                        {worker.seat || '—'}
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="secondary" className="bg-secondary/80 font-mono text-[11px]">
-                            {worker.provider || '—'}
-                          </Badge>
-                          <span className="font-mono text-xs text-foreground">
-                            {worker.models.join('、') || '—'}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {formatWorkerProtocol(worker.protocol)}
-                        </div>
+                      <KindBadge worker={worker} />
+                      <div className="mt-1 flex gap-2 text-xs text-muted-foreground">
+                        {billingLabel(worker) && <span>{billingLabel(worker)}</span>}
+                        <span>{formatWorkerConnection(worker.connection)}</span>
                       </div>
                     </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">
-                      {worker.seat || '—'}
+                    <TableCell>
+                      <div
+                        className="max-w-[160px] truncate font-mono text-xs @5xl/content:max-w-[260px]"
+                        title={worker.models.join('、')}
+                      >
+                        {worker.models.join('、') || '—'}
+                      </div>
+                      <div className="mt-1 flex gap-2 text-xs text-muted-foreground">
+                        <span>{worker.provider || '—'}</span>
+                        <span>{formatWorkerProtocol(worker.protocol)}</span>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
@@ -436,12 +425,12 @@ export function WorkersSection({
                         </div>
                       ) : null}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className={cn(WIDE_ONLY, 'text-right tabular-nums')}>
                       <RequestCounts completed={worker.completed} failed={worker.failed} />
                     </TableCell>
                     <TableCell
                       title={formatWorkerLastSeenExact(worker)}
-                      className="text-right text-xs text-muted-foreground tabular-nums"
+                      className={cn(WIDE_ONLY, 'text-right text-xs text-muted-foreground tabular-nums')}
                     >
                       {formatWorkerLastSeenRelative(worker, nowMs)}
                     </TableCell>
@@ -460,7 +449,7 @@ export function WorkersSection({
                           size="icon"
                           onClick={() => onInspectWorker(worker.id)}
                           aria-label={`查看 ${worker.id}`}
-                          className="size-8 text-muted-foreground hover:text-primary"
+                          className="hidden size-8 text-muted-foreground hover:text-primary @5xl/content:inline-flex"
                         >
                           <ChevronRight className="size-4" />
                         </Button>
@@ -474,7 +463,7 @@ export function WorkersSection({
         </Table>
       </div>
 
-      <div className="space-y-3 md:hidden">
+      <div className="space-y-3 @3xl/content:hidden">
         {filteredWorkers.length === 0 ? (
           <div className="rounded-2xl border border-border/80 bg-card py-12 text-center text-sm text-muted-foreground shadow-panel">
             {emptyLabel}
@@ -501,6 +490,9 @@ export function WorkersSection({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
                       <KindBadge worker={worker} />
+                      {billingLabel(worker) && (
+                        <span className="text-xs text-muted-foreground">{billingLabel(worker)}</span>
+                      )}
                     </div>
                   </div>
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -519,7 +511,7 @@ export function WorkersSection({
                   <div className="min-w-0">
                     <span className="text-muted-foreground">连接 / 协议</span>
                     <p className="mt-0.5 truncate">
-                      {formatWorkerConnection(worker.connection)} ·{' '}
+                      {formatWorkerConnection(worker.connection)} /{' '}
                       {formatWorkerProtocol(worker.protocol)}
                     </p>
                   </div>
@@ -531,7 +523,9 @@ export function WorkersSection({
                         {' '}
                         / {formatCount(worker.capacity)}
                       </span>
-                      {worker.rpm > 0 ? ` · ${formatWorkerRpm(worker.rpm)}` : ''}
+                      {worker.rpm > 0 && (
+                        <span className="ml-2 text-muted-foreground">{formatWorkerRpm(worker.rpm)}</span>
+                      )}
                     </p>
                   </div>
                   <div className="min-w-0">

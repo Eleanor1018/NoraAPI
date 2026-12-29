@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { CopyRequestIdButton } from '@/components/requests/CopyRequestIdButton'
 import { RequestOutcomeBadge } from '@/components/requests/RequestOutcomeBadge'
 import { Button } from '@/components/ui/button'
-import { formatExactTimestamp } from '@/lib/format'
+import { formatShortTimestamp } from '@/lib/format'
 import { formatDuration, formatRequestKey, formatTokens } from '@/lib/request-format'
 import type { RequestRecord } from '@/lib/requests'
 
@@ -25,14 +25,14 @@ function CardField({ label, children }: { label: string; children: ReactNode }) 
 export function RequestCards({ records, keyNames, emptyLabel, onInspect }: RequestCardsProps) {
   if (records.length === 0) {
     return (
-      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-panel md:hidden">
+      <div className="rounded-2xl border border-border/80 bg-card py-10 text-center text-sm text-muted-foreground shadow-panel @3xl/content:hidden">
         {emptyLabel}
       </div>
     )
   }
 
   return (
-    <div className="space-y-2.5 md:hidden">
+    <div className="space-y-2.5 @3xl/content:hidden">
       {records.map((record) => (
         <div
           key={record.id}
@@ -43,7 +43,7 @@ export function RequestCards({ records, keyNames, emptyLabel, onInspect }: Reque
             <div className="min-w-0 space-y-0.5">
               <div className="truncate font-mono text-sm font-medium">{record.model || '—'}</div>
               <div className="text-xs text-muted-foreground tabular-nums">
-                {formatExactTimestamp(record.started_at || null)}
+                {formatShortTimestamp(record.started_at || null)}
               </div>
             </div>
             <RequestOutcomeBadge outcome={record.outcome} />

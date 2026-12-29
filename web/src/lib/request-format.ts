@@ -157,10 +157,9 @@ export function formatTps(tps?: number | null): string {
 
 export function formatDuration(ms: number | null): string {
   if (ms === null) return '—'
-  if (ms < 1000) return `${ms} 毫秒`
-  if (ms < 60_000) return `${(Math.floor(ms / 10) / 100).toFixed(2)} 秒`
+  if (ms < 60_000) return formatLatency(ms)
   const seconds = Math.floor(ms / 1000)
-  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
 export function getSummaryTokens(summary: RequestSummary) {

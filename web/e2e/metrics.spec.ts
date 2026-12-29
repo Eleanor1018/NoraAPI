@@ -298,8 +298,10 @@ for (const width of [1440, 320]) {
       await hint('首字 P95', '73 个样本')
       if (width === 320) await page.getByRole('button', { name: '切换侧栏' }).click()
       await page.getByRole('button', { name: '运维监控', exact: true }).click()
-      await verify(totals)
-      await hint('输出 TPS', '63 个样本 · 估算')
+      // First-token percentiles live in the latency table on this page.
+      await expect(stats.getByRole('button')).toHaveCount(3)
+      await verify(['62.4%', '53.8', '会话亲和'])
+      await hint('输出 TPS', '63 个样本，估算')
       await page.getByRole('button', { name: '查看日志' }).click()
       await verify(totals)
       await page.getByRole('button', { name: '按模型汇总' }).click()
@@ -312,7 +314,7 @@ for (const width of [1440, 320]) {
       })
       await model.click()
       await verify(['0%', '0ms', '939ms', '27.2'])
-      await hint('输出 TPS', '23 个样本 · 估算')
+      await hint('输出 TPS', '23 个样本，估算')
     })
   })
 }

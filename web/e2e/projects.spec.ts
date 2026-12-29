@@ -148,7 +148,7 @@ for (const width of [1440, 390]) {
     if (width < 768) await button('切换侧栏').click()
     await button('使用日志').click()
     await page.getByLabel('请求 ID 筛选').fill(requestId)
-    await expect(page.getByText(/^1 条 · 容量/)).toBeVisible()
+    await expect(page.getByText('共 1 条', { exact: true })).toBeVisible()
     await button(width < 768 ? '详情' : `查看请求 ${requestId}`).click()
     await expect(dialog.getByText(project + '组', { exact: true })).toBeVisible()
     const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))

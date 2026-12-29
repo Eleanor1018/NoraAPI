@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import type { CreateBackendInput, GatewayStatus } from '@/lib/api'
 import type { Channel, ChannelAction } from '@/lib/channels'
-import { formatExactTimestamp, formatWorkerProtocol } from '@/lib/format'
+import { formatExactTimestamp, formatShortTimestamp, formatWorkerProtocol } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 const states = {
@@ -46,25 +46,22 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
 
   return (
     <section aria-label="API 渠道" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          API 渠道
-          <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-            {visible.length} / {status.channels.length}
-          </span>
-        </h2>
-        <Button size="sm" className="h-9 px-4 text-xs" onClick={() => setEdit(null)}>
-          <Plus className="size-4" />新建渠道
-        </Button>
-      </div>
-      <div className="flex items-center gap-2.5">
-        <div className="relative min-w-0 flex-1 sm:max-w-[300px]">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-0 flex-1 sm:max-w-[280px]">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input type="search" aria-label="搜索渠道" placeholder="搜索渠道、席位或模型"
             value={search} onChange={(event) => setSearch(event.target.value)}
             className="rounded-full bg-card pl-9" />
         </div>
-        <FilterSelect label="筛选渠道状态" value={filter} options={options} onValueChange={setFilter} className="w-auto" />
+        <FilterSelect label="筛选渠道状态" value={filter} options={options} onValueChange={setFilter} className="max-sm:order-1" />
+        {visible.length < status.channels.length && (
+          <span className="text-xs text-muted-foreground tabular-nums max-sm:order-2">
+            {visible.length} / {status.channels.length}
+          </span>
+        )}
+        <Button size="sm" className="ml-auto h-9 px-4 text-xs" onClick={() => setEdit(null)}>
+          <Plus className="size-4" />新建渠道
+        </Button>
       </div>
       {!visible.length && (
         <Card className="py-12 text-center text-sm text-muted-foreground">
@@ -88,9 +85,11 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
                     state === 'disabled' && 'bg-muted text-muted-foreground',
                   )}>{states[state]}</Badge>
                 </div>
-                <p className="break-all text-xs text-muted-foreground">
-                  {provider} · {formatWorkerProtocol(protocol)} · 席位 {channel.seat}
-                </p>
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs break-all text-muted-foreground">
+                  <span>席位 {channel.seat}</span>
+                  <span>{provider}</span>
+                  <span>{formatWorkerProtocol(protocol)}</span>
+                </div>
               </div>
               <div className="rounded-2xl bg-muted/50 p-3 text-xs">
                 <div className="mb-2 grid grid-cols-[1fr_1.25rem_1fr] gap-2 text-muted-foreground">
@@ -100,15 +99,21 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
                   {channel.models.map((mapping) => (
                     <div key={mapping.model} className="grid grid-cols-[1fr_1.25rem_1fr] items-center gap-2 font-mono break-all">
                       <span>{mapping.model}</span>
-                      <ArrowRight className="size-3.5 text-primary/60" />
-                      <span>{mapping.upstream_model || mapping.model}</span>
+                      {mapping.upstream_model && mapping.upstream_model !== mapping.model ? (
+                        <>
+                          <ArrowRight className="size-3.5 text-primary/60" />
+                          <span>{mapping.upstream_model}</span>
+                        </>
+                      ) : (
+                        <span className="col-start-3 font-sans text-muted-foreground">同名</span>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
                 <span>并发 {active} / {capacity}</span>
-                <span>RPM {rpm || '不限'}</span>
+                {rpm > 0 && <span>{rpm} RPM</span>}
                 {channel.version === 0 && <span className="text-muted-foreground">静态配置</span>}
                 {worker?.draining && <span className="text-muted-foreground">排空中</span>}
                 {worker && !worker.healthy && <span className="text-destructive">暂不可用</span>}
@@ -120,10 +125,12 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
                     : <CircleX className="size-3.5 shrink-0 text-destructive" />}
                   <span className="truncate" title={check.model}>{check.model}</span>
                   <span className="shrink-0">{check.passed ? '试调用通过' : '试调用失败'}</span>
-                  <time className="ml-auto shrink-0" dateTime={check.at}>{formatExactTimestamp(check.at)}</time>
+                  <time className="ml-auto shrink-0" dateTime={check.at} title={formatExactTimestamp(check.at)}>
+                    {formatShortTimestamp(check.at)}
+                  </time>
                 </div>
               )}
-              <div className="mt-auto flex flex-wrap justify-end gap-2">
+              <div className="mt-auto flex flex-wrap justify-end gap-2 [&>button]:text-xs">
                 {enabled && <Button size="sm" variant="ghost" onClick={() => onInspect(id)}>详情</Button>}
                 {state === 'preconfigured' && <Button size="sm" variant="secondary" onClick={onAddBackend}>接入后端</Button>}
                 {channel.version > 0 && (

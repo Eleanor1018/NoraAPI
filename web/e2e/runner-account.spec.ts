@@ -51,9 +51,9 @@ for (const width of [1440, 390]) {
     }
     await open(0)
     await expect(card).toContainText('额度受限')
-    await expect(card).toContainText('5 小时 · 已用 0%')
-    await expect(card).toContainText('7 天 · 已用 92%')
-    await expect(card).toContainText('已列出')
+    await expect(card).toContainText('5 小时已用 0%')
+    await expect(card).toContainText('7 天已用 92%')
+    await expect(card).not.toContainText('配置模型')
     expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     if (process.env.NORA_ACCOUNT_SHOT) {
       await page.screenshot({
@@ -63,7 +63,7 @@ for (const width of [1440, 390]) {
     }
     await page.keyboard.press('Escape')
     await open(1)
-    await expect(card).toContainText('在线 · 需登录')
+    await expect(card).toContainText('需登录')
     await expect(card).toContainText('数据已过期')
     await expect(card).not.toContainText('已用')
     await page.keyboard.press('Escape')
@@ -93,7 +93,7 @@ for (const width of [1440, 390]) {
         { ...base, id: 'codex-one', provider: 'codex', account: { ...verified, plan: 'plus' } },
         {
           ...base, id: 'claude-one', provider: 'claude', auth_mode: 'subscription',
-          account: { ...verified, plan: 'max', primary: { minutes: 300, used_percent: 41, observed_at: now - 90, resets_at: now + 600 } },
+          account: { ...verified, plan: 'max', primary: { minutes: 300, used_percent: 41, observed_at: now - 900, resets_at: now + 600 } },
         },
         {
           ...base, id: 'gemini-one', provider: 'gemini', auth_mode: 'subscription', healthy: false,
@@ -132,9 +132,13 @@ for (const width of [1440, 390]) {
     if (process.env.NORA_ACCOUNT_SHOT) {
       await page.screenshot({ path: process.env.NORA_ACCOUNT_SHOT + '/subscriptions-' + width + '.png', animations: 'disabled' })
     }
-    page.once('dialog', (dialog) => dialog.accept())
     const resume = page.getByRole('button', { name: '恢复订阅' })
     await resume.click()
+    const confirmation = page.getByRole('alertdialog')
+    await expect(confirmation).toContainText('席位 demo-seat 的 Claude Code 订阅')
+    expect(paused).toBe(true)
+    await confirmation.getByRole('button', { name: '确认恢复' }).click()
+    await expect(confirmation).toBeHidden()
     await expect(resume).toHaveCount(0)
     expect(paused).toBe(false)
     await expect(list.getByRole('article', { name: 'claude-rejected' })).toContainText('重新登录后重启实例')

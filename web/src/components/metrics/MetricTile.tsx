@@ -77,7 +77,7 @@ export function MetricTile({
           </span>
         )}
       </div>
-      <div className="text-[11px] text-muted-foreground @md/content:text-xs">{detail}</div>
+      <div className="flex flex-wrap gap-x-2.5 text-[11px] text-muted-foreground @md/content:text-xs">{detail}</div>
     </div>
   )
 }

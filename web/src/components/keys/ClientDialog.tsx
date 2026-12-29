@@ -100,7 +100,7 @@ export function ClientDialog({ item, workers, onClose }: {
       <DialogContent className="max-h-[90svh] grid-cols-1 overflow-y-auto">
         <DialogHeader>
           <DialogTitle>客户端接入</DialogTitle>
-          <DialogDescription className="break-all">{item.name} · {item.seat}</DialogDescription>
+          <DialogDescription className="break-all">{item.name}</DialogDescription>
         </DialogHeader>
         <div className="space-y-1.5">
           <label htmlFor="client-origin" className="text-sm font-medium">网关地址</label>

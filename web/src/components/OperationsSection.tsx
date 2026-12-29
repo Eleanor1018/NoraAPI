@@ -1,4 +1,4 @@
-import { ArrowUpRight, Clock, Layers, Link2, Pause, Server } from 'lucide-react'
+import { ChevronRight, Clock, Layers, Pause, Server } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { MetricTile, resources, share } from '@/components/metrics/MetricTile'
 import { PerformanceStats } from '@/components/metrics/PerformanceStats'
@@ -6,7 +6,7 @@ import { TrendChart } from '@/components/metrics/TrendChart'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import type { SeatStatus, WorkerStatus } from '@/lib/api'
-import { formatCount, formatWorkerKind, isWorkerSeatPaused } from '@/lib/format'
+import { formatCount, isWorkerSeatPaused } from '@/lib/format'
 import type { Metrics, PanelProps } from '@/lib/metrics'
 import { formatLatency, formatOutcome, formatReason } from '@/lib/request-format'
 import { cn } from '@/lib/utils'
@@ -58,13 +58,6 @@ function LatencyTable({ metrics }: { metrics: Metrics | null }) {
           })}
         </tbody>
       </table>
-      <div className="flex items-center gap-2 rounded-2xl bg-muted/75 px-3 py-3 text-xs">
-        <Link2 className="size-4 text-primary" />
-        会话亲和命中
-        <strong className="ml-auto tabular-nums">
-          {metrics ? `${formatCount(metrics.affinity_hits)} / ${formatCount(metrics.dispatched)}` : '—'}
-        </strong>
-      </div>
     </Card>
   )
 }
@@ -82,7 +75,7 @@ function Results({ metrics, onNavigate }: Pick<PanelProps, 'metrics' | 'onNaviga
           className="-mr-2 gap-1 text-xs text-primary"
           onClick={() => onNavigate('requests')}
         >
-          查看日志 <ArrowUpRight className="size-3.5" />
+          查看日志 <ChevronRight className="size-3.5" />
         </Button>
       </div>
       <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -159,7 +152,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
           className="-mr-2 gap-1 text-xs text-primary"
           onClick={() => onNavigate('workers')}
         >
-          全部实例 <ArrowUpRight className="size-3.5" />
+          全部实例 <ChevronRight className="size-3.5" />
         </Button>
       </div>
       {workers.length === 0 && <div className="m-auto p-6 text-xs text-muted-foreground">暂无实例</div>}
@@ -176,7 +169,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
                 {worker.id}
               </div>
               <div className="mt-1 truncate text-xs text-muted-foreground">
-                {formatWorkerKind(worker.kind)} · {worker.models.join('、')}
+                {worker.models.join('、')}
               </div>
             </div>
             <div className="text-center text-xs tabular-nums">
@@ -188,7 +181,7 @@ function WorkerLoad({ status, onInspect, onNavigate }: Omit<PanelProps, 'metrics
                 />
               </div>
             </div>
-            <WorkerStatusBadges loadOnly worker={worker} seat={seats.get(worker.seat)} />
+            <WorkerStatusBadges worker={worker} seat={seats.get(worker.seat)} />
           </button>
         ))}
       </div>
@@ -224,7 +217,13 @@ export function OperationsSection({ status, metrics, onNavigate, onInspect }: Pa
           color="teal"
           value={healthy}
           limit={status.workers.length}
-          detail={`异常 ${status.workers.length - healthy} · 排空 ${draining}`}
+          detail={
+            <>
+              <span>异常 {formatCount(status.workers.length - healthy)}</span>
+              <span>排空 {formatCount(draining)}</span>
+              <span>待接入 {formatCount(status.pending.length)}</span>
+            </>
+          }
         />
         <MetricTile
           icon={Pause}
@@ -232,10 +231,17 @@ export function OperationsSection({ status, metrics, onNavigate, onInspect }: Pa
           color="rose"
           value={paused}
           limit={status.seats.length}
-          detail={`待接入实例 ${status.pending.length}`}
+          detail={
+            <span className="truncate">
+              {status.seats.filter((seat) => seat.paused).map((seat) => seat.id).join('、') || '无暂停'}
+            </span>
+          }
         />
       </div>
-      <PerformanceStats summary={metrics?.summary} firstSamples={metrics?.first.samples} />
+      <PerformanceStats
+        summary={metrics?.summary}
+        affinity={{ hits: metrics?.affinity_hits, dispatched: metrics?.dispatched }}
+      />
       <div className={grid}>
         <TrendChart metrics={metrics} operations />
         <LatencyTable metrics={metrics} />

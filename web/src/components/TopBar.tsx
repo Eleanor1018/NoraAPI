@@ -1,9 +1,8 @@
-import { Database, LogOut, RefreshCw } from 'lucide-react'
+import { LogOut, RefreshCw } from 'lucide-react'
 import { Header } from '@/components/layout/header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { StorageMode } from '@/lib/api'
-import { formatStorageMode } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface TopBarProps {
@@ -27,14 +26,13 @@ export function TopBar({
         <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground @2xl/content:text-lg">
           {title}
         </h1>
-        {storage ? (
+        {storage === 'memory' ? (
           <Badge
-            variant="secondary"
-            title={`存储：${formatStorageMode(storage)}`}
-            className="h-6 max-w-[82px] @max-md/content:hidden shrink-0 gap-1 border border-primary/10 bg-secondary/70 px-2 text-[11px] font-medium text-secondary-foreground/90 @2xl/content:max-w-none @2xl/content:px-2.5"
+            variant="outline"
+            title="重启后，在管理台所做的更改和使用日志会丢失"
+            className="border-amber-500/30 bg-amber-500/10 text-amber-800 @max-md/content:hidden dark:text-amber-300"
           >
-            <Database className="hidden size-3 shrink-0 opacity-80 @2xl/content:inline" />
-            <span className="truncate">{formatStorageMode(storage)}</span>
+            未持久化
           </Badge>
         ) : null}
       </div>

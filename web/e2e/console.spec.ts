@@ -102,7 +102,7 @@ test('activate pending API backend', async ({ page }) => {
   await expect(apiRow).toContainText('openai')
   await expect(apiRow).toContainText('demo-chat')
   await expect(apiRow).toContainText('Chat Completions')
-  await expect(apiRow).toContainText('可调度')
+  await expect(apiRow).toContainText('空闲')
   await expect(apiRow).toContainText('0 / 3')
   await expect(apiRow).toContainText('尚无请求')
 
@@ -121,7 +121,7 @@ test('activate pending API backend', async ({ page }) => {
   await expect(apiRow).toContainText('已排空')
   await button('恢复').click()
   await button('确认恢复').click()
-  await expect(apiRow).toContainText('可调度')
+  await expect(apiRow).toContainText('空闲')
 
   await button('添加后端').click()
   await expect(dialog.getByRole('button', { name: '创建后端', exact: true })).toBeVisible()
@@ -187,7 +187,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(seatRow).toBeVisible()
   await expect(seatRow).toContainText(/0\s*\/\s*3/)
 
-  await page.getByRole('button', { name: /^密钥\s*\d+$/ }).click()
+  await page.getByRole('button', { name: /^项目与密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
   await button('新建密钥').click()
   await expect(dialog.getByRole('heading', { name: '新建密钥' })).toBeVisible()
@@ -292,7 +292,7 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await expect(page.locator('tbody tr', { hasText: pastedRunnerId })).toBeVisible()
   await expect(page.locator('body')).not.toContainText(pastedRunnerSecret)
 
-  await page.getByRole('button', { name: /^密钥\s*\d+$/ }).click()
+  await page.getByRole('button', { name: /^项目与密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
   await expect(keyRow).toBeVisible()
   await keyRow.getByRole('button', { name: '吊销', exact: true }).click()
@@ -484,9 +484,10 @@ for (const [device, width, height] of [
         const result = await filtered
         expect(result.status()).toBe(200)
         assertRedacted(await result.text())
-        await expect(log.getByText(/^1 条 · 容量/)).toBeVisible()
+        await expect(log.getByText('共 1 条', { exact: true })).toBeVisible()
         await expect(log.getByText(requestId, { exact: true }).filter({ visible: true })).toBeVisible()
-        await expect(log.getByText(`已知用量 ${requestId === apiId ? 1 : 0} / 1`)).toBeVisible()
+        // Coverage is only called out when some usage is missing.
+        await expect(log.getByText('已上报 0 / 1', { exact: true })).toHaveCount(requestId === apiId ? 0 : 1)
         await checkWidth()
         const name = device === 'mobile' ? '详情' : `查看请求 ${requestId}`
         await log.getByRole('button', { name, exact: true }).click()

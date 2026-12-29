@@ -47,7 +47,6 @@ export function RequestStats({ summary }: { summary: RequestSummary }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       <StatCard title="请求数" icon={Activity} value={formatCount(summary.requests)}>
-        <span>已完成 {formatCount(summary.completed)}</span>
         <span>完成率 {formatRate(completionRate)}</span>
       </StatCard>
       <StatCard title="未成功" icon={CircleAlert} value={formatCount(unsuccessful)}>
@@ -62,9 +61,11 @@ export function RequestStats({ summary }: { summary: RequestSummary }) {
         <span>输入 {formatTokens(tokens.input)}</span>
         <span>输出 {formatTokens(tokens.output)}</span>
         <span>缓存 {formatTokens(tokens.cached)}</span>
-        <span>
-          已知用量 {formatCount(summary.known_usage)} / {formatCount(summary.requests)}
-        </span>
+        {summary.known_usage < summary.requests && (
+          <span>
+            已上报 {formatCount(summary.known_usage)} / {formatCount(summary.requests)}
+          </span>
+        )}
       </StatCard>
       <StatCard
         title="平均耗时"

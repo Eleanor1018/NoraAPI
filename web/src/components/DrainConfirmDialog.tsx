@@ -75,10 +75,8 @@ export function DrainConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{isDrainingAction ? '排空实例' : '恢复调度'}</AlertDialogTitle>
           <AlertDialogDescription className="break-all">
-            {worker?.id}
-            {isDrainingAction && ((worker?.active ?? 0) > 0 || worker?.busy)
-              ? ' · 当前请求将继续执行'
-              : ''}
+            <span className="font-mono text-foreground">{worker?.id}</span>{' '}
+            {isDrainingAction ? '将停止接收新请求，进行中的请求会继续完成。' : '将重新接收请求。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {submitError && (

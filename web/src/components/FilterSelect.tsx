@@ -29,7 +29,7 @@ export function FilterSelect({
         size="sm"
         aria-label={label}
         className={cn(
-          'h-9 w-full min-w-0 rounded-full px-3 text-xs sm:w-[130px]',
+          'h-9 w-full min-w-0 rounded-full px-3 text-xs *:data-[slot=select-value]:mr-auto sm:w-[130px]',
           className,
         )}
       >

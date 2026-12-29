@@ -249,7 +249,8 @@ export function AddBackendDialog({
     setSeatId((current) => (current && seats.some((s) => s.id === current) ? current : seats[0].id))
   }, [open, seats])
 
-  const selectedWorker = pending.find((w) => w.id === selectedId) ?? null
+  const selectedWorker =
+    pending.find((w) => w.id === selectedId) ?? (pending.length === 1 ? pending[0] : null)
   const showTabs = pending.length > 0 || activeTab === 'pending'
   const suggestedBaseUrl = BASE_URL_SUGGESTIONS[apiProtocol]
 
@@ -597,7 +598,7 @@ export function AddBackendDialog({
             <DialogHeader>
               <DialogTitle>{channel ? '编辑渠道' : channelMode ? '新建渠道' : '添加后端'}</DialogTitle>
               {channel ? (
-                <DialogDescription>保存后暂停调度，重新验证后可启用。在途请求继续完成。</DialogDescription>
+                <DialogDescription>保存后暂停接收新请求，重新试调用并启用后恢复。</DialogDescription>
               ) : (
                 <DialogDescription className="sr-only">{channelMode ? '配置 API 连接和模型' : '选择待接入或新建后端'}</DialogDescription>
               )}
@@ -718,29 +719,16 @@ export function AddBackendDialog({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-muted-foreground">
                         <Badge variant="secondary" className="font-mono">
                           {item.provider || '—'}
                         </Badge>
                         <span className="break-all font-mono text-foreground">{item.models.join('、') || '—'}</span>
-                        <span>·</span>
                         <span>{item.auth_mode === 'subscription' ? '订阅登录' : '按量密钥'}</span>
-                        <span>·</span>
                         <span>{formatWorkerProtocol(item.protocol)}</span>
-                        <span>·</span>
                         <span className="tabular-nums">并发 {formatCount(item.capacity)}</span>
-                        {item.rpm > 0 ? (
-                          <>
-                            <span>·</span>
-                            <span className="tabular-nums">{formatWorkerRpm(item.rpm)}</span>
-                          </>
-                        ) : null}
-                        {item.seat ? (
-                          <>
-                            <span>·</span>
-                            <span className="font-mono">{item.seat}</span>
-                          </>
-                        ) : null}
+                        {item.rpm > 0 && <span className="tabular-nums">{formatWorkerRpm(item.rpm)}</span>}
+                        {item.seat && <span>席位 {item.seat}</span>}
                       </div>
                     </button>
                   )
@@ -966,7 +954,7 @@ export function AddBackendDialog({
 
             {kind === 'runner' ? (
               <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <label htmlFor="backend-auth" className="text-sm font-medium">
                       认证方式
@@ -1013,13 +1001,6 @@ export function AddBackendDialog({
                         <SelectItem value="http">HTTP</SelectItem>
                       </SelectContent>
                     </Select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="text-sm font-medium">协议</span>
-                    <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-3 text-sm text-muted-foreground">
-                      Responses
-                    </div>
                   </div>
                 </div>
 

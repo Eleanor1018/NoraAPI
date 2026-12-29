@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, RefreshCw } from 'lucide-react'
 import { AccountsSection } from '@/components/AccountsSection'
 import { ChannelsSection } from '@/components/ChannelsSection'
 import { AddBackendDialog } from '@/components/AddBackendDialog'
+import { ResumeDialog, type PauseTarget } from '@/components/ResumeDialog'
 import { DrainConfirmDialog, type DrainActionTarget } from '@/components/DrainConfirmDialog'
 import { KeysSection } from '@/components/KeysSection'
 import { SeatsSection } from '@/components/SeatsSection'
@@ -72,7 +73,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   const [route, setRoute] = useState<ConsoleRoute>(() => parseRouteFromHash(window.location.hash))
   const [metricsRange, setMetricsRange] = useState<MetricsWindow>('1h')
   const [logRange, setLogRange] = useState<MetricsWindow | 'all'>('all')
-  const [resuming, setResuming] = useState(false)
+  const [resumeTarget, setResumeTarget] = useState<PauseTarget | null>(null)
   const [selectedSeat, setSelectedSeat] = useState<string>('*')
   const [inspectedWorkerId, setInspectedWorkerId] = useState<string | null>(null)
   const [drainTarget, setDrainTarget] = useState<DrainActionTarget | null>(null)
@@ -142,9 +143,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   const handleSelectSeat = useCallback(
     (seatId: string) => {
       setSelectedSeat(seatId)
-      if (seatId !== '*') {
-        navigate('workers')
-      }
+      navigate('workers')
     },
     [navigate],
   )
@@ -229,7 +228,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
     return providers.map((provider) => ({
       id: seat.id,
       provider,
-      label: `席位 ${seat.id} · ${provider ? providerName(provider) : 'Runner'} 订阅`,
+      label: `席位 ${seat.id} 的 ${provider ? providerName(provider) : 'Runner'} 订阅`,
     }))
   })
 
@@ -290,23 +289,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={resuming}
                   className="border-amber-500/35 bg-card text-amber-900 hover:bg-amber-500/15 dark:text-amber-200"
-                  onClick={async () => {
-                    if (!window.confirm(`确认恢复${label}的调度？`)) {
-                      return
-                    }
-                    try {
-                      setResuming(true)
-                      await gateway.resume(id, provider)
-                      showToast(`已恢复${label}`)
-                    } catch (error) {
-                      if (!(error instanceof DOMException && error.name === 'AbortError'))
-                        showToast('恢复失败，请重试', 'error')
-                    } finally {
-                      setResuming(false)
-                    }
-                  }}
+                  onClick={() => setResumeTarget({ id, provider, label })}
                 >
                   {provider ? '恢复订阅' : '恢复席位'}
                 </Button>
@@ -331,7 +315,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
             )}
             {route === 'workers' && status.channels.some((c) => c.id === newChannel && c.state === 'pending') && (
               <Button variant="secondary" className="max-w-full" onClick={() => navigate('channels')}>
-                <span className="truncate font-mono">{newChannel}</span>前往验证渠道
+                <span className="shrink-0">验证渠道</span>
+                <span className="truncate font-mono">{newChannel}</span>
               </Button>
             )}
             {route === 'workers' && (
@@ -381,7 +366,6 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
               <SeatsSection
                 seats={status.seats}
                 workers={status.workers}
-                selectedSeat={selectedSeat}
                 onSelectSeat={handleSelectSeat}
                 onCreateSeat={handleCreateSeat}
               />
@@ -425,6 +409,15 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
           liveWorker={liveDrainWorker}
           onClose={() => setDrainTarget(null)}
           onConfirm={handleConfirmDrain}
+        />
+
+        <ResumeDialog
+          target={resumeTarget}
+          onClose={() => setResumeTarget(null)}
+          onConfirm={async ({ id, provider, label }) => {
+            await gateway.resume(id, provider)
+            showToast(`已恢复${label}`)
+          }}
         />
 
         <AddBackendDialog

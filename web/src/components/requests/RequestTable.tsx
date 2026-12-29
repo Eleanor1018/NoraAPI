@@ -8,7 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatExactTimestamp, formatWorkerProtocol } from '@/lib/format'
+import { formatExactTimestamp, formatShortTimestamp, formatWorkerProtocol } from '@/lib/format'
 import { formatDuration, formatRequestKey, formatTokens } from '@/lib/request-format'
 import type { RequestRecord } from '@/lib/requests'
 
@@ -21,7 +21,7 @@ interface RequestTableProps {
 
 export function RequestTable({ records, keyNames, emptyLabel, onInspect }: RequestTableProps) {
   return (
-    <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel md:block">
+    <div className="hidden overflow-hidden rounded-2xl border border-border/80 bg-card shadow-panel @3xl/content:block">
       <Table className="text-xs">
         <TableHeader>
           <TableRow className="bg-muted/65 hover:bg-muted/65">
@@ -50,8 +50,8 @@ export function RequestTable({ records, keyNames, emptyLabel, onInspect }: Reque
                 className="cursor-pointer"
               >
                 <TableCell className="py-1.5 pl-3">
-                  <div className="tabular-nums">
-                    {formatExactTimestamp(record.started_at || null)}
+                  <div className="tabular-nums" title={formatExactTimestamp(record.started_at || null)}>
+                    {formatShortTimestamp(record.started_at || null)}
                   </div>
                   <div className="flex items-center">
                     <button
@@ -75,7 +75,6 @@ export function RequestTable({ records, keyNames, emptyLabel, onInspect }: Reque
                   </div>
                   <div className="text-[11px] text-muted-foreground">
                     {formatWorkerProtocol(record.protocol)}
-                    {record.stream ? ' · 流式' : ''}
                   </div>
                 </TableCell>
                 <TableCell className="py-1.5">
