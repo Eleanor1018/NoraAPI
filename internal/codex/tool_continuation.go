@@ -64,10 +64,23 @@ type toolOffer struct {
 	args            [sha256.Size]byte
 }
 
-func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage) bool {
+func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, standard bool) bool {
 	o := r.offer
-	return o != nil && r.blocked == "" && !r.seen && o.turn == turnID && o.id == id && o.alias == alias &&
-		o.args == sha256.Sum256(args) && [sha256.Size]byte(r.visible.Sum(nil)) == sha256.Sum256(nil)
+	switch {
+	case !standard:
+		r.block("tool_kind")
+	case r.seen || r.messageStarted || r.reasoningID != "" || [sha256.Size]byte(r.visible.Sum(nil)) != sha256.Sum256(nil):
+		r.block("intermediate")
+	case o == nil:
+		r.block("tool_missing")
+	case o.turn != turnID || o.alias != alias:
+		r.block("tool_identity")
+	case o.id != id:
+		r.block("tool_id")
+	case o.args != sha256.Sum256(args):
+		r.block("tool_args")
+	}
+	return r.blocked == ""
 }
 
 func (s *rpc) resumeTool(text string, c *catalog, emit turn.Emit) error {

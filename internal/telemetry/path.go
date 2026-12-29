@@ -25,6 +25,7 @@ func (p RunnerPath) Valid() bool {
 	}
 	switch p.Decision {
 	case "", "text", "tool_wait", "reasoning", "compaction", "intermediate", "unknown",
+		"tool_kind", "tool_missing", "tool_identity", "tool_id", "tool_args",
 		"multiple", "incomplete", "tool_rejected", "process_limit", "untracked":
 	default:
 		return false
