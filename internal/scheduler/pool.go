@@ -39,6 +39,7 @@ type Worker struct {
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
 	Account          *account.Snapshot `json:"account,omitempty"`
 	registered       uint64            // Inventory revision when this binding was installed.
+	published        uint64            // Start of the current uninterrupted publication.
 	replaced         bool              // Same ID, different binding. Older tickets cannot use it.
 	reserved         int               // Uncharged RPM slots awaiting the final authorization check.
 	testing          bool
@@ -330,9 +331,9 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if changed {
 		retained := false
 		for _, w := range workers {
-			if w.registered <= t.cutoff {
+			if w.published <= t.cutoff {
 				retained = true
-			} else if w.replaced {
+			} else if w.replaced && w.registered > t.cutoff {
 				t.candidates--
 			}
 		}
@@ -606,6 +607,10 @@ func (p *Pool) SetPaused(id, provider string, paused bool) bool {
 }
 
 func (p *Pool) addRoute(w *Worker) {
+	// An existing draft can join a live route, but cannot keep that route
+	// alive for tickets queued before its publication.
+	p.revision++
+	w.published = p.revision
 	for _, model := range w.models() {
 		r := route{w.Seat, model}
 		p.routes[r] = append(p.routes[r], w)

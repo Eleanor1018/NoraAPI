@@ -125,6 +125,69 @@ func TestWithdrawalWakesWaiterBehindActiveSession(t *testing.T) {
 	}
 }
 
+func TestDraftPublicationWhileQueued(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		legacy          bool
+		editBeforeQueue bool
+		withdraw        bool
+	}{
+		{name: "activate", legacy: true, withdraw: true},
+		{name: "enable", withdraw: true},
+		{name: "edited draft", editBeforeQueue: true, withdraw: true},
+		{name: "edited before queue with original still published", editBeforeQueue: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				old := Worker{ID: "old", Kind: API, Seat: "a", Model: "m", Capacity: 1, Version: 1}
+				draft := old
+				draft.ID, draft.Pending = "draft", true
+				if tc.legacy {
+					draft.Version = 0
+				}
+				p := New([]Seat{{ID: "a", Capacity: 2}}, []Worker{old, draft}, 2, time.Minute)
+				if tc.editBeforeQueue {
+					draft.Version++
+					p.ReplaceAPI(draft, true)
+				}
+				done := make(chan error, 1)
+				err := p.Run(t.Context(), "a", "m", "session", func(string) error {
+					session := "session" // wait behind the active stream until withdrawal
+					if !tc.withdraw {
+						session = "independent"
+					}
+					go func() { done <- p.Run(t.Context(), "a", "m", session, accept) }()
+					synctest.Wait()
+					if p.Status().Queued != 1 {
+						t.Fatal("expected a queued request")
+					}
+					if tc.legacy {
+						p.Activate(draft.ID)
+					} else {
+						p.SetAPIState(draft.ID, draft.Version+1, false)
+					}
+					var want error
+					if tc.withdraw {
+						p.SetAPIState(old.ID, old.Version+1, true)
+						want = turn.ErrModel
+					}
+					synctest.Wait()
+					if p.Status().Queued != 0 {
+						t.Fatal("request still queued behind the active stream")
+					}
+					if got := <-done; got != want {
+						t.Fatalf("queued request returned %v, want %v", got, want)
+					}
+					return nil
+				})
+				if err != nil || p.Run(t.Context(), "a", "m", "fresh", accept) != nil {
+					t.Fatal("fresh request failed", err)
+				}
+			})
+		})
+	}
+}
+
 func TestRotateAPIKeepsLocalBudget(t *testing.T) {
 	spec := Worker{ID: "paid", Kind: API, Seat: "a", Model: "m", Version: 1, Capacity: 1, RPM: 1}
 	p := New([]Seat{{ID: "a", Capacity: 1}}, []Worker{spec}, 0, time.Second)
