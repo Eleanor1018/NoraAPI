@@ -30,7 +30,7 @@ func Runner(client worker.Client) Endpoint {
 	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
 			if textOnly && len(req.Tools) != 0 {
-				return turn.ErrInvalid
+				return turn.ErrLocalInvalid
 			}
 			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
 			return client.Run(ctx, req, func(event turn.Event) error {
@@ -53,7 +53,7 @@ func Runner(client worker.Client) Endpoint {
 			return nativeTurn(w, r, body, rec, run, textOnly)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		result := turn.ErrInvalid
+		result := turn.ErrLocalInvalid
 		responses.New(func(ctx context.Context, session string, req turn.Request, emit turn.Emit) error {
 			result = run(ctx, session, req, emit)
 			if result == nil {
@@ -97,6 +97,9 @@ func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *teleme
 		codec = bridge.NewGemini(stream, rec.Model, strings.HasSuffix(r.PathValue("operation"), ":streamGenerateContent"))
 	default:
 		return turn.ErrModel
+	}
+	if errors.Is(err, turn.ErrInvalid) {
+		return turn.ErrLocalInvalid
 	}
 	if err != nil {
 		return err

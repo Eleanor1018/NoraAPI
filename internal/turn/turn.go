@@ -79,6 +79,10 @@ var (
 // ErrQuota pauses all replicas for a seat until explicit operator recovery.
 var ErrQuota = errors.New("seat quota exhausted")
 
+// ErrLocalInvalid identifies an adapter rejection before a Runner call.
+// It must not count as a dispatch or establish a session binding.
+var ErrLocalInvalid = fmt.Errorf("local request validation: %w", ErrInvalid)
+
 // ErrUpstreamInvalid marks a direct vendor 400/422 rejection while matching
 // ErrInvalid for callers preserving public invalid-request responses.
 var ErrUpstreamInvalid = fmt.Errorf("upstream invalid request: %w", ErrInvalid)

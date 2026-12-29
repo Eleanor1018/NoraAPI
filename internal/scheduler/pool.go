@@ -201,7 +201,8 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		defer p.mu.Unlock()
 		w := t.worker
 		successful := finished && err == nil
-		if record != nil && !started {
+		dispatched := started && !errors.Is(err, turn.ErrLocalInvalid)
+		if record != nil && !dispatched {
 			record.Backend, record.Affinity = "", false
 			record.Selection, record.AffinityMiss = "", ""
 		}
@@ -221,7 +222,7 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 			p.seats[r.Seat].setPaused(w.Provider, true)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
-		if started && t.sticky.session != "" {
+		if dispatched && t.sticky.session != "" {
 			p.affinity.Add(t.sticky, binding{w, t.registration})
 		}
 		// Only an independent probe changes health. A rejected turn or

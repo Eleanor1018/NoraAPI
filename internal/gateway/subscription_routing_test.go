@@ -69,6 +69,18 @@ func TestGeminiSubscriptionRouting(t *testing.T) {
 	if got := call(h, "POST", "/v1beta/models/beta:generateContent", "CLIENT", body); got.Code != 404 {
 		t.Fatal("runner grant overrode the client key", got.Code)
 	}
+	// Reject unsupported tools before any Runner call. The next valid
+	// request on this thread must still be a fresh scheduling decision.
+	bad := strings.Replace(body, "{", `{"tools":[{"functionDeclarations":[{"name":"read"}]}],`, 1)
+	req := httptest.NewRequest("POST", "/v1beta/models/alpha:generateContent", strings.NewReader(bad))
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("CLIENT"))
+	req.Header.Set("X-Session-Id", "private-a")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	rejected := requestLog(t, h, "?request_id="+out.Header().Get("X-Request-ID"), "private-a", "private-input").Items
+	if out.Code != 400 || len(rejected) != 1 || rejected[0].Reason != "invalid_request" || rejected[0].Backend != "" || rejected[0].Selection != "" || g.pool.Status().Failed != 0 {
+		t.Fatalf("local protocol rejection counted as dispatch: %+v", rejected)
+	}
 	send("private-a", "east", "priority", "")
 	observe("east", true, 95)
 	send("private-b", "west", "quota", "")
