@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -434,6 +436,9 @@ func TestSubscriptionGrantPinsProbeAndRun(t *testing.T) {
 	if c.Run(t.Context(), turn.Request{Model: "other"}, nil) != turn.ErrInvalid {
 		t.Fatal("client accepted an unregistered model")
 	}
+	if _, err := c.request(t.Context(), http.MethodPost, c.runPath(), strings.NewReader(`{"model":"other"}`)); err != turn.ErrInvalid {
+		t.Fatal("runner accepted an unregistered model", err)
+	}
 	for _, models := range [][]string{{"a"}, {"a", "b", "extra"}, {"a", "c"}, {"a", "a"}, {"a", "*"}, {}} {
 		c.Models = models
 		if c.Healthy(t.Context()) || c.Run(t.Context(), turn.Request{Model: "a"}, nil) == nil {
@@ -465,5 +470,25 @@ func TestRejectUnboundListing(t *testing.T) {
 			t.Fatal("accepted mismatched catalog", field)
 		}
 		s.Close()
+	}
+}
+
+func TestBoundedSubscriptionHeartbeat(t *testing.T) {
+	id := Identity{ID: strings.Repeat("r", 128), Seat: strings.Repeat("s", 128), Provider: "antigravity"}
+	for i := range 32 {
+		id.Models = append(id.Models, fmt.Sprintf("gemini-%s%02d", strings.Repeat("m", 119), i))
+	}
+	a := &account.Snapshot{Login: account.Verified, CheckedAt: 1}
+	a.SetListings(id.Models, map[string]bool{id.Models[31]: true})
+	srv := httptest.NewServer(Handler(id, "key", reportingRunner{status: a}))
+	defer srv.Close()
+	c := Client{Identity: id, URL: srv.URL, Secret: "key"}
+	got, ok := c.Probe(t.Context())
+	if !ok || !got.CanDispatchModel(id.Provider, id.Models[31]) || got.CanDispatchModel(id.Provider, id.Models[0]) {
+		t.Fatal("legal grant truncated")
+	}
+	id.Models = append(id.Models, "extra")
+	if _, err := id.Canonical(); err == nil {
+		t.Fatal("oversized grant")
 	}
 }

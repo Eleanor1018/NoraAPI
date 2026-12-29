@@ -92,3 +92,20 @@ func TestSubscriptionModelsRestart(t *testing.T) {
 		t.Fatal("shared counters or credential isolation")
 	}
 }
+
+func TestSubscriptionModelConflictIsAtomic(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(reverseConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	payload := `{"id":"extra","seat":"s","kind":"runner","provider":"claude","auth_mode":"subscription","protocol":"responses","connection":"reverse","secret":"` + strings.Repeat("x", 32) + `","models":[{"model":"first"},{"model":"model"}]}`
+	add := func(body string) int { return call(h, "POST", "/admin/api/backends", "ADMIN", body).Code }
+	if add(payload) != 400 || g.backends.Has("extra") || len(g.reverse) != 1 || len(g.pool.Models("s")) != 1 {
+		t.Fatal("partial registration after a sibling model conflicted")
+	}
+	if add(strings.Replace(payload, `"model":"model"`, `"model":"second"`, 1)) != 201 || len(g.reverse) != 2 || len(g.pool.Models("s")) != 3 {
+		t.Fatal("failed draft consumed the Runner identity or credential")
+	}
+}
