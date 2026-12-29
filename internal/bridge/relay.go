@@ -28,7 +28,8 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 			return turn.ErrUnavailable
 		}
 		if c := ev.Call; c != nil {
-			if !tools[c.Name] || req.ToolChoice == "none" || strings.TrimSpace(c.ID) == "" || c.Custom || c.Namespace != "" || ev.Delta != "" || !object(json.RawMessage(c.Arguments)) {
+			if !tools.names[c.Name] || req.ToolChoice == "none" || strings.TrimSpace(c.ID) == "" || tools.used[c.ID] ||
+				c.Custom || c.Namespace != "" || ev.Delta != "" || !object(json.RawMessage(c.Arguments)) {
 				return turn.ErrUnavailable
 			}
 			called = true
@@ -53,23 +54,39 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 	return err
 }
 
-func declared(req turn.Request) (map[string]bool, error) {
+// A client may execute the returned call immediately. Do not release an ID
+// that the next turn's history would reject as a duplicate.
+type clientTools struct {
+	names map[string]bool
+	used  map[string]bool
+}
+
+func declared(req turn.Request) (clientTools, error) {
 	if len(req.Input) == 0 {
-		return nil, turn.ErrInvalid
+		return clientTools{}, turn.ErrInvalid
 	}
-	names := make(map[string]bool, len(req.Tools))
+	tools := clientTools{names: make(map[string]bool, len(req.Tools)), used: make(map[string]bool)}
 	for _, raw := range req.Tools {
 		var item struct{ Name string }
-		if json.Unmarshal(raw, &item) != nil || item.Name == "" || names[item.Name] {
-			return nil, turn.ErrInvalid
+		if json.Unmarshal(raw, &item) != nil || item.Name == "" || tools.names[item.Name] {
+			return clientTools{}, turn.ErrInvalid
 		}
-		names[item.Name] = true
+		tools.names[item.Name] = true
 	}
 	for _, raw := range req.Input {
-		var item struct{ Type, Name string }
-		if json.Unmarshal(raw, &item) != nil || (item.Type == "function_call" && !names[item.Name]) {
-			return nil, turn.ErrInvalid
+		var item struct {
+			Type, Name string
+			ID         string `json:"call_id"`
+		}
+		if json.Unmarshal(raw, &item) != nil {
+			return clientTools{}, turn.ErrInvalid
+		}
+		if item.Type == "function_call" {
+			if !tools.names[item.Name] || strings.TrimSpace(item.ID) == "" || tools.used[item.ID] {
+				return clientTools{}, turn.ErrInvalid
+			}
+			tools.used[item.ID] = true
 		}
 	}
-	return names, nil
+	return tools, nil
 }

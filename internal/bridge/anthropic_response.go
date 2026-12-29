@@ -77,7 +77,8 @@ func (a *anthropicEncoder) Emit(ev turn.Event) error {
 	// A client may execute a complete tool block immediately. Only send it
 	// after the transport has confirmed a successful terminal frame.
 	if ev.Call != nil {
-		a.call = ev.Call
+		call := *ev.Call
+		a.call = &call
 	}
 	if !a.stream {
 		a.text.WriteString(ev.Delta)

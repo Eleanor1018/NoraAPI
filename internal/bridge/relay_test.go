@@ -151,3 +151,53 @@ func TestNativeStreamErrorClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeToolIDsAcrossTurns(t *testing.T) {
+	var history History
+	if history.Call("previous", "read", json.RawMessage(`{}`)) != nil || history.Result("previous", "read", "ok") != nil {
+		t.Fatal("invalid history")
+	}
+	req := turn.Request{Input: history.Items}
+	if err := AddTool(&req, "read", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		encode        func(*Stream, string, bool) Encoder
+		call, failure string
+	}{
+		{"messages", NewAnthropic, "tool_use", "overloaded_error"},
+		{"gemini", NewGemini, "functionCall", "UNAVAILABLE"},
+	} {
+		for _, id := range []string{"previous", "new-call"} {
+			t.Run(tc.name+"/"+id, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				stream := &Stream{Writer: w}
+				encoder := tc.encode(stream, "m", true)
+				err := Relay(t.Context(), stream, encoder, req, func(_ context.Context, _ string, _ turn.Request, emit turn.Emit) error {
+					if err := emit(turn.Event{Delta: "checking"}); err != nil {
+						return err
+					}
+					call := &turn.Call{ID: id, Name: "read", Arguments: `{"key":"local"}`}
+					err := emit(turn.Event{Call: call})
+					if strings.Contains(w.Body.String(), tc.call) {
+						t.Fatal("premature tool execution")
+					}
+					// The encoder must retain the validated call until the end frame.
+					call.Name = "unapproved"
+					return err
+				})
+				body := w.Body.String()
+				if id == "previous" {
+					if !errors.Is(err, turn.ErrUnavailable) || !strings.Contains(body, tc.failure) ||
+						strings.Contains(body, tc.call) || strings.Contains(body, id) {
+						t.Fatalf("reused call escaped: %v %s", err, body)
+					}
+				} else if err != nil || !strings.Contains(body, tc.call) || !strings.Contains(body, id) ||
+					!strings.Contains(body, "read") || strings.Contains(body, "unapproved") {
+					t.Fatalf("lost or changed approved call: %v %s", err, body)
+				}
+			})
+		}
+	}
+}
