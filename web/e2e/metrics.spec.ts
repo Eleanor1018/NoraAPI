@@ -13,7 +13,7 @@ async function connect(page: Page) {
 }
 
 function picker(page: Page) {
-  return page.getByRole('button', { name: '统计时段', exact: true })
+  return page.getByRole('button', { name: '统计时段' })
 }
 
 async function selectWindow(page: Page, label: string) {
@@ -114,7 +114,7 @@ for (const width of [1440, 768, 390, 320]) {
     expect(params.get('window')).toBe('15m')
     expect(params.has('since') || params.has('until')).toBe(false)
     expect((await response.json()).summary.requests).toBeGreaterThan(0)
-    await expect(page.getByLabel('时间筛选')).toContainText('近 15 分钟')
+    await expect(page.getByRole('button', { name: '时间筛选' })).toContainText('近 15 分钟')
     await expect(page.locator('body')).not.toContainText('private-metrics-input')
     expect(errors).toEqual([])
   })
@@ -346,7 +346,7 @@ test('a missing dashboard bundle leaves the console navigation and session intac
   expect(blocked).toBe(true)
   await expect(error.getByRole('button')).toBeVisible()
   await button('使用日志').click()
-  await expect(page.getByLabel('时间筛选')).toBeVisible()
+  await expect(page.getByRole('button', { name: '时间筛选' })).toBeVisible()
   await expect(page.getByPlaceholder('运维令牌')).toHaveCount(0)
   await page.unroute('**/assets/Dashboard-*.js')
   await button('运维监控').click()
@@ -396,7 +396,7 @@ test('a stalled write releases the mutation lock and a subsequent 401 ends the s
   await page.getByRole('button', { name: /^工作实例/ }).first().click()
   await page.getByLabel('搜索工作实例').fill('demo-codex-0')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  await button('排空').click()
+  await button('排空 demo-codex-0').click()
 
   await page.evaluate(() => {
     const original = window.fetch
@@ -492,8 +492,8 @@ test.describe('custom dashboard range', () => {
       await expect(logPicker).toContainText('02-28 22:13 – 03-01 01:43')
       await expect(page.locator('input[type="datetime-local"]')).toHaveCount(0)
       await logPicker.click()
-      await expect(dialog.getByLabel('开始日期')).toContainText('2025-02-28')
-      await expect(dialog.getByLabel('结束日期')).toContainText('2025-03-01')
+      await expect(dialog.getByRole('button', { name: /^开始/ })).toContainText('2025-02-28')
+      await expect(dialog.getByRole('button', { name: /^结束/ })).toContainText('2025-03-01')
       await expect(start).toHaveValue('22:13')
       await expect(end).toHaveValue('01:43')
     })
@@ -589,7 +589,7 @@ test.describe('local wall-clock selection', () => {
     await expect(confirm).toBeDisabled()
     await dialog.getByLabel('开始时间', { exact: true }).fill('03:15')
     await expect(confirm).toBeDisabled()
-    await dialog.getByRole('button', { name: '结束日期' }).click()
+    await dialog.getByRole('button', { name: /^结束/ }).click()
     await dialog.locator('[data-day="2025-03-10"] button').click()
     const response = page.waitForResponse('**/admin/api/metrics?since=*')
     await confirm.click()

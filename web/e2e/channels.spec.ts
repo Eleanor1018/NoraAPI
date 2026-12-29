@@ -40,7 +40,7 @@ for (const width of [1440, 390]) {
       await button('连接控制台').click()
       const dialog = page.getByRole('dialog')
       const card = page.getByRole('article', { name: id })
-      const action = (name: string) => card.getByRole('button', { name, exact: true })
+      const action = (name: string) => card.getByRole('button', { name: `${name} ${id}`, exact: true })
       const snapshot = async (name: string) => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
         if (process.env.SNAPSHOT_DIR) {
@@ -205,7 +205,7 @@ test('Chat limit changes require renewed consent and never retry automatically',
     const submit = dialog.getByRole('button', { name: '发起试调用' })
     const confirm = dialog.getByRole('checkbox')
     for (const legacy of [false, true]) {
-      await card.getByRole('button', { name: '试调用', exact: true }).click()
+      await card.getByRole('button', { name: '试调用' }).click()
       await dialog.getByLabel('试调用模型').click()
       await page.getByRole('option', { name: id }).click()
       await confirm.check()
@@ -223,7 +223,7 @@ test('Chat limit changes require renewed consent and never retry automatically',
       expect(calls).toEqual(legacy ? ['max_completion_tokens', 'max_tokens'] : ['max_completion_tokens'])
     }
     // The second alias conflicts with the deployment's preconfigured channel.
-    await card.getByRole('button', { name: '启用', exact: true }).click()
+    await card.getByRole('button', { name: '启用' }).click()
     await dialog.getByRole('button', { name: '确认启用' }).click()
     await expect(dialog.getByRole('alert')).toContainText('公开模型 demo-chat 与渠道 demo-api')
     await dialog.getByRole('button', { name: '取消', exact: true }).click()

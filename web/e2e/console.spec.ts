@@ -51,13 +51,13 @@ for (const [width, height] of [
     await snapshot('workers')
     await search.fill('demo-codex-0')
     const mobile = width < 768
-    await button(mobile ? '详情' : '查看 demo-codex-0').click()
+    await button('查看 demo-codex-0 详情').click()
     await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible()
     await page.keyboard.press('Escape')
-    const drain = button('排空')
+    const drain = button('排空 demo-codex-0')
     await drain.click()
     await button('确认排空').click()
-    await button('恢复').click()
+    await button('恢复 demo-codex-0').click()
     await button('确认恢复').click()
     await expect(drain).toBeVisible()
     await page.getByLabel('退出登录').click()
@@ -106,7 +106,7 @@ test('activate pending API backend', async ({ page }) => {
   await expect(apiRow).toContainText('0 / 3')
   await expect(apiRow).toContainText('尚无请求')
 
-  await button('查看 demo-api').click()
+  await button('查看 demo-api 详情').click()
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('heading', { name: '实例详情' })).toBeVisible()
   await expect(sheet).toContainText('Chat Completions')
@@ -115,11 +115,11 @@ test('activate pending API backend', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(sheet).toBeHidden()
 
-  const drain = button('排空')
+  const drain = button('排空 demo-api')
   await drain.click()
   await button('确认排空').click()
   await expect(apiRow).toContainText('已排空')
-  await button('恢复').click()
+  await button('恢复 demo-api').click()
   await button('确认恢复').click()
   await expect(apiRow).toContainText('空闲')
 
@@ -295,14 +295,14 @@ test('create seat, key, runner and revoke key', async ({ page }) => {
   await page.getByRole('button', { name: /^项目与密钥\s*\d+$/ }).click()
   await expect(page).toHaveURL(/keys/)
   await expect(keyRow).toBeVisible()
-  await keyRow.getByRole('button', { name: '吊销', exact: true }).click()
+  await keyRow.getByRole('button', { name: '吊销' }).click()
   const confirmDialog = page.getByRole('alertdialog')
   await expect(confirmDialog.getByRole('heading', { name: '吊销密钥' })).toBeVisible()
   await confirmDialog.getByRole('button', { name: '确认吊销', exact: true }).click()
   await expect(confirmDialog).toBeHidden()
   await expect(keyRow).toContainText('已吊销')
   expect((await clientAccess()).status()).toBe(401)
-  await expect(keyRow.getByRole('button', { name: '吊销', exact: true })).toHaveCount(0)
+  await expect(keyRow.getByRole('button', { name: '吊销' })).toHaveCount(0)
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
   await expect(page.locator('body')).not.toContainText(
@@ -489,7 +489,7 @@ for (const [device, width, height] of [
         // Coverage is only called out when some usage is missing.
         await expect(log.getByText('已上报 0 / 1', { exact: true })).toHaveCount(requestId === apiId ? 0 : 1)
         await checkWidth()
-        const name = device === 'mobile' ? '详情' : `查看请求 ${requestId}`
+        const name = `查看请求 ${requestId}${device === 'mobile' ? ' 详情' : ''}`
         await log.getByRole('button', { name, exact: true }).click()
         await expect(sheet).toBeVisible()
         await expect(sheet).toContainText(requestId)

@@ -43,7 +43,7 @@ for (const width of [390, 1440]) {
     const panel = page.getByRole('form', { name: '调度策略' })
     const open = async (id: string) => {
       await page.getByLabel('搜索工作实例').fill(id)
-      await button(width === 390 ? '详情' : '查看 ' + id).click()
+      await button(`查看 ${id} 详情`).click()
       await expect(panel).toBeVisible()
     }
     await open('runner-1')
@@ -90,8 +90,8 @@ for (const width of [390, 1440]) {
       route.fulfill({ json: { items, summary: { requests: 2 }, total: 2 } }))
     await openConsole(page, width, 'requests')
     const inspect = (i: number) => page.getByRole('button', {
-      name: width === 390 ? '详情' : '查看请求 ' + items[i].id, exact: true,
-    }).nth(width === 390 ? i : 0).click()
+      name: `查看请求 ${items[i].id}${width === 390 ? ' 详情' : ''}`, exact: true,
+    }).click()
     const detail = page.getByRole('dialog')
     await inspect(0)
     await expect(detail).toContainText('加权轮询')

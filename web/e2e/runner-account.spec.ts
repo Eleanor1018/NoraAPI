@@ -46,7 +46,7 @@ for (const width of [1440, 390]) {
     const card = page.getByRole('region', { name: 'Codex 账号' })
     const open = async (index: number) => {
       await search.fill('test-codex-' + index)
-      await button(width === 390 ? '详情' : '查看 test-codex-' + index).click()
+      await button(`查看 test-codex-${index} 详情`).click()
       await expect(card).toBeVisible()
     }
     await open(0)
