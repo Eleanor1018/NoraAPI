@@ -11,10 +11,10 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
-func nativeSubscription(t *testing.T, provider, url string) *Gateway {
+func nativeSubscription(t *testing.T, provider, model, url string) *Gateway {
 	t.Helper()
 	cfg := strings.NewReplacer(`"provider":"codex"`, `"provider":"`+provider+`","auth_mode":"subscription"`,
-		`"connection":"reverse"`, `"connection":"http","url":"`+url+`"`).Replace(reverseConfig)
+		`"model":"model"`, `"model":"`+model+`"`, `"connection":"reverse"`, `"connection":"http","url":"`+url+`"`).Replace(reverseConfig)
 	g, err := Load(strings.NewReader(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestNativeSubscriptionText(t *testing.T) {
 			id := worker.Identity{ID: "home", Provider: provider, Seat: "s", Model: "model", AuthMode: account.Subscription}
 			srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), stub))
 			defer srv.Close()
-			g := nativeSubscription(t, provider, srv.URL)
+			g := nativeSubscription(t, provider, id.Model, srv.URL)
 			h := g.Handler(nil)
 			key := newKey(t, h, "CLIENT", `"models":["model"],"max_concurrency":1`)
 			models := call(h, "GET", "/v1beta/models", "CLIENT", "")
