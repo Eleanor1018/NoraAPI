@@ -117,9 +117,15 @@ func TestAntigravityTextOnlyIngress(t *testing.T) {
 			t.Errorf("%s got %d", path, got)
 		}
 	}
-	if call(h, "POST", "/v1beta/models/model:generateContent", "CLIENT", "{}").Code != 404 ||
-		strings.Contains(call(h, "GET", "/v1beta/models", "CLIENT", "").Body.String(), "models/model") {
-		t.Fatal("Antigravity exposed as a Gemini route")
+	if call(h, "POST", "/v1beta/models/model:generateContent", "CLIENT", "{}").Code != 400 ||
+		!strings.Contains(call(h, "GET", "/v1beta/models", "CLIENT", "").Body.String(), "models/model") {
+		t.Fatal("missing Gemini text route or accepted empty input")
+	}
+	stream := call(h, "POST", "/v1beta/models/model:streamGenerateContent?alt=sse", "CLIENT", `{"contents":[{"parts":[{"text":"hi"}]}]}`)
+	data := stream.Body.String()
+	if stream.Code != 200 || !strings.Contains(data, "UNAVAILABLE") || strings.Contains(data, "functionCall") ||
+		strings.Contains(data, "exec") || strings.Contains(data, "STOP") {
+		t.Fatal("untrusted tool event escaped the native stream", data)
 	}
 	const tools = `{"model":"model","input":"hi","tools":[{"type":"function","name":"exec"}]}`
 	if got := call(h, "POST", "/v1/responses", "CLIENT", tools).Code; got != 400 {

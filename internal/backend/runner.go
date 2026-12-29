@@ -25,9 +25,8 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
-	// Antigravity accepts plain conversations. Never expose an unexpected
-	// CLI tool request to a client that could execute it locally.
-	textOnly := client.Provider == "antigravity"
+	// Only Codex (also the legacy default) supports client-side tools.
+	textOnly := client.Provider != "codex" && client.Provider != ""
 	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
 			if textOnly && len(req.Tools) != 0 {
@@ -51,7 +50,7 @@ func Runner(client worker.Client) Endpoint {
 			})
 		}
 		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
-			return nativeTurn(w, r, body, rec, run)
+			return nativeTurn(w, r, body, rec, run, textOnly)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		result := turn.ErrInvalid
@@ -75,7 +74,7 @@ func Runner(client worker.Client) Endpoint {
 
 // The caller has already authorized the public model and reserved the
 // selected Runner. Neither the request body nor a codec can override it.
-func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record, run turn.Execute) error {
+func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record, run turn.Execute, textOnly bool) error {
 	stream := &bridge.Stream{Writer: w}
 	var req turn.Request
 	var codec bridge.Encoder
@@ -83,10 +82,18 @@ func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *teleme
 	switch rec.Protocol {
 	case Anthropic:
 		var streaming bool
-		req, streaming, err = bridge.DecodeAnthropic(body, rec.Model)
+		decode := bridge.DecodeAnthropic
+		if textOnly {
+			decode = bridge.DecodeAnthropicText
+		}
+		req, streaming, err = decode(body, rec.Model)
 		codec = bridge.NewAnthropic(stream, rec.Model, streaming)
 	case Gemini:
-		req, err = bridge.DecodeGemini(body, rec.Model)
+		decode := bridge.DecodeGemini
+		if textOnly {
+			decode = bridge.DecodeGeminiText
+		}
+		req, err = decode(body, rec.Model)
 		codec = bridge.NewGemini(stream, rec.Model, strings.HasSuffix(r.PathValue("operation"), ":streamGenerateContent"))
 	default:
 		return turn.ErrModel
