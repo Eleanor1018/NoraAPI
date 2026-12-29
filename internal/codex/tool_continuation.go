@@ -14,6 +14,8 @@ import (
 // the client. Only the Runner can use it to answer the pending request.
 type pendingTool struct {
 	scope, thread, turnID string
+	offer                 *toolOffer
+	used                  map[[sha256.Size]byte]bool
 	rpcID                 int64
 	items                 int
 	prefix, call          [sha256.Size]byte
@@ -111,8 +113,8 @@ func exactWrapper(call turn.Call, args json.RawMessage) bool {
 // A single dynamic call must be the only visible item before the client
 // handoff. Unpaired reasoning, visible text or compaction makes it ambiguous.
 type toolOffer struct {
-	turn, id, alias string
-	args            [sha256.Size]byte
+	turn, alias string
+	id, args    [sha256.Size]byte
 }
 
 func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, representable bool) bool {
@@ -126,7 +128,7 @@ func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, re
 		r.block("tool_missing")
 	case o.turn != turnID || o.alias != alias:
 		r.block("tool_identity")
-	case o.id != id:
+	case o.id != sha256.Sum256([]byte(id)):
 		r.block("tool_id")
 	case o.args != sha256.Sum256(args):
 		r.block("tool_args")
@@ -134,14 +136,42 @@ func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, re
 	return r.blocked == ""
 }
 
+type inputText struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// A new handoff or checkpoint requires confirmation of the preceding RPC.
+// Match the CLI's typed echo only for this request, never store its text.
+type toolReturn struct {
+	offer *toolOffer
+	parts []inputText
+}
+
+func (t *toolReturn) matches(id, tool string, args, content json.RawMessage) bool {
+	o := t.offer
+	if o == nil || o.id != sha256.Sum256([]byte(id)) || o.alias != tool || o.args != sha256.Sum256(args) {
+		return false
+	}
+	var items []struct {
+		Type string
+		Text *string
+	}
+	if !toolItem(content, &items) || len(items) != len(t.parts) || len(items) == 0 {
+		return false
+	}
+	for i, v := range items {
+		if v.Type != "inputText" || v.Text == nil || *v.Text != t.parts[i].Text {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *rpc) resumeTool(output []string, c *catalog, emit turn.Emit) error {
 	p := s.pending
 	// No turn/start, no history injection and no command execution. The
 	// current authorized HTTP request owns the remainder of the CLI turn.
-	type inputText struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
 	parts := make([]inputText, len(output))
 	for i, text := range output {
 		parts[i] = inputText{Type: "inputText", Text: text}

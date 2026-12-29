@@ -80,6 +80,8 @@ type turnReceipt struct {
 	seen, messageStarted bool
 	blocked              string
 	offer                *toolOffer
+	returning            *toolReturn
+	used                 map[[sha256.Size]byte]bool
 }
 
 // Keep only the first reason. Never store event payloads or vendor strings.
@@ -94,12 +96,23 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		ThreadID, TurnID string
 		Item             struct {
 			Type, Phase, Text, Tool, ID, Status, Namespace string
-			Arguments                                      json.RawMessage
+			Arguments, ContentItems                        json.RawMessage
+			Success                                        bool
 		}
 	}
 	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread ||
 		(r.turnID != "" && r.turnID != item.TurnID) || r.offer != nil {
 		r.block("unknown")
+		return
+	}
+	if t := r.returning; t != nil {
+		x := item.Item
+		if !completed || x.Type != "dynamicToolCall" || x.Status != "completed" || !x.Success || x.Namespace != "" ||
+			!t.matches(x.ID, x.Tool, x.Arguments, x.ContentItems) {
+			r.block("tool_identity")
+			return
+		}
+		r.returning = nil
 		return
 	}
 	if item.Item.Type == "reasoning" {
@@ -111,7 +124,7 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		return
 	}
 	if !r.messageStarted && item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
-		r.offer = &toolOffer{turn: item.TurnID, id: item.Item.ID, alias: item.Item.Tool, args: sha256.Sum256(item.Item.Arguments)}
+		r.offer = &toolOffer{turn: item.TurnID, id: sha256.Sum256([]byte(item.Item.ID)), alias: item.Item.Tool, args: sha256.Sum256(item.Item.Arguments)}
 		return
 	}
 	switch item.Item.Type {
@@ -158,7 +171,7 @@ func (r *turnReceipt) reasoningDelta(thread string, raw json.RawMessage) {
 }
 
 func (r *turnReceipt) valid() bool {
-	return r.offer == nil && r.reasoningID == "" && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
+	return r.returning == nil && r.offer == nil && r.reasoningID == "" && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
 }
 
 func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
