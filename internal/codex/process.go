@@ -15,11 +15,12 @@ import (
 // One process per Runner, never a global cache. Requests and account probes
 // already serialize through account.Monitor. Keep that invariant here too.
 type processSlot struct {
-	leased atomic.Bool
-	mu     sync.Mutex
-	proc   *process
-	idle   *time.Timer
-	closed bool
+	leased    atomic.Bool
+	mu        sync.Mutex
+	proc      *process
+	idle      *time.Timer
+	idleUntil time.Time
+	closed    bool
 }
 
 type process struct {
@@ -78,6 +79,7 @@ func (s *processSlot) expire() {
 	if s.proc.pending != nil {
 		limit = toolIdleLimit
 	}
+	s.idleUntil = time.Now().Add(limit)
 	timer = time.AfterFunc(limit, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -113,9 +115,15 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// Timer delivery may lag. Never let a late borrower, including an exact
+	// tool reply, resurrect an expired process. Probes keep the old deadline.
 	if slot.idle != nil {
-		slot.idle.Stop()
-		slot.idle = nil
+		if !time.Now().Before(slot.idleUntil) {
+			slot.discard()
+		} else if req != nil {
+			slot.idle.Stop()
+			slot.idle = nil
+		}
 	}
 	// An unanswered tool owns the CLI until one exact continuation.
 	// A probe or different request starts fresh before any RPC is sent.
@@ -167,7 +175,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		}
 		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || exhausted {
 			slot.discard()
-		} else {
+		} else if slot.idle == nil {
 			slot.expire()
 		}
 	}()
