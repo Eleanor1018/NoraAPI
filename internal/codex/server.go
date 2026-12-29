@@ -327,7 +327,7 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			if err != nil {
 				return err
 			}
-			if s.receipt != nil && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments, p.Namespace == "" && !event.Call.Custom) {
+			if s.receipt != nil && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments, p.Namespace == "" && exactWrapper(*event.Call, p.Arguments)) {
 				var id *int64
 				if json.Unmarshal(m.ID, &id) == nil && id != nil && *id >= 0 {
 					s.pending = &pendingTool{rpcID: *id, thread: thread, turnID: p.TurnID, call: toolDigest(*event.Call)}

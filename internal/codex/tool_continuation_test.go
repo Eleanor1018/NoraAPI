@@ -190,3 +190,56 @@ func TestToolOutputBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestNamespacedCustomToolContinuation(t *testing.T) {
+	q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64), Tools: []json.RawMessage{json.RawMessage(`{"type":"namespace","name":"functions","tools":[{"type":"custom","name":"exec"}]}`)}, Input: []json.RawMessage{turn.TextMessage("user", "check")}}
+	c, _, err := prepare(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first = `{"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"id":"c","type":"dynamicToolCall","tool":"nora_0","status":"inProgress","arguments":{"input":"sample"}}}}
+{"id":27,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","callId":"c","tool":"nora_0","arguments":{"input":"sample"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}
+`
+	var wire strings.Builder
+	s := newRPC(&wire, strings.NewReader(first))
+	s.receipt = &turnReceipt{visible: sha256.New()}
+	if err := s.stream("t", "u", c, func(e turn.Event) error {
+		if e.Call == nil || !e.Call.Custom || e.Call.Namespace != "functions" || e.Call.Arguments != "sample" {
+			t.Fatal("lost client tool")
+		}
+		if exactWrapper(*e.Call, json.RawMessage(`{"input":"sample","extra":true}`)) {
+			t.Fatal("lossy wrapper")
+		}
+		return nil
+	}); err != nil || s.pending == nil {
+		t.Fatal("no pending handoff", err)
+	}
+	p := s.pending
+	p.items, p.prefix, p.scope = 1, fingerprint(q, c, q.Input), q.Scope
+	const call = `{"call_id":"c","type":"custom_tool_call","id":"a","namespace":"functions","name":"exec","input":"sample","status":"completed","internal_chat_message_metadata_passthrough":null}`
+	const result = `{"call_id":"c","type":"custom_tool_call_output","id":"b","output":[{"type":"input_text","text":"one"},{"type":"input_text","text":"two"}]}`
+	q.Input = append(q.Input, json.RawMessage(call), json.RawMessage(result))
+	out, ok := p.matches(q, c)
+	if !ok {
+		t.Fatal("real client shape not recognized")
+	}
+	for _, change := range [][3]string{
+		{"call", "sample", "edited"}, {"call", "functions", "other"}, {"call", "completed", "incomplete"},
+		{"call", `"input"`, `"arguments":"","input"`}, {"call", `"input":"sample"`, `"input":null`},
+		{"result", "custom_tool_call_output", "function_call_output"}, {"result", `"c"`, `"d"`}, {"result", "input_text", "input_image"},
+	} {
+		q.Input[1], q.Input[2] = json.RawMessage(call), json.RawMessage(result)
+		idx := 1
+		if change[0] == "result" {
+			idx = 2
+		}
+		q.Input[idx] = json.RawMessage(strings.Replace(string(q.Input[idx]), change[1], change[2], 1))
+		if _, ok := p.matches(q, c); ok {
+			t.Fatalf("accepted altered %v", change)
+		}
+	}
+	if err := s.resumeTool(out, c, nil); err != nil || s.pending != nil || !strings.Contains(wire.String(), `"contentItems":[{"type":"inputText","text":"one"},{"type":"inputText","text":"two"}]`) || !strings.Contains(wire.String(), `"id":27`) || strings.Count(wire.String(), "\n") != 1 {
+		t.Fatal("bad CLI response", err)
+	}
+}

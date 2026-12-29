@@ -32,9 +32,10 @@ func (p *pendingTool) matches(req turn.Request, c *catalog) ([]string, bool) {
 	// Only a completed function plus one plain text result is lossless here.
 	// CLI transport IDs and timestamps are regenerated at the client.
 	var call struct {
-		Type, Name, Namespace, Arguments, ID, Status string
-		CallID                                       string          `json:"call_id"`
-		Metadata                                     json.RawMessage `json:"internal_chat_message_metadata_passthrough"`
+		Type, Name, Namespace, ID, Status string
+		Arguments, Input                  json.RawMessage
+		CallID                            string          `json:"call_id"`
+		Metadata                          json.RawMessage `json:"internal_chat_message_metadata_passthrough"`
 	}
 	var result struct {
 		Type, ID, Status string
@@ -42,10 +43,23 @@ func (p *pendingTool) matches(req turn.Request, c *catalog) ([]string, bool) {
 		Output           json.RawMessage
 		Metadata         json.RawMessage `json:"internal_chat_message_metadata_passthrough"`
 	}
-	if !toolItem(req.Input[p.items], &call) || call.Type != "function_call" || (call.Status != "" && call.Status != "completed") ||
-		p.call != toolDigest(turn.Call{ID: call.CallID, Namespace: call.Namespace, Name: call.Name, Arguments: call.Arguments}) ||
-		!toolItem(req.Input[p.items+1], &result) || result.Type != "function_call_output" || (result.Status != "" && result.Status != "completed") ||
-		result.CallID != call.CallID || result.Output == nil {
+	if !toolItem(req.Input[p.items], &call) || (call.Status != "" && call.Status != "completed") ||
+		!toolItem(req.Input[p.items+1], &result) || result.Type != call.Type+"_output" ||
+		(result.Status != "" && result.Status != "completed") || result.CallID != call.CallID {
+		return nil, false
+	}
+	// Bind kind, original namespace, and exact client-facing input. The
+	// internal dynamic tool alias and wrapper must never be echoed here.
+	candidate := turn.Call{ID: call.CallID, Namespace: call.Namespace, Name: call.Name}
+	var input json.RawMessage
+	switch {
+	case call.Type == "function_call" && call.Input == nil:
+		input = call.Arguments
+	case call.Type == "custom_tool_call" && call.Arguments == nil:
+		input = call.Input
+		candidate.Custom = true
+	}
+	if len(input) == 0 || input[0] != '"' || json.Unmarshal(input, &candidate.Arguments) != nil || toolDigest(candidate) != p.call {
 		return nil, false
 	}
 	return toolTexts(result.Output)
@@ -84,17 +98,27 @@ func toolItem(raw json.RawMessage, item any) bool {
 	return d.Decode(item) == nil
 }
 
-// A single dynamic call must be the only item observed before the client
+// Custom calls are exposed to the CLI as a standalone function with
+// one input field. Any other field would be lost at the client boundary.
+func exactWrapper(call turn.Call, args json.RawMessage) bool {
+	if !call.Custom {
+		return true
+	}
+	var wrapper struct{ Input *string }
+	return toolItem(args, &wrapper) && wrapper.Input != nil && *wrapper.Input == call.Arguments
+}
+
+// A single dynamic call must be the only visible item before the client
 // handoff. Unpaired reasoning, visible text or compaction makes it ambiguous.
 type toolOffer struct {
 	turn, id, alias string
 	args            [sha256.Size]byte
 }
 
-func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, standard bool) bool {
+func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, representable bool) bool {
 	o := r.offer
 	switch {
-	case !standard:
+	case !representable:
 		r.block("tool_kind")
 	case r.seen || r.messageStarted || r.reasoningID != "" || [sha256.Size]byte(r.visible.Sum(nil)) != sha256.Sum256(nil):
 		r.block("intermediate")
