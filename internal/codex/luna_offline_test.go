@@ -19,9 +19,8 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-// Verify the real app-server treats both names as unanswered remote calls.
-// A built-in handler, an extra upstream request, or a silent fallback fails.
-func TestOfflineLunaDynamicTools(t *testing.T) {
+func offlineLunaRunner(t *testing.T, handler http.Handler) Runner {
+	t.Helper()
 	if runtime.GOOS != "darwin" || os.Getenv("NORA_OFFLINE_TEST") != "1" {
 		t.Skip("opt in with NORA_OFFLINE_TEST=1 on macOS")
 	}
@@ -42,13 +41,27 @@ func TestOfflineLunaDynamicTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	upstream := httptest.NewServer(handler)
+	t.Cleanup(upstream.Close)
+	runner := Runner{Binary: bin, offlineArgs: []string{
+		"-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Offline"`, "-c", `model_providers.fixture.env_key="OPENAI_API_KEY"`,
+		"-c", `model_providers.fixture.wire_api="responses"`, "-c", `model_providers.fixture.base_url="` + upstream.URL + `/v1"`,
+	}}.WithReuse()
+	t.Cleanup(runner.Close)
+	return runner
+}
+
+// Verify the real app-server treats both names as unanswered remote calls.
+// A built-in handler, an extra upstream request, or a silent fallback fails.
+func TestOfflineLunaDynamicTools(t *testing.T) {
+
 	for _, tc := range []struct{ name, args, want string }{
 		{"exec", `{"input":"sample"}`, "sample"},
 		{"wait", `{"id":"local"}`, `{"id":"local"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			runner := offlineLunaRunner(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var q struct {
 					Input []struct {
 						Type  string
@@ -84,12 +97,6 @@ func TestOfflineLunaDynamicTools(t *testing.T) {
 					fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], b)
 				}
 			}))
-			defer upstream.Close()
-			runner := Runner{Binary: bin, offlineArgs: []string{
-				"-c", `model_provider="fixture"`, "-c", `model_providers.fixture.name="Offline"`, "-c", `model_providers.fixture.env_key="OPENAI_API_KEY"`,
-				"-c", `model_providers.fixture.wire_api="responses"`, "-c", `model_providers.fixture.base_url="` + upstream.URL + `/v1"`,
-			}}.WithReuse()
-			defer runner.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			q := turn.Request{Model: "gpt-5.6-luna", Scope: strings.Repeat("f", 64), Input: []json.RawMessage{
