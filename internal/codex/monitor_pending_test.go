@@ -70,7 +70,7 @@ func (w *refreshWrites) Write(b []byte) (int, error) {
 }
 
 // Start a periodic check one second after a foreground turn. A client
-// arriving half a second later should not have to destroy the warm CLI.
+// arriving just over two seconds after the turn should not have to destroy the warm CLI.
 func TestPeriodicProbeDoesNotConsumeRecentTurn(t *testing.T) {
 	for _, preempt := range []bool{true, false} {
 		name := "quiet"
@@ -100,7 +100,7 @@ func TestPeriodicProbeDoesNotConsumeRecentTurn(t *testing.T) {
 					t.Fatal(err)
 				}
 				initial, deadline := wire.n.Load(), r.slot.idleUntil
-				time.Sleep(1500 * time.Millisecond)
+				time.Sleep(2100 * time.Millisecond)
 				synctest.Wait()
 				if preempt {
 					// An inadmissible model cancels the check without issuing a new RPC.
@@ -114,7 +114,7 @@ func TestPeriodicProbeDoesNotConsumeRecentTurn(t *testing.T) {
 					if wire.n.Load() != initial {
 						t.Fatal("probe began before the quiet interval")
 					}
-					time.Sleep(500 * time.Millisecond)
+					time.Sleep(900 * time.Millisecond)
 					synctest.Wait()
 					if wire.n.Load() == initial {
 						t.Fatal("idle probe never ran")

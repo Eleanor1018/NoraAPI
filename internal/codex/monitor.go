@@ -18,7 +18,7 @@ func (r Runner) BeforeRefresh(ctx context.Context) error {
 	if r.slot == nil {
 		return nil
 	}
-	const quiet = 2 * time.Second
+	const quiet = 3 * time.Second
 	r.slot.mu.Lock()
 	p := r.slot.proc
 	var delay time.Duration
