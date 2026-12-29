@@ -1,6 +1,6 @@
 # 网关与调度平台核心能力
 
-2026-12-25 · 核对基线 [f5a715d](https://github.com/Eleanor1018/NoraAPI/tree/f5a715d) · [架构约束](architecture.md)
+2026-12-29 更新 · 初始基线 [f5a715d](https://github.com/Eleanor1018/NoraAPI/tree/f5a715d) · [架构约束](architecture.md)
 
 ## 交付目标
 
@@ -12,15 +12,15 @@
 
 ## 实施顺序
 
-Codex 已通过[单设备实测](#codex-单设备验收)。下一步验证续聊、取消、跨设备隔离和登录恢复，再分别验收 Claude 和 Gemini。下表按产品交付顺序排列，架构文档中的 P0 至 P3 是技术阶段。
+Codex 已通过[单设备实测](#codex-单设备验收)。[Antigravity 本机测试](antigravity.md)已记录。多项目、同名会话、取消和撤权已做离线回归，物理设备和真实账号须分别验收。下表按产品交付顺序排列，架构文档中的 P0 至 P3 是技术阶段。
 
 | 顺序 | 范围 | 已有能力 | 下一步及验收条件 |
 | --- | --- | --- | --- |
-| 1 | 账号与订阅 | 三家均有订阅 Runner、身份检查、异常停派和管理台。Codex Free 已实测登录、文本和本机工具往返 | 完成 [P0.6](#第一项的交付顺序)。分别核实登录、对话、失效、恢复及实际用量归属，确认没有转向按量 API |
+| 1 | 账号与订阅 | Codex、Claude、Gemini 和 Antigravity 均有身份检查、异常停派和[多模型订阅](runner-models.md)。Codex Free 已实测登录、文本和本机工具往返 | 完成 [P0.6](#第一项的交付顺序)。分别核实登录、对话、失效、恢复及实际用量归属，确认没有转向按量 API |
 | 2 | 渠道与模型 | [渠道](control-plane.md#渠道与模型)可配置多个公开模型及映射，共享容量、凭据和速率限制。支持试调用、启用、换密、修改和下线 | 在实际部署验证换密、排空和长流。真实上游试调用单独授权 |
 | 3 | 项目与接入 | [项目与密钥](control-plane.md#项目与密钥)支持项目暂停、有效期、公开模型白名单、并发、RPM 和无密钥的接入模板。入队和派发时复核 | 使用两个真实客户端验证不同项目同名会话、续聊和吊销隔离 |
-| 4 | 资源调度 | [调度器](../internal/scheduler/pool.go)按健康、容量、限速和亲和选实例。项目隔离会话，渠道共享额度，排队有上限 | 拆分线程串行与缓存亲和，补优先级、同层权重、公平排队与选路原因 |
-| 5 | 客户端覆盖 | Codex Runner 已接入 Codex、Antigravity CLI 和 Claude Code。Claude、Gemini、Antigravity 订阅的[原生文本与 DeepSeek 直连工具往返](native-protocols.md)已通过离线回环 | 验证 Codex 多工具、长上下文和 Responses WebSocket。分别实测各厂商客户端默认配置、订阅文本和本机工具边界 |
+| 4 | 资源调度 | [调度策略](control-plane.md#实例调度)已支持线程串行、会话亲和、额度保留线、优先级、负载、权重、项目轮转与选路原因 | 用多项目混合负载核对排队 P95、转派率和厂商缓存读取量 |
+| 5 | 客户端覆盖 | Codex Runner 已接入 Codex、Antigravity CLI 和 Claude Code。Claude、Gemini、Antigravity 订阅的[原生文本与 DeepSeek 直连工具往返](native-protocols.md)已通过离线回环 | [Responses WebSocket](responses-websocket.md) 和 [Codex 工具回传](luna-cache.md)已通过离线工具往返，待验收边缘代理、真实缓存、长上下文和多工具。分别实测各厂商客户端默认配置、订阅文本和本机工具边界 |
 | 6 | 运营与扩展 | 单管理员、单活网关，支持 SQLite 或 PostgreSQL。看板与日志共用时间筛选，[历史记录](control-plane.md#使用日志)默认保留最近 4096 条 | 多人开放前补角色、管理操作审计和告警。按需加入长期统计、预算和自动部署。多活前须实现共享租约、额度协调并完成故障演练 |
 
 ### 渠道回归验收

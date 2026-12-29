@@ -82,7 +82,7 @@ flowchart LR
 
 | 边界 | 当前实现 |
 | --- | --- |
-| 客户端 | `GET /v1/models`、`POST /v1/responses`、`POST /v1/chat/completions`、Anthropic Messages、Gemini generateContent，JSON 或 SSE。Codex 尝试 WebSocket 时返回 426，引导回退到 HTTP |
+| 客户端 | `GET /v1/models`、`POST /v1/responses`、`POST /v1/chat/completions`、Anthropic Messages、Gemini generateContent，JSON 或 SSE。[Responses WebSocket](docs/responses-websocket.md) 按轮调度，未升级的普通 GET 返回 426 |
 | 路由 | 按平台 Key 所属席位、模型和协议授权。禁止同一公开模型混用 CLI 与付费 API，不自动切换或重放 |
 | 调度 | 共享席位并发上限，CLI 单实例单并发，API 多并发、令牌桶限速与独立冷却。有界排队，健康探测、排空和会话亲和 |
 | 会话 | 同一席位、模型和线程串行，缺少会话标识时独立调度。每次携带完整历史，网关不持久化聊天正文。可选 [Codex 进程和线程复用](docs/luna-cache.md) |
@@ -92,7 +92,9 @@ flowchart LR
 
 **持久化**　用 `-config deploy/control.json -db /path/to/nora.db` 启动，或改用 `NORA_DATABASE_URL` 连接 PostgreSQL。两者均需独立、固定的 `NORA_MASTER_KEY`。管理配置加密保存，平台 Key 只留摘要。未指定数据库时使用内存，重启丢失管理端变更。只运行一个活跃网关。
 
-**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，Antigravity Runner 使用 [Google 订阅](docs/antigravity.md)。三者均支持 Responses 纯文本。订阅模式还开放[原生文本入口](docs/native-protocols.md)，Claude 对应 Messages，Gemini 和 Antigravity 对应 generateContent。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
+**调度与订阅**　工作实例可以配置[优先级、权重和订阅额度保留线](docs/control-plane.md#实例调度)。使用日志显示选路和转派原因。一个专用登录可以[授权多个模型](docs/runner-models.md)，共用同一个 Runner 的容量。
+
+**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，Antigravity Runner 使用 [Google 订阅](docs/antigravity.md)。三者均支持 Responses 纯文本。订阅模式还开放[原生文本入口](docs/native-protocols.md)，Claude 对应 Messages，Gemini 和 Antigravity 对应 generateContent。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
 
 ## 验证
 

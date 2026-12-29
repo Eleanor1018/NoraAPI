@@ -198,7 +198,7 @@ curl -fsSN http://127.0.0.1:8080/v1/responses \
 
 在「工作实例 → 添加后端」选择 Runner、`claude` 或 `gemini` 和「API Key」。设置 `NORA_AUTH_MODE=api_key`，按提供方注入 `ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`，不要设置 `NORA_CLI_HOME`。同时设置 `NORA_WORKER_KEY`、`NORA_WORKER_ID`、`NORA_SEAT` 和 `NORA_MODEL`，沿用对应的启动命令并跳过登录。`-verify` 仅检查 CLI 和密钥格式。旧版 Claude、Gemini 注册默认为此方式。变更计费方式需另建公开路由。
 
-Claude 和 Gemini 两类 Runner 通过 `/v1/responses` 接收文本对话，每次使用临时工作目录，禁用远端工具。当前不支持发送工具、图片或推理强度。完整原生工具调用请选用本节开头的直连 API。
+CLI 使用 API Key 时通过 `/v1/responses` 接收文本对话。使用[独立订阅](../docs/runner-models.md)时，Claude 另可接收 Messages，Gemini 和 Antigravity 另可接收 generateContent。详见[原生文本入口](../docs/native-protocols.md)。这些路径使用临时工作目录，禁用远端工具。当前不支持发送工具、图片或推理强度。完整原生工具调用请选用本节开头的直连 API。
 
 ## 仅使用 API
 
