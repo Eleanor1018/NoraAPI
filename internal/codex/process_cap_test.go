@@ -1,11 +1,16 @@
 package codex
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -84,6 +89,55 @@ func testLastNewThread(t *testing.T, threads, uses int) {
 			want := tc == "exact" || tc == "pending" || tc == "limit"
 			if accepted != want || !closed || (want && err != nil) || (!want && err != turn.ErrUnavailable) {
 				t.Fatalf("accepted=%v, closed=%v, err=%v", accepted, closed, err)
+			}
+		})
+	}
+}
+
+// Exercise the full runner with one synthetic CLI thread. Starting another
+// thread or replaying a turn would consume a mismatched RPC response.
+func TestLongConversationLifetime(t *testing.T) {
+	for name, last := range map[string]int{"cancel": 33, "hard_limit": 128} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", "")
+			var responses bytes.Buffer
+			responses.WriteString(`{"id":1,"result":{}}
+{"id":2,"result":{"model":"m","thread":{"id":"t"}}}
+`)
+			for i := 1; i <= last; i++ {
+				fmt.Fprintf(&responses, `{"id":%d,"result":{}}
+{"id":%d,"result":{"turn":{"id":"u%d"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"t","turnId":"u%[3]d","delta":"yes"}}
+{"method":"item/completed","params":{"threadId":"t","turnId":"u%[3]d","item":{"type":"agentMessage","text":"yes"}}}
+{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u%[3]d","status":"completed"}}}
+`, 2*i+1, 2*i+2, i)
+			}
+			r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+			defer r.Close()
+			r.slot.proc = &process{rpc: newRPC(io.Discard, &responses), cancel: func() {}, close: func() {}}
+			q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64)}
+			for i := 1; i <= last; i++ {
+				q.Input = append(q.Input, turn.TextMessage("user", fmt.Sprint(i)))
+				ctx, cancel := context.WithCancel(t.Context())
+				path := new(telemetry.RunnerPath)
+				var want error
+				if i == last && name == "cancel" {
+					want = context.Canceled
+				}
+				err := r.Run(turn.WithPath(ctx, path), q, func(turn.Event) error {
+					if want != nil {
+						cancel()
+					}
+					return want
+				})
+				cancel()
+				if err != want || (i > 1 && path.Mode != "continue") || (r.slot.proc == nil) != (i == last) {
+					t.Fatalf("lease %d: mode=%s retired=%v err=%v", i, path.Mode, r.slot.proc == nil, err)
+				}
+				if i == last && name == "hard_limit" && path.Decision != "process_limit" {
+					t.Fatalf("last decision=%s", path.Decision)
+				}
+				q.Input = append(q.Input, turn.TextMessage("assistant", "yes"))
 			}
 		})
 	}
