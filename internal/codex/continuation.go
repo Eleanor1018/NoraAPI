@@ -3,11 +3,20 @@ package codex
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"hash"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
+
+func validScope(scope string) bool {
+	if len(scope) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(scope)
+	return err == nil
+}
 
 // A checkpoint stores no prompt or reply. The CLI owns the ephemeral thread.
 // A caller can only append one user turn to an exact, acknowledged transcript.

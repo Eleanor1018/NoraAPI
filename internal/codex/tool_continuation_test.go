@@ -24,6 +24,13 @@ func TestPendingToolRequiresExactAppend(t *testing.T) {
 	if text, ok := p.matches(q, c); !ok || text != "data" {
 		t.Fatal("failed to continue the outstanding call")
 	}
+	for _, scope := range []string{"", "a", strings.Repeat("z", 64)} {
+		other, forged := q, p
+		other.Scope, forged.scope = scope, scope
+		if _, ok := forged.matches(other, c); ok {
+			t.Fatal("malformed scope")
+		}
+	}
 	for name, mutate := range map[string]func(*turn.Request){
 		"scope":        func(r *turn.Request) { r.Scope = strings.Repeat("b", 64) },
 		"unscoped":     func(r *turn.Request) { r.Scope = "" },
@@ -143,5 +150,28 @@ func TestPendingToolLease(t *testing.T) {
 				t.Fatalf("unexpected RPCs %s", wire)
 			}
 		})
+	}
+}
+
+func TestOtherBorrowerRetiresPendingTool(t *testing.T) {
+	// Disable process launch. A fresh start fails before touching a profile.
+	t.Setenv("CODEX_HOME", "")
+	for _, probe := range []bool{false, true} {
+		var output strings.Builder
+		s := newRPC(&output, strings.NewReader(""))
+		s.pending = &pendingTool{scope: strings.Repeat("a", 64)}
+		closed := false
+		r := Runner{}.WithReuse()
+		r.slot.proc = &process{rpc: s, uses: 1, cancel: func() {}, close: func() { closed = true }}
+		var err error
+		if probe {
+			err = r.withServer(t.Context(), func(*rpc) error { t.Fatal("old process borrowed"); return nil })
+		} else {
+			q := turn.Request{Scope: strings.Repeat("b", 64), Model: "m", Input: []json.RawMessage{turn.TextMessage("user", "test")}}
+			err = r.Run(t.Context(), q, func(turn.Event) error { t.Fatal("unexpected event"); return nil })
+		}
+		if err != turn.ErrUnavailable || !closed || r.slot.proc != nil || output.Len() != 0 {
+			t.Fatalf("probe=%v err=%v closed=%v unexpected RPC=%q", probe, err, closed, output.String())
+		}
 	}
 }

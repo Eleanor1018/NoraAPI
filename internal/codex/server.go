@@ -73,7 +73,7 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		if s.pending != nil {
 			return s.resumeTool(output, c, emit)
 		}
-		if r.slot != nil && len(req.Scope) == 64 {
+		if r.slot != nil && validScope(req.Scope) {
 			return s.continueTurn(req, c, history, emit)
 		}
 		return s.runTurn(req, c, history, emit)

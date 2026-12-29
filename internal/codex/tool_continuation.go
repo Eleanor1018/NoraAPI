@@ -25,7 +25,7 @@ func toolDigest(call turn.Call) [sha256.Size]byte {
 }
 
 func (p *pendingTool) matches(req turn.Request, c *catalog) (string, bool) {
-	if req.Scope == "" || p.scope != req.Scope || len(req.Input) != p.items+2 ||
+	if !validScope(req.Scope) || p.scope != req.Scope || len(req.Input) != p.items+2 ||
 		fingerprint(req, c, req.Input[:p.items]) != p.prefix {
 		return "", false
 	}

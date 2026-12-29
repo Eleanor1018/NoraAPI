@@ -152,6 +152,10 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			return errMismatch
 		}
 	}
+	// Account verification can outlive a disconnected client.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p.uses++
 	err := fn(p.rpc, output)
 	keep = err == nil
