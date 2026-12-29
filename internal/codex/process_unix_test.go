@@ -187,3 +187,29 @@ func TestStartupIncludesIdleCleanup(t *testing.T) {
 		t.Fatalf("cleanup missing from startup: %+v err=%v", path, err)
 	}
 }
+
+func TestScheduledProbeRotatesBlankProcessBeforeRetirement(t *testing.T) {
+	r := probeFixture(t, listedFixture).WithReuse()
+	defer r.Close()
+	probe := func() *process {
+		t.Helper()
+		a, err := r.Probe(t.Context(), "test", nil)
+		if err != nil || a.Login != account.Verified || a.Listed == nil || !*a.Listed {
+			t.Fatalf("probe: %+v, %v", a, err)
+		}
+		r.slot.mu.Lock()
+		defer r.slot.mu.Unlock()
+		p := r.slot.proc
+		if p == nil || !p.warmIdle() {
+			t.Fatal("no verified blank CLI after probe")
+		}
+		return p
+	}
+	old := probe()
+	r.slot.mu.Lock()
+	old.uses = rotateAfter - 1
+	r.slot.mu.Unlock()
+	if p := probe(); p == old || p.uses != 1 {
+		t.Fatalf("expected one check on a fresh CLI, same=%v uses=%d", p == old, p.uses)
+	}
+}

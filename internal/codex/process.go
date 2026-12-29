@@ -141,6 +141,11 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			slot.idle = nil
 		}
 	}
+	// The last probe on a blank process would otherwise retire it on
+	// return. Use that scheduled check to verify its replacement instead.
+	if p := slot.proc; req == nil && p != nil && p.warmIdle() && p.uses >= rotateAfter-1 {
+		slot.discard()
+	}
 	// An unanswered tool owns the CLI until one exact continuation.
 	// A probe or different request starts fresh before any RPC is sent.
 	path := turn.Path(ctx)
