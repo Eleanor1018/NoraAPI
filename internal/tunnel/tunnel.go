@@ -21,13 +21,29 @@ import (
 // Link binds exactly one preauthorized Runner to a reverse transport.
 type Link struct {
 	lock sync.Mutex
-	conn atomic.Pointer[http2.ClientConn]
+	conn atomic.Pointer[connection]
+}
+
+// Publish the negotiated capability with its connection, never across reconnects.
+type connection struct {
+	*http2.ClientConn
+	gzipTurns bool
 }
 
 func (l *Link) RoundTrip(r *http.Request) (*http.Response, error) {
 	cc := l.conn.Load()
 	if cc == nil {
+		if r.Body != nil {
+			r.Body.Close()
+		}
 		return nil, errors.New("runner disconnected")
+	}
+	if cc.gzipTurns {
+		var err error
+		r, err = encodeTurn(r)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return cc.RoundTrip(r)
 }
@@ -40,7 +56,7 @@ func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context
 		return
 	}
 	defer l.lock.Unlock()
-	ws, err := websocket.Accept(w, r, nil)
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{gzipProtocol}})
 	if err != nil {
 		return
 	}
@@ -64,7 +80,7 @@ func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context
 	if !probe(ctx, cc) {
 		return
 	}
-	l.conn.Store(cc)
+	l.conn.Store(&connection{ClientConn: cc, gzipTurns: ws.Subprotocol() == gzipProtocol})
 	observe(true)
 	defer func() {
 		l.conn.Store(nil)
@@ -134,7 +150,8 @@ func serve(ctx context.Context, endpoint, secret string, handler http.Handler) {
 	dial, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ws, _, err := websocket.Dial(dial, endpoint, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + secret}},
+		Subprotocols: []string{gzipProtocol},
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + secret}},
 		HTTPClient: &http.Client{
 			Transport:     &http.Transport{},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -149,6 +166,7 @@ func serve(ctx context.Context, endpoint, secret string, handler http.Handler) {
 	// ServeConn can return before its handlers. Drain the previous generation
 	// before reconnecting so a new connection cannot race CLI teardown.
 	generation, stop := context.WithCancel(ctx)
+	handler = decodeTurns(handler, secret, ws.Subprotocol() == gzipProtocol)
 	var active sync.RWMutex
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		active.RLock()

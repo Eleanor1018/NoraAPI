@@ -3,8 +3,10 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,10 +15,16 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
-type echo struct{ stopped chan struct{} }
+type echo struct {
+	stopped chan struct{}
+	want    string
+}
 
-func (e echo) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
+func (e echo) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
 	defer close(e.stopped)
+	if req.Instructions != e.want {
+		return turn.ErrInvalid
+	}
 	if err := emit(turn.Event{Delta: "first"}); err != nil {
 		return err
 	}
@@ -24,7 +32,16 @@ func (e echo) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
 	return ctx.Err()
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestReverseStream(t *testing.T) {
+	t.Run("negotiated", func(t *testing.T) { checkReverseStream(t, true) })
+	t.Run("legacy", func(t *testing.T) { checkReverseStream(t, false) })
+}
+
+func checkReverseStream(t *testing.T, negotiated bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	link := new(Link)
@@ -35,6 +52,11 @@ func TestReverseStream(t *testing.T) {
 		if r.URL.Path != "/internal/runners/host/connect" || r.Header.Get("Authorization") != "Bearer key" {
 			w.WriteHeader(401)
 			return
+		}
+		if !negotiated {
+			// The gateway sees an old runner's offer and the runner sees
+			// an old gateway's response (no selected subprotocol).
+			r.Header.Del("Sec-WebSocket-Protocol")
 		}
 		link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
 			pinned := c
@@ -52,7 +74,12 @@ func TestReverseStream(t *testing.T) {
 	defer server.Close()
 	stopped := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- Connect(ctx, server.URL, id.ID, c.Secret, worker.Handler(id, c.Secret, echo{stopped})) }()
+	var prefix strings.Builder
+	for i := range 480 {
+		fmt.Fprintf(&prefix, "sample %03d: shared data %03d\n", i, i%37)
+	}
+	runner := echo{stopped, prefix.String()}
+	go func() { done <- Connect(ctx, server.URL, id.ID, c.Secret, worker.Handler(id, c.Secret, runner)) }()
 	select {
 	case <-ready:
 	case <-ctx.Done():
@@ -62,8 +89,27 @@ func TestReverseStream(t *testing.T) {
 	}
 	call, stop := context.WithCancel(ctx)
 	defer stop()
+	client := c
+	client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.GetBody == nil {
+			t.Fatal("worker.Client did not supply a buffered turn")
+		}
+		resp, err := link.RoundTrip(r)
+		if err == nil {
+			wire := resp.Request
+			t.Logf("turn JSON %d bytes, transmitted body %d bytes", r.ContentLength, wire.ContentLength)
+			if negotiated {
+				if wire.Header.Get("Content-Encoding") != "gzip" || wire.ContentLength >= r.ContentLength {
+					t.Error("expected a smaller compressed request")
+				}
+			} else if wire.Header.Get("Content-Encoding") != "" || wire.ContentLength != r.ContentLength {
+				t.Error("changed request without negotiation")
+			}
+		}
+		return resp, err
+	})
 	var data string
-	err := c.Run(call, turn.Request{Model: "m"}, func(e turn.Event) error {
+	err := client.Run(call, turn.Request{Model: "m", Instructions: runner.want}, func(e turn.Event) error {
 		data = e.Delta
 		if !c.Healthy(ctx) {
 			t.Error("probe blocked during execution")
