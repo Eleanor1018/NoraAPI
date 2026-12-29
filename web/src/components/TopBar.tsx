@@ -1,7 +1,8 @@
 import { LogOut, RefreshCw } from 'lucide-react'
 import { Header } from '@/components/layout/header'
-import { Badge } from '@/components/ui/badge'
+import { badgeVariants } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Hint } from '@/components/ui/hint'
 import type { StorageMode } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -27,13 +28,15 @@ export function TopBar({
           {title}
         </h1>
         {storage === 'memory' ? (
-          <Badge
-            variant="outline"
-            title="重启后，在管理台所做的更改和使用日志会丢失"
-            className="border-amber-500/30 bg-amber-500/10 text-amber-800 @max-md/content:hidden dark:text-amber-300"
+          <Hint
+            text="重启后，在管理台所做的更改和使用日志会丢失"
+            className={cn(
+              badgeVariants({ variant: 'outline' }),
+              'min-h-6 border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+            )}
           >
             未持久化
-          </Badge>
+          </Hint>
         ) : null}
       </div>
 
@@ -41,8 +44,8 @@ export function TopBar({
         <Button
           variant="outline"
           size="sm"
-          onClick={onRefresh}
-          disabled={isRefreshing}
+          onClick={() => { if (!isRefreshing) onRefresh() }}
+          aria-disabled={isRefreshing}
           aria-label="刷新"
           className="size-8 px-0 text-xs @2xl/content:h-8 @2xl/content:w-auto @2xl/content:px-3.5"
         >

@@ -182,7 +182,7 @@ export function useGatewayConsole(): GatewayConsoleState {
     }
   }, [authMode])
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (background = false): Promise<void> => {
     const activeToken = tokenRef.current
     if (!activeToken) return
 
@@ -191,7 +191,8 @@ export function useGatewayConsole(): GatewayConsoleState {
     activeFetchRef.current = controller
     const epoch = authEpochRef.current
 
-    setIsRefreshing(true)
+    // Polling must not flash or disable the refresh button every few seconds.
+    if (!background) setIsRefreshing(true)
 
     try {
       const snapshot = await fetchGatewayStatus(activeToken, controller.signal)
@@ -256,7 +257,7 @@ export function useGatewayConsole(): GatewayConsoleState {
 
     const refreshIfVisible = () => {
       if (document.visibilityState === 'visible' && !activeFetchRef.current) {
-        void refresh()
+        void refresh(true)
       }
     }
 

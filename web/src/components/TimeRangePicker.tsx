@@ -65,11 +65,10 @@ export function TimeRangePicker(props: PickerProps) {
       <DialogTrigger asChild>
         <Button
           variant="outline"
-          aria-label={logs ? '时间筛选' : '统计时段'}
-          aria-description={label}
           className="h-auto min-h-10 max-w-full shrink gap-2 px-3 text-xs sm:gap-2.5 sm:px-4 sm:text-[13px]"
         >
           <CalendarRange className="text-primary" aria-hidden />
+          <span className="sr-only">{logs ? '时间筛选' : '统计时段'}</span>
           <span className="text-balance whitespace-normal tabular-nums">{label}</span>
           {snapshot && typeof value === 'string' && (
             <span className="hidden border-l pl-2.5 font-normal text-muted-foreground tabular-nums @sm/content:inline">
@@ -156,7 +155,7 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
             key={key}
             aria-pressed={preset === key}
             onClick={() => selectPreset(key)}
-            className="flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border text-xs font-medium transition-colors hover:bg-muted aria-pressed:border-transparent aria-pressed:bg-secondary aria-pressed:text-secondary-foreground sm:text-[13px]"
+            className="flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-input text-xs font-medium transition-colors hover:bg-muted aria-pressed:border-transparent aria-pressed:bg-secondary aria-pressed:text-secondary-foreground sm:text-[13px]"
           >
             {preset === key && <Check className="size-3.5" aria-hidden />}
             {labels[key]}
@@ -174,7 +173,6 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
           >
             <button
               type="button"
-              aria-label={boundaries[key] + '日期'}
               aria-pressed={active === key}
               className="flex w-full items-center justify-between gap-1 py-1 text-xs font-medium aria-pressed:text-primary sm:text-[13px]"
               onClick={() => focusBoundary(key)}
@@ -186,7 +184,7 @@ function RangeEditor({ logs, value, snapshot, onChange }: {
               <input
                 type="time"
                 aria-label={boundaries[key] + '时间'}
-                className="h-9 min-w-0 flex-1 rounded-md bg-transparent text-lg font-medium tabular-nums focus-visible:outline-primary"
+                className="h-9 min-w-0 flex-1 rounded-md bg-transparent text-lg font-medium tabular-nums"
                 value={draft[key].slice(11)}
                 onFocus={() => focusBoundary(key)}
                 onChange={(event) => {

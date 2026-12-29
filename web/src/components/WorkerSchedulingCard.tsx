@@ -75,20 +75,24 @@ export function WorkerSchedulingCard({ worker, onSave }: Props) {
           const reserve = key === 'reserve_percent'
           if (reserve && !subscription) return null
           return (
-            <label key={key} title={hint} className="min-w-0 space-y-1 text-xs text-muted-foreground">
-              <span className="block">{label}{reserve && editing ? ' (%)' : ''}</span>
-              {editing ? (
-                <Input
-                  className="px-2 text-foreground tabular-nums"
-                  name={key} type="number" required inputMode="numeric" min={min} max={max}
-                  disabled={saving} defaultValue={editing[key]}
-                />
-              ) : (
-                <span className="block text-base font-medium text-foreground tabular-nums">
-                  {reserve ? (policy[key] ? policy[key] + '%' : '关闭') : policy[key]}
-                </span>
-              )}
-            </label>
+            <div key={key} title={editing ? undefined : hint} className="min-w-0 space-y-1 text-xs text-muted-foreground">
+              <label className="block space-y-1">
+                <span className="block">{label}{reserve && editing ? ' (%)' : ''}</span>
+                {editing ? (
+                  <Input
+                    className="px-2 text-foreground tabular-nums"
+                    name={key} type="number" required inputMode="numeric" min={min} max={max}
+                    aria-describedby={key + '-hint'}
+                    disabled={saving} defaultValue={editing[key]}
+                  />
+                ) : (
+                  <span className="block text-base font-medium text-foreground tabular-nums">
+                    {reserve ? (policy[key] ? policy[key] + '%' : '关闭') : policy[key]}
+                  </span>
+                )}
+              </label>
+              {editing && <p id={key + '-hint'} className="text-[11px] leading-4">{hint}</p>}
+            </div>
           )
         })}
       </div>

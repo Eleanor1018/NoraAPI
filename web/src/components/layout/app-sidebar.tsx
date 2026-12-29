@@ -118,55 +118,61 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            {navItems.map((item) => {
-              const Icon = item.icon
-              const isActive = activeRoute === item.id
-              return (
-                <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton
-                    isActive={isActive}
-                    tooltip={item.label}
-                    onClick={() => handleSelect(item.id)}
-                    className="relative"
-                  >
-                    <Icon
-                      className={cn(
-                        'transition-colors',
-                        isActive ? 'text-primary' : 'text-sidebar-foreground/75',
-                      )}
-                    />
-                    <span className="truncate group-data-[collapsible=icon]:sr-only">
-                      {item.label}
-                    </span>
-                    {item.count !== undefined ? (
-                      <span
+        <nav aria-label="主导航">
+          <SidebarGroup>
+            <SidebarMenu>
+              {navItems.map((item) => {
+                const Icon = item.icon
+                const isActive = activeRoute === item.id
+                return (
+                  <SidebarMenuItem key={item.id}>
+                    <SidebarMenuButton
+                      isActive={isActive}
+                      aria-current={isActive ? 'page' : undefined}
+                      tooltip={item.label}
+                      onClick={() => handleSelect(item.id)}
+                      className="relative"
+                    >
+                      <Icon
                         className={cn(
-                          'ml-auto inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 text-[11px] leading-none tabular-nums transition-colors group-data-[collapsible=icon]:hidden',
-                          isActive
-                            ? 'bg-primary/14 font-semibold text-sidebar-accent-foreground'
-                            : 'bg-primary/[0.06] font-medium text-sidebar-foreground/75',
+                          'transition-colors',
+                          isActive ? 'text-primary' : 'text-sidebar-foreground/75',
                         )}
-                      >
-                        {item.alert && (
-                          <span aria-hidden="true" className="mr-1.5 size-1.5 rounded-full bg-amber-500" />
-                        )}
-                        {formatCount(item.count)}
-                      </span>
-                    ) : null}
-                    {item.alert ? (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-2 right-2.5 hidden size-1.5 rounded-full bg-amber-500 group-data-[collapsible=icon]:block"
                       />
-                    ) : null}
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )
-            })}
-          </SidebarMenu>
-        </SidebarGroup>
+                      <span className="truncate group-data-[collapsible=icon]:sr-only">
+                        {item.label}
+                      </span>
+                      {item.count !== undefined ? (
+                        <span
+                          className={cn(
+                            'ml-auto inline-flex min-w-6 items-center justify-center rounded-full px-2 py-0.5 text-[11px] leading-none tabular-nums transition-colors group-data-[collapsible=icon]:hidden',
+                            isActive
+                              ? 'bg-primary/14 font-semibold text-sidebar-accent-foreground'
+                              : 'bg-primary/[0.06] font-medium text-sidebar-foreground/75',
+                          )}
+                        >
+                          {item.alert && (
+                            <span aria-hidden="true" className="mr-1.5 size-1.5 rounded-full bg-amber-500" />
+                          )}
+                          {formatCount(item.count)}
+                        </span>
+                      ) : null}
+                      {item.alert ? (
+                        <>
+                          <span className="sr-only">有订阅暂停</span>
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-2 right-2.5 hidden size-1.5 rounded-full bg-amber-500 group-data-[collapsible=icon]:block"
+                          />
+                        </>
+                      ) : null}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )
+              })}
+            </SidebarMenu>
+          </SidebarGroup>
+        </nav>
       </SidebarContent>
     </Sidebar>
   )

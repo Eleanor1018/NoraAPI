@@ -1,8 +1,8 @@
 .si-page {
   --si-ease: cubic-bezier(0.2, 0, 0, 1);
   --si-field-bg: #ffffff;
-  --si-field-border: #dfd8ec;
-  --si-field-border-hover: #c3b4e1;
+  --si-field-border: var(--input);
+  --si-field-border-hover: var(--ring);
   --si-field-icon: #7d7393;
   --si-label: #6d6382;
   --si-primary-top: #7b4ad1;
@@ -216,7 +216,7 @@
   line-height: 1.4;
   font-weight: 450;
   letter-spacing: -0.005em;
-  outline: none;
+  outline: 2px solid transparent;
   transition: 180ms var(--si-ease);
   transition-property: border-color, box-shadow, background-color;
 }
@@ -359,10 +359,10 @@
 }
 
 .si-eye-btn:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow:
     0 0 0 2px var(--si-field-bg),
-    0 0 0 4px rgba(113, 65, 198, 0.45);
+    0 0 0 4px var(--ring);
 }
 
 /* MD3 pill primary submit button */
@@ -407,7 +407,7 @@
 }
 
 .si-submit:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow:
     0 0 0 3px var(--background),
     0 0 0 5.5px var(--primary),

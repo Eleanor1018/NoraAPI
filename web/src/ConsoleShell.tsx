@@ -30,6 +30,7 @@ import type {
 import type { MetricsWindow } from '@/lib/time-range'
 import { activeKeyCount } from '@/lib/key-policy'
 import { providerName } from '@/lib/runner-account'
+import { focusMain } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 const Dashboard = lazy(() => import('@/components/metrics/Dashboard'))
@@ -94,6 +95,16 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
     }
   }, [])
 
+  useEffect(() => {
+    const original = document.title
+    document.title = `${ROUTE_TITLES[route]} - NoraAPI`
+    // Signing in, or following a link inside the old page, removes the focused element.
+    if (document.activeElement === document.body) focusMain()
+    return () => {
+      document.title = original
+    }
+  }, [route])
+
   const navigate = useCallback((next: ConsoleRoute) => {
     setLogRange('all')
     setRoute(next)
@@ -121,10 +132,12 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
       clearToastTimer()
       const id = ++toastSeqRef.current
       setToastNotice({ id, message, tone })
+      // Failures stay until dismissed or replaced.
+      if (tone === 'error') return
       toastTimerRef.current = window.setTimeout(() => {
         setToastNotice((current) => (current?.id === id ? null : current))
         toastTimerRef.current = null
-      }, 4000)
+      }, 6000)
     },
     [clearToastTimer],
   )
@@ -235,6 +248,17 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
   return (
     <TooltipProvider>
       <SidebarProvider>
+        <a
+          href="#main"
+          onClick={(event) => {
+            // The hash belongs to the router.
+            event.preventDefault()
+            focusMain()
+          }}
+          className="fixed top-3 left-3 z-50 -translate-y-20 rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus:translate-y-0"
+        >
+          跳到主要内容
+        </a>
         <AppSidebar
           activeRoute={route}
           onNavigate={navigate}
@@ -253,7 +277,7 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
             onSignOut={handleSignOut}
           />
 
-          <Main className="space-y-6 sm:space-y-7">
+          <Main id="main" className="space-y-6 outline-none sm:space-y-7">
             {gateway.refreshError ? (
               <div
                 role="alert"
@@ -266,8 +290,8 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void gateway.refresh()}
-                  disabled={gateway.isRefreshing}
+                  onClick={() => { if (!gateway.isRefreshing) void gateway.refresh() }}
+                  aria-disabled={gateway.isRefreshing}
                   className="border-destructive/30 bg-card text-destructive hover:bg-destructive/10 hover:text-destructive"
                 >
                   <RefreshCw className={cn('size-3.5', gateway.isRefreshing && 'animate-spin')} />

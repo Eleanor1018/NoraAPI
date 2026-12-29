@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AlertTriangle, Check, Copy, Eye, EyeOff, RefreshCw, X } from 'lucide-react'
-import { ChannelModels } from '@/components/ChannelModels'
+import { ChannelModels, mappingFieldId } from '@/components/ChannelModels'
 import type { Channel, ModelMapping } from '@/lib/channels'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FieldError, fieldErrorProps, focusField, type FormError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -39,6 +40,7 @@ import {
   formatWorkerRpm,
 } from '@/lib/format'
 import { providerNames, requiresSubscription } from '@/lib/runner-account'
+import { moveSelection } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 interface AddBackendDialogProps {
@@ -190,7 +192,9 @@ export function AddBackendDialog({
   const [issuedRunner, setIssuedRunner] = useState<IssuedRunnerToken | null>(null)
 
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<FormError | null>(null)
+  const submitError = formError?.message
+  const setSubmitError = (message: string | null) => setFormError(message ? { message } : null)
 
   const wasOpenRef = useRef(false)
   const copyTimerRef = useRef<number | null>(null)
@@ -358,6 +362,11 @@ export function AddBackendDialog({
     }
   }
 
+  const fail = (field: string, message: string) => {
+    setFormError({ field, message })
+    focusField(field)
+  }
+
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (isSubmitting) return
@@ -366,11 +375,11 @@ export function AddBackendDialog({
     const seat = seatId.trim()
 
     if (!IDENTIFIER_PATTERN.test(id)) {
-      setSubmitError('ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
+      fail('backend-id', 'ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
       return
     }
     if (!seat) {
-      setSubmitError('请选择席位')
+      fail('backend-seat', '请选择席位')
       return
     }
 
@@ -378,26 +387,26 @@ export function AddBackendDialog({
 
     if (kind === 'runner') {
       if (runnerModels.some(name => !IDENTIFIER_PATTERN.test(name))) {
-        setSubmitError('公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
+        fail('backend-model', '公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
         return
       }
       if (runnerModels.length > 1 && runnerAuth !== 'subscription') {
-        setSubmitError('API Key 模式只支持一个公开模型')
+        fail('backend-model', 'API Key 模式只支持一个公开模型')
         return
       }
       if (runnerModels.length > 32 || new Set(runnerModels).size !== runnerModels.length) {
-        setSubmitError('最多添加 32 个模型，名称不能重复')
+        fail('backend-model', '最多添加 32 个模型，名称不能重复')
         return
       }
       if (secret.length < 32 || !isValidSecretChars(secret)) {
-        setSubmitError('Runner Token 至少 32 位，且不能包含空白字符')
+        fail('backend-secret', 'Runner Token 至少 32 位，且不能包含空白字符')
         return
       }
       let normalizedUrl: string | undefined
       if (runnerConnection === 'http') {
         const origin = validateRunnerOrigin(runnerUrl)
         if (!origin) {
-          setSubmitError('Runner 地址需为有效的 http(s) 源地址，不含路径或参数')
+          fail('backend-url', 'Runner 地址需为有效的 http(s) 源地址，不含路径或参数')
           return
         }
         normalizedUrl = origin
@@ -418,16 +427,16 @@ export function AddBackendDialog({
     } else {
       const provider = apiProvider.trim()
       if (!IDENTIFIER_PATTERN.test(provider)) {
-        setSubmitError('提供方仅支持字母、数字及 ._-，且需以字母或数字开头')
+        fail('backend-provider', '提供方仅支持字母、数字及 ._-，且需以字母或数字开头')
         return
       }
       const normalizedBaseUrl = validateApiBaseUrl(baseUrl)
       if (!normalizedBaseUrl && (!channel || baseUrl.trim())) {
-        setSubmitError('Base URL 需包含版本路径，例如 https://api.openai.com/v1')
+        fail('backend-base-url', 'Base URL 需包含版本路径，例如 https://api.openai.com/v1')
         return
       }
       if ((!channel || secret || normalizedBaseUrl || channel.protocol !== apiProtocol) && !isValidSecretChars(secret)) {
-        setSubmitError(channel ? '更改地址或协议时请重新输入上游密钥' : '上游密钥不能为空且不能包含空白字符')
+        fail('backend-secret', channel ? '更改地址或协议时请重新输入上游密钥' : '上游密钥不能为空且不能包含空白字符')
         return
       }
 
@@ -435,19 +444,19 @@ export function AddBackendDialog({
         model: model.trim(), upstream_model: upstream_model?.trim() || undefined,
       }))
       const names = new Set<string>()
-      for (const mapping of mappings) {
+      for (const [index, mapping] of mappings.entries()) {
         if (!IDENTIFIER_PATTERN.test(mapping.model) || names.has(mapping.model)) {
-          setSubmitError('公开模型需为不重复的字母数字标识，可包含 ._-')
+          fail(mappingFieldId('model', index), '公开模型需为不重复的字母数字标识，可包含 ._-')
           return
         }
         names.add(mapping.model)
         const upstream = mapping.upstream_model ?? mapping.model
         if (upstream.length > 256 || /\s/.test(upstream)) {
-          setSubmitError('上游模型不能包含空白字符且不超过 256 位')
+          fail(mappingFieldId('upstream-model', index), '上游模型不能包含空白字符且不超过 256 位')
           return
         }
         if (apiProtocol === 'gemini' && (!IDENTIFIER_PATTERN.test(upstream) || upstream.includes('..'))) {
-          setSubmitError('请填写有效的 Gemini 模型名')
+          fail(mappingFieldId('upstream-model', index), '请填写有效的 Gemini 模型名')
           return
         }
       }
@@ -456,12 +465,12 @@ export function AddBackendDialog({
       let capacity = 1
       if (trimmedCapacity) {
         if (!/^\d+$/.test(trimmedCapacity)) {
-          setSubmitError('并发上限需为正整数')
+          fail('backend-capacity', '并发上限需为正整数')
           return
         }
         capacity = Number(trimmedCapacity)
         if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65536) {
-          setSubmitError('并发上限需在 1 到 65536 之间')
+          fail('backend-capacity', '并发上限需在 1 到 65536 之间')
           return
         }
       }
@@ -470,12 +479,12 @@ export function AddBackendDialog({
       let rpm: number | undefined
       if (trimmedRpm) {
         if (!/^\d+$/.test(trimmedRpm)) {
-          setSubmitError('速率限制需为非负整数')
+          fail('backend-rpm', '速率限制需为非负整数')
           return
         }
         const parsedRpm = Number(trimmedRpm)
         if (!Number.isSafeInteger(parsedRpm) || parsedRpm < 0 || parsedRpm > 10_000_000) {
-          setSubmitError('速率限制需在 0 到 10000000 之间')
+          fail('backend-rpm', '速率限制需在 0 到 10000000 之间')
           return
         }
         rpm = parsedRpm
@@ -607,13 +616,17 @@ export function AddBackendDialog({
         {showTabs ? (
           <div
             role="tablist"
+            onKeyDown={moveSelection}
             aria-label="添加方式"
             className="grid grid-cols-2 rounded-lg bg-muted p-1 text-muted-foreground"
           >
             <button
               type="button"
               role="tab"
+              id="backend-tab-pending"
+              aria-controls="backend-panel"
               aria-selected={activeTab === 'pending'}
+              tabIndex={activeTab === 'pending' ? 0 : -1}
               disabled={isSubmitting}
               onClick={() => {
                 setActiveTab('pending')
@@ -636,7 +649,10 @@ export function AddBackendDialog({
             <button
               type="button"
               role="tab"
+              id="backend-tab-create"
+              aria-controls="backend-panel"
               aria-selected={activeTab === 'create'}
+              tabIndex={activeTab === 'create' ? 0 : -1}
               disabled={isSubmitting}
               onClick={() => {
                 setActiveTab('create')
@@ -654,6 +670,10 @@ export function AddBackendDialog({
           </div>
         ) : null}
 
+        <div
+          {...(showTabs && { id: 'backend-panel', role: 'tabpanel', 'aria-labelledby': `backend-tab-${activeTab}` })}
+          className="grid min-w-0 gap-4"
+        >
         {activeTab === 'pending' ? (
           <>
             {pending.length === 0 ? (
@@ -663,10 +683,11 @@ export function AddBackendDialog({
             ) : (
               <div
                 role="radiogroup"
+                onKeyDown={moveSelection}
                 aria-label="待接入后端"
                 className="max-h-[50svh] space-y-2 overflow-y-auto"
               >
-                {pending.map((item) => {
+                {pending.map((item, index) => {
                   const selected = selectedWorker?.id === item.id
                   return (
                     <button
@@ -674,6 +695,7 @@ export function AddBackendDialog({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      tabIndex={selected || (!selectedWorker && index === 0) ? 0 : -1}
                       disabled={isSubmitting}
                       onClick={() => {
                         setSelectedId(item.id)
@@ -683,7 +705,7 @@ export function AddBackendDialog({
                         'flex w-full flex-col gap-2 rounded-md border p-3 text-left transition-colors',
                         selected
                           ? 'border-primary bg-accent/60'
-                          : 'border-border bg-card hover:bg-muted/50',
+                          : 'border-input bg-card hover:bg-muted/50',
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -736,11 +758,7 @@ export function AddBackendDialog({
               </div>
             )}
 
-            {submitError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {submitError}
-              </p>
-            ) : null}
+            <FieldError error={formError} />
 
             <DialogFooter>
               {pending.length === 0 ? (
@@ -768,6 +786,7 @@ export function AddBackendDialog({
               <span className="text-sm font-medium">类型</span>
               <div
                 role="radiogroup"
+                onKeyDown={moveSelection}
                 aria-label="后端类型"
                 className="grid grid-cols-2 gap-2"
               >
@@ -779,13 +798,14 @@ export function AddBackendDialog({
                       type="button"
                       role="radio"
                       aria-checked={active}
+                      tabIndex={active ? 0 : -1}
                       disabled={isSubmitting}
                       onClick={() => handleKindChange(option)}
                       className={cn(
                         'flex h-9 items-center justify-center rounded-md border text-sm font-medium transition-colors',
                         active
                           ? 'border-primary bg-accent/60 text-foreground'
-                          : 'border-border bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                          : 'border-input bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       )}
                     >
                       {formatWorkerKind(option)}
@@ -801,7 +821,7 @@ export function AddBackendDialog({
                   {channelMode ? '渠道 ID' : '后端 ID'}
                 </label>
                 <Input
-                  id="backend-id"
+                  {...fieldErrorProps('backend-id', formError)}
                   value={backendId}
                   onChange={(event) => {
                     setBackendId(event.target.value)
@@ -815,6 +835,7 @@ export function AddBackendDialog({
                   disabled={isSubmitting || !!channel}
                   className="font-mono"
                 />
+                <FieldError id="backend-id" error={formError} />
               </div>
 
               <div className="space-y-1.5">
@@ -829,7 +850,7 @@ export function AddBackendDialog({
                   }}
                   disabled={isSubmitting || !!channel || seats.length === 0}
                 >
-                  <SelectTrigger id="backend-seat" aria-label="席位" className="w-full font-mono">
+                  <SelectTrigger {...fieldErrorProps('backend-seat', formError)} aria-label="席位" className="w-full font-mono">
                     <SelectValue placeholder={seats.length === 0 ? '请先新建席位' : '选择席位'} />
                   </SelectTrigger>
                   <SelectContent>
@@ -840,6 +861,7 @@ export function AddBackendDialog({
                     ))}
                   </SelectContent>
                 </Select>
+                <FieldError id="backend-seat" error={formError} />
               </div>
 
               {kind === 'runner' ? (
@@ -848,7 +870,7 @@ export function AddBackendDialog({
                     公开模型
                   </label>
                   <Input
-                    id="backend-model"
+                    {...fieldErrorProps('backend-model', formError)}
                     value={model}
                     onChange={(event) => {
                       setModel(event.target.value)
@@ -862,6 +884,7 @@ export function AddBackendDialog({
                     disabled={isSubmitting}
                     className="font-mono"
                   />
+                  <FieldError id="backend-model" error={formError} />
                   {runnerAuth === 'subscription' && runnerModels.length > 1 && (
                     <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
                       {runnerModels.map((name, index) => name && (
@@ -918,7 +941,7 @@ export function AddBackendDialog({
                     disabled={isSubmitting}
                   >
                     <SelectTrigger
-                      id="backend-provider"
+                      {...fieldErrorProps('backend-provider', formError)}
                       aria-label="提供方"
                       className="w-full font-mono"
                     >
@@ -934,7 +957,7 @@ export function AddBackendDialog({
                   </Select>
                 ) : (
                   <Input
-                    id="backend-provider"
+                    {...fieldErrorProps('backend-provider', formError)}
                     value={apiProvider}
                     onChange={(event) => {
                       setApiProvider(event.target.value)
@@ -949,6 +972,7 @@ export function AddBackendDialog({
                     className="font-mono"
                   />
                 )}
+                <FieldError id="backend-provider" error={formError} />
               </div>
             </div>
 
@@ -1010,7 +1034,7 @@ export function AddBackendDialog({
                       Runner 地址
                     </label>
                     <Input
-                      id="backend-url"
+                      {...fieldErrorProps('backend-url', formError)}
                       type="url"
                       value={runnerUrl}
                       onChange={(event) => {
@@ -1025,6 +1049,7 @@ export function AddBackendDialog({
                       disabled={isSubmitting}
                       className="font-mono"
                     />
+                    <FieldError id="backend-url" error={formError} />
                   </div>
                 ) : null}
               </>
@@ -1035,7 +1060,7 @@ export function AddBackendDialog({
                     Base URL
                   </label>
                   <Input
-                    id="backend-base-url"
+                    {...fieldErrorProps('backend-base-url', formError)}
                     type="url"
                     value={baseUrl}
                     onChange={(event) => handleBaseUrlChange(event.target.value)}
@@ -1052,6 +1077,7 @@ export function AddBackendDialog({
                     disabled={isSubmitting}
                     className="font-mono"
                   />
+                  <FieldError id="backend-base-url" error={formError} />
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -1070,7 +1096,7 @@ export function AddBackendDialog({
                       并发上限
                     </label>
                     <Input
-                      id="backend-capacity"
+                      {...fieldErrorProps('backend-capacity', formError)}
                       type="number"
                       inputMode="numeric"
                       min={1}
@@ -1085,6 +1111,7 @@ export function AddBackendDialog({
                       disabled={isSubmitting}
                       className="tabular-nums"
                     />
+                    <FieldError id="backend-capacity" error={formError} />
                   </div>
 
                   <div className="space-y-1.5">
@@ -1092,7 +1119,7 @@ export function AddBackendDialog({
                       RPM
                     </label>
                     <Input
-                      id="backend-rpm"
+                      {...fieldErrorProps('backend-rpm', formError)}
                       type="number"
                       inputMode="numeric"
                       min={0}
@@ -1107,6 +1134,7 @@ export function AddBackendDialog({
                       disabled={isSubmitting}
                       className="tabular-nums"
                     />
+                    <FieldError id="backend-rpm" error={formError} />
                   </div>
                 </div>
               </>
@@ -1146,7 +1174,7 @@ export function AddBackendDialog({
               </div>
               <div className="relative">
                 <Input
-                  id="backend-secret"
+                  {...fieldErrorProps('backend-secret', formError)}
                   type={showSecret ? 'text' : 'password'}
                   value={secret}
                   onChange={(event) => {
@@ -1179,15 +1207,18 @@ export function AddBackendDialog({
                   {showSecret ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </Button>
               </div>
+              <FieldError id="backend-secret" error={formError} />
             </div>
 
-            {kind === 'api' && <ChannelModels models={models} onChange={setModels} disabled={isSubmitting} />}
+            {kind === 'api' && <ChannelModels
+              models={models} disabled={isSubmitting} error={formError}
+              onChange={(next) => {
+                setModels(next)
+                setSubmitError(null)
+              }}
+            />}
 
-            {submitError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {submitError}
-              </p>
-            ) : null}
+            <FieldError error={formError} />
 
             <DialogFooter>
               <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
@@ -1199,6 +1230,7 @@ export function AddBackendDialog({
             </DialogFooter>
           </form>
         )}
+        </div>
           </>
         )}
       </DialogContent>

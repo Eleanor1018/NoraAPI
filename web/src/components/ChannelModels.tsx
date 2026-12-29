@@ -1,5 +1,6 @@
 import { Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { FieldError, fieldErrorProps, type FormError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import type { ModelMapping } from '@/lib/channels'
 
@@ -7,9 +8,14 @@ interface Props {
   models: ModelMapping[]
   onChange: (models: ModelMapping[]) => void
   disabled: boolean
+  error: FormError | null
 }
 
-export function ChannelModels({ models, onChange, disabled }: Props) {
+export function mappingFieldId(part: 'model' | 'upstream-model', index: number) {
+  return `backend-${part}${index ? `-${index + 1}` : ''}`
+}
+
+export function ChannelModels({ models, onChange, disabled, error }: Props) {
   function update(index: number, patch: Partial<ModelMapping>) {
     onChange(models.map((item, i) => i === index ? { ...item, ...patch } : item))
   }
@@ -33,7 +39,7 @@ export function ChannelModels({ models, onChange, disabled }: Props) {
           return (
             <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
               <Input
-                id={index === 0 ? 'backend-model' : undefined}
+                {...fieldErrorProps(mappingFieldId('model', index), error)}
                 aria-label={`公开模型${suffix}`}
                 value={item.model}
                 placeholder="模型名"
@@ -41,7 +47,7 @@ export function ChannelModels({ models, onChange, disabled }: Props) {
                 autoCapitalize="off" autoComplete="off" spellCheck={false}
               />
               <Input
-                id={index === 0 ? 'backend-upstream-model' : undefined}
+                {...fieldErrorProps(mappingFieldId('upstream-model', index), error)}
                 aria-label={`上游模型${suffix}`}
                 value={item.upstream_model ?? ''}
                 placeholder="默认同名"
@@ -53,6 +59,10 @@ export function ChannelModels({ models, onChange, disabled }: Props) {
                 onClick={() => onChange(models.filter((_, i) => i !== index))}>
                 <X className="size-4" />
               </Button>
+              <div className="col-span-full empty:hidden">
+                <FieldError id={mappingFieldId('model', index)} error={error} />
+                <FieldError id={mappingFieldId('upstream-model', index)} error={error} />
+              </div>
             </div>
           )
         })}

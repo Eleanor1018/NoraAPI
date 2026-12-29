@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import { FieldError, fieldErrorProps, focusField, type FormError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ApiError, type ProjectInput, type ProjectStatus, type SeatStatus } from '@/lib/api'
@@ -37,7 +38,12 @@ export function ProjectDialog({ project, seats, onSave, onClose }: {
   const [seat, setSeat] = useState(project?.seat ?? seats[0]?.id ?? '')
   const [paused, setPaused] = useState(project?.paused ?? false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<FormError | null>(null)
+  // The server reports this one, so wait until the fields are enabled again.
+  useEffect(() => {
+    if (error?.field && !saving) focusField(error.field)
+  }, [error, saving])
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (saving || !name.trim() || !seat) return
@@ -48,7 +54,9 @@ export function ProjectDialog({ project, seats, onSave, onClose }: {
         : { name: name.trim(), seat })
       onClose()
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 409 ? '该席位已有同名项目' : '保存失败，请刷新后重试')
+      setError(err instanceof ApiError && err.status === 409
+        ? { field: 'project-name', message: '该席位已有同名项目' }
+        : { message: '保存失败，请刷新后重试' })
       setSaving(false)
     }
   }
@@ -65,8 +73,9 @@ export function ProjectDialog({ project, seats, onSave, onClose }: {
           <fieldset disabled={saving} className="min-w-0 space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="project-name" className="text-sm font-medium">项目名称</label>
-              <Input id="project-name" value={name} maxLength={80} autoComplete="off"
-                onChange={e => { setName(e.target.value); setError('') }} />
+              <Input {...fieldErrorProps('project-name', error)} value={name} maxLength={80} autoComplete="off"
+                onChange={e => { setName(e.target.value); setError(null) }} />
+              <FieldError id="project-name" error={error} />
             </div>
             {project ? (
               <label className="flex items-start gap-3 rounded-xl bg-muted/60 p-3 text-sm">
@@ -78,7 +87,7 @@ export function ProjectDialog({ project, seats, onSave, onClose }: {
               </label>
             ) : <SeatPicker seats={seats} value={seat} onChange={setSeat} />}
           </fieldset>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <FieldError error={error} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>取消</Button>
             <Button type="submit" disabled={saving || !seat || !name.trim()}>{project ? '保存' : '创建'}</Button>

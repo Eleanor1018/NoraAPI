@@ -78,7 +78,7 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
             <Card key={id} role="article" aria-label={id} className="min-w-0 gap-4 rounded-3xl p-4 sm:p-5">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="truncate font-mono text-sm font-semibold" title={id}>{id}</h3>
+                  <h2 className="truncate font-mono text-sm font-semibold" title={id}>{id}</h2>
                   <Badge variant="secondary" className={cn(
                     enabled && 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
                     state === 'failed' && 'bg-destructive/10 text-destructive',
@@ -131,17 +131,17 @@ export function ChannelsSection({ status, onSave, onChange, onInspect, onActivat
                 </div>
               )}
               <div className="mt-auto flex flex-wrap justify-end gap-2 [&>button]:text-xs">
-                {enabled && <Button size="sm" variant="ghost" onClick={() => onInspect(id)}>详情</Button>}
-                {state === 'preconfigured' && <Button size="sm" variant="secondary" onClick={onAddBackend}>接入后端</Button>}
+                {enabled && <Button size="sm" aria-label={`详情 ${id}`} variant="ghost" onClick={() => onInspect(id)}>详情</Button>}
+                {state === 'preconfigured' && <Button size="sm" aria-label={`接入后端 ${id}`} variant="secondary" onClick={onAddBackend}>接入后端</Button>}
                 {channel.version > 0 && (
                   <>
-                    <Button size="sm" variant="outline" onClick={() => setEdit(channel)}>编辑</Button>
+                    <Button size="sm" aria-label={`编辑 ${id}`} variant="outline" onClick={() => setEdit(channel)}>编辑</Button>
                     {enabled ? (
-                      <Button size="sm" variant="outline" className="text-destructive" onClick={() => open('disable')}>下线</Button>
+                      <Button size="sm" aria-label={`下线 ${id}`} variant="outline" className="text-destructive" onClick={() => open('disable')}>下线</Button>
                     ) : (
-                      <Button size="sm" variant="secondary" onClick={() => open('test')}>试调用</Button>
+                      <Button size="sm" aria-label={`试调用 ${id}`} variant="secondary" onClick={() => open('test')}>试调用</Button>
                     )}
-                    {state === 'verified' && <Button size="sm" onClick={() => open('enable')}>启用</Button>}
+                    {state === 'verified' && <Button size="sm" aria-label={`启用 ${id}`} onClick={() => open('enable')}>启用</Button>}
                   </>
                 )}
               </div>

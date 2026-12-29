@@ -169,7 +169,7 @@ export function RequestsSection({ initialRange, status, syncedAt, queryRequests 
             <AlertCircle className="size-4 shrink-0" />
             <span className="break-words">{error}</span>
           </div>
-          <Button variant="outline" size="sm" onClick={reload} disabled={isLoading}>
+          <Button variant="outline" size="sm" aria-disabled={isLoading} onClick={() => { if (!isLoading) reload() }}>
             <RefreshCw className={cn('size-3.5', isLoading && 'animate-spin')} />
             重试
           </Button>

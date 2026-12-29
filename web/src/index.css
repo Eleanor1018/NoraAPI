@@ -6,9 +6,9 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
     scrollbar-width: thin;
-    scrollbar-color: var(--input) transparent;
+    scrollbar-color: color-mix(in srgb, var(--input) 45%, transparent) transparent;
   }
   html {
     @apply overflow-x-hidden antialiased;
@@ -26,10 +26,40 @@
     overflow: unset !important;
   }
 
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
   /* Cursor pointer for buttons */
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
+  }
+
+  /* High contrast mode drops backgrounds, so mark the current choice explicitly. */
+  @media (forced-colors: active) {
+    [aria-current='page'],
+    [aria-pressed='true'],
+    [aria-selected='true'],
+    [aria-checked='true'] {
+      forced-color-adjust: none;
+      background: Highlight !important;
+      &,
+      & * {
+        color: HighlightText !important;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   /* Prevent focus zoom on mobile devices */

@@ -105,9 +105,10 @@ export function ClientDialog({ item, workers, onClose }: {
         <div className="space-y-1.5">
           <label htmlFor="client-origin" className="text-sm font-medium">网关地址</label>
           <Input id="client-origin" type="url" value={address} autoComplete="off" spellCheck={false}
-            aria-invalid={!origin} onChange={e => { setAddress(e.target.value); setFailed(false) }} />
+            aria-invalid={!origin} aria-describedby={origin ? undefined : 'client-origin-error'}
+            onChange={e => { setAddress(e.target.value); setFailed(false) }} />
           {!origin && (
-            <p role="alert" className="text-xs text-destructive">请输入 HTTPS 或本机回环地址，不含路径和参数。</p>
+            <p id="client-origin-error" role="alert" className="text-xs text-destructive">请输入 HTTPS 或本机回环地址，不含路径和参数。</p>
           )}
         </div>
         {!models.length ? <p className="text-sm text-muted-foreground">暂无已授权的公开模型</p> : (

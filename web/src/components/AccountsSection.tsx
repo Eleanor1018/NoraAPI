@@ -114,7 +114,7 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
           <Card key={worker.id} role="article" aria-label={worker.id} className="min-w-0 gap-4 rounded-3xl p-4 sm:p-5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="truncate font-mono text-sm font-semibold" title={worker.id}>{worker.id}</h3>
+                <h2 className="truncate font-mono text-sm font-semibold" title={worker.id}>{worker.id}</h2>
                 <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
               </div>
               <div className="flex gap-3 text-xs text-muted-foreground">
@@ -129,13 +129,14 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
               <Button
                 variant="outline"
                 size="sm"
+                aria-label={`${worker.draining ? '恢复' : '排空'} ${worker.id}`}
                 className="text-xs"
                 onClick={() => onDrain(worker, !worker.draining)}
               >
                 {worker.draining ? '恢复' : '排空'}
               </Button>
               <Button
-                aria-label={`查看 ${worker.id}`}
+                aria-label={`查看 ${worker.id} 详情`}
                 variant="secondary"
                 size="sm"
                 className="text-xs"

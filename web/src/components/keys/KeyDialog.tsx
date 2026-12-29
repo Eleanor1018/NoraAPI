@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import { FieldError, fieldErrorProps, focusField, type FormError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
@@ -37,7 +38,7 @@ export function KeyDialog({
   const [expiry, setExpiry] = useState(initialExpiry)
   const [concurrency, setConcurrency] = useState(String(existing?.max_concurrency || ''))
   const [rpm, setRpm] = useState(String(existing?.rpm || ''))
-  const [error, setError] = useState('')
+  const [error, setError] = useState<FormError | null>(null)
   const [saving, setSaving] = useState(false)
   const available = seatModels(workers, seat)
   const missing = selected.filter(m => !available.some(w => w.model === m))
@@ -52,11 +53,13 @@ export function KeyDialog({
     if (expiry !== initialExpiry) {
       const date = parseLocalTime(expiry)
       if (expiry && !date) {
-        setError('请选择有效的本地时间')
+        setError({ field: 'expiry', message: '请选择有效的本地时间' })
+        focusField('expiry')
         return
       }
       if (date && date.getTime() <= Date.now()) {
-        setError('请选择未来的到期时间')
+        setError({ field: 'expiry', message: '请选择未来的到期时间' })
+        focusField('expiry')
         return
       }
       policy.expires_at = date?.toISOString() ?? ''
@@ -66,15 +69,15 @@ export function KeyDialog({
     if (all && existing?.models) policy.all_models = true
     if (!all && (!existing?.models || selected !== existing.models)) policy.models = selected
     setSaving(true)
-    setError('')
+    setError(null)
     try {
       if (!existing) await onCreate({ name: name.trim(), seat, project, ...policy })
       else if (Object.keys(policy).length) await onUpdate(existing.id, policy)
       onClose()
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 400
+      setError({ message: err instanceof ApiError && err.status === 400
         ? '请核对到期时间、模型和限额'
-        : err instanceof ApiError ? err.message : '保存失败，请重试')
+        : err instanceof ApiError ? err.message : '保存失败，请重试' })
       setSaving(false)
     }
   }
@@ -159,10 +162,11 @@ export function KeyDialog({
             <div className="space-y-1.5">
               <label htmlFor="expiry" className="text-sm font-medium">到期时间</label>
               <span className="ml-2 text-xs text-muted-foreground">留空则长期有效</span>
-              <Input id="expiry" type="datetime-local" step="1" value={expiry} onChange={e => {
+              <Input {...fieldErrorProps('expiry', error)} type="datetime-local" step="1" value={expiry} onChange={e => {
                 setExpiry(e.target.value)
-                setError('')
+                setError(null)
               }} />
+              <FieldError id="expiry" error={error} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1.5 text-sm font-medium">最大并发
@@ -175,7 +179,7 @@ export function KeyDialog({
               </label>
             </div>
           </fieldset>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <FieldError error={error} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>取消</Button>
             <Button type="submit" disabled={!canSubmit}>{existing ? '保存' : '创建'}</Button>

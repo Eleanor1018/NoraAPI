@@ -12,6 +12,9 @@ import { formatExactTimestamp, formatShortTimestamp, formatWorkerProtocol } from
 import { formatDuration, formatRequestKey, formatTokens } from '@/lib/request-format'
 import type { RequestRecord } from '@/lib/requests'
 
+// The split stays available in the detail sheet when the table is too narrow for it.
+const WIDE_ONLY = 'hidden @4xl/content:table-cell'
+
 interface RequestTableProps {
   records: RequestRecord[]
   keyNames: ReadonlyMap<string, string>
@@ -30,7 +33,7 @@ export function RequestTable({ records, keyNames, emptyLabel, onInspect }: Reque
             <TableHead className="h-9">席位 / 密钥</TableHead>
             <TableHead className="h-9">后端 / 提供方</TableHead>
             <TableHead className="h-9">结果</TableHead>
-            <TableHead className="h-9 text-right">输入 / 输出</TableHead>
+            <TableHead className={`h-9 text-right ${WIDE_ONLY}`}>输入 / 输出</TableHead>
             <TableHead className="h-9 text-right">总量 / 缓存</TableHead>
             <TableHead className="h-9 pr-3 text-right">耗时 / 首字</TableHead>
           </TableRow>
@@ -92,7 +95,7 @@ export function RequestTable({ records, keyNames, emptyLabel, onInspect }: Reque
                 <TableCell className="py-1.5">
                   <RequestOutcomeBadge outcome={record.outcome} />
                 </TableCell>
-                <TableCell className="py-1.5 text-right tabular-nums">
+                <TableCell className={`py-1.5 text-right tabular-nums ${WIDE_ONLY}`}>
                   <div>{formatTokens(record.usage.input_tokens)}</div>
                   <div className="text-muted-foreground">
                     {formatTokens(record.usage.output_tokens)}

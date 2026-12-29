@@ -121,7 +121,10 @@ export const TrendChart = memo(function TrendChart({ metrics, operations }: Tren
         ) : (
           <div className="absolute inset-0 overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={points} margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
+              <ComposedChart
+                data={points}
+                aria-label={`${title}，按左右方向键查看各时段`}
+                margin={{ top: 8, right: 10, left: 0, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
                 <XAxis
                   dataKey="start"

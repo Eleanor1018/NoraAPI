@@ -56,7 +56,7 @@ export default memo(function Dashboard({
         >
           <AlertCircle className="size-4 shrink-0" />
           {metrics ? '统计未更新' : '统计加载失败'}
-          <Button className="ml-auto" variant="outline" size="sm" disabled={isLoading} onClick={reload}>
+          <Button className="ml-auto" variant="outline" size="sm" aria-disabled={isLoading} onClick={() => { if (!isLoading) reload() }}>
             重试
           </Button>
         </div>

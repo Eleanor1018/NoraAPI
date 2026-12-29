@@ -74,6 +74,7 @@ export function RequestCards({ records, keyNames, emptyLabel, onInspect }: Reque
             <Button
               variant="ghost"
               size="sm"
+              aria-label={`查看请求 ${record.id} 详情`}
               onClick={(event) => {
                 event.stopPropagation()
                 onInspect(record)

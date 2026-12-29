@@ -246,7 +246,7 @@ export function KeysSection({
               return (
                 <TableRow key={item.id} className={cn(
                   'grid grid-cols-2 gap-x-3 gap-y-2 p-3.5 @3xl/content:grid-cols-5 @5xl/content:table-row @max-5xl/content:[&>td]:p-0',
-                  item.revoked && 'opacity-65',
+                  item.revoked && 'bg-muted/40 text-muted-foreground',
                 )}>
                   <TableCell className="col-span-2 min-w-0 @3xl/content:col-span-1 @5xl/content:max-w-44">
                     <div className="truncate font-medium" title={item.name}>{item.name}</div>
@@ -282,17 +282,17 @@ export function KeysSection({
                   <TableCell className="col-span-2 text-right @3xl/content:col-span-5 @5xl/content:col-span-1">
                     <div className="flex justify-end gap-1">
                       {label === '有效' && (
-                        <Button size="sm" variant="secondary" className="px-2.5 text-xs" onClick={() => setClientId(item.id)}>
+                        <Button size="sm" variant="secondary" className="px-2.5 text-xs" aria-label={`客户端接入 ${item.name || item.id}`} onClick={() => setClientId(item.id)}>
                           客户端接入
                         </Button>
                       )}
                       {!item.revoked && label !== '已过期' && (
-                        <Button variant="ghost" size="sm" className="px-2 text-xs" onClick={() => setEditor(item)}>
+                        <Button variant="ghost" size="sm" className="px-2 text-xs" aria-label={`编辑权限 ${item.name || item.id}`} onClick={() => setEditor(item)}>
                           编辑权限
                         </Button>
                       )}
                       {!item.revoked && (
-                        <Button variant="ghost" size="sm" onClick={() => setRevokeTarget(item)}
+                        <Button variant="ghost" size="sm" aria-label={`吊销 ${item.name || item.id}`} onClick={() => setRevokeTarget(item)}
                           className="px-2 text-xs text-destructive hover:text-destructive">吊销</Button>
                       )}
                     </div>

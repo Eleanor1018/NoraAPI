@@ -1,6 +1,7 @@
 import * as React from 'react'
 import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { XIcon } from 'lucide-react'
+import { useFocusReturn } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -49,6 +50,7 @@ function SheetContent({
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: 'top' | 'right' | 'bottom' | 'left'
 }) {
+  const focusReturn = useFocusReturn(props)
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -67,9 +69,10 @@ function SheetContent({
           className
         )}
         {...props}
+        {...focusReturn}
       >
         {children}
-        <SheetPrimitive.Close className='absolute inset-e-4 top-4 rounded-full p-1 opacity-70 ring-offset-background transition-all hover:bg-accent hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary'>
+        <SheetPrimitive.Close className='absolute inset-e-4 top-4 rounded-full p-1 opacity-70 ring-offset-background transition-all hover:bg-accent hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:opacity-100 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary'>
           <XIcon className='size-4' />
           <span className='sr-only'>关闭</span>
         </SheetPrimitive.Close>

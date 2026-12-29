@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FieldError, fieldErrorProps, focusField, type FormError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import {
   Table,
@@ -62,16 +63,21 @@ export function SeatsSection({
   const [seatId, setSeatId] = useState('')
   const [capacityInput, setCapacityInput] = useState('1')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<FormError | null>(null)
 
   useEffect(() => {
     if (!createOpen) {
       setSeatId('')
       setCapacityInput('1')
       setIsSubmitting(false)
-      setSubmitError(null)
+      setFormError(null)
     }
   }, [createOpen])
+
+  const fail = (field: string, message: string) => {
+    setFormError({ field, message })
+    focusField(field)
+  }
 
   const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -79,26 +85,26 @@ export function SeatsSection({
 
     const id = seatId.trim()
     if (!IDENTIFIER_PATTERN.test(id)) {
-      setSubmitError('席位 ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
+      fail('seat-id', '席位 ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
       return
     }
     if (seats.some((s) => s.id === id)) {
-      setSubmitError('席位已存在')
+      fail('seat-id', '席位已存在')
       return
     }
     const trimmedCapacity = capacityInput.trim()
     if (!/^\d+$/.test(trimmedCapacity)) {
-      setSubmitError('并发上限需为正整数')
+      fail('seat-capacity', '并发上限需为正整数')
       return
     }
     const capacity = Number(trimmedCapacity)
     if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 65536) {
-      setSubmitError('并发上限需在 1 到 65536 之间')
+      fail('seat-capacity', '并发上限需在 1 到 65536 之间')
       return
     }
 
     setIsSubmitting(true)
-    setSubmitError(null)
+    setFormError(null)
     try {
       await onCreateSeat({ id, capacity })
       setCreateOpen(false)
@@ -112,9 +118,9 @@ export function SeatsSection({
           setCreateOpen(false)
           return
         }
-        setSubmitError(error.message)
+        setFormError({ message: error.message })
       } else {
-        setSubmitError('创建席位失败，请稍后重试。')
+        setFormError({ message: '创建席位失败，请稍后重试。' })
       }
     } finally {
       setIsSubmitting(false)
@@ -253,11 +259,11 @@ export function SeatsSection({
                 席位 ID
               </label>
               <Input
-                id="seat-id"
+                {...fieldErrorProps('seat-id', formError)}
                 value={seatId}
                 onChange={(event) => {
                   setSeatId(event.target.value)
-                  if (submitError) setSubmitError(null)
+                  if (formError) setFormError(null)
                 }}
                 placeholder="例如 team-a"
                 autoComplete="off"
@@ -267,6 +273,7 @@ export function SeatsSection({
                 disabled={isSubmitting}
                 className="font-mono"
               />
+              <FieldError id="seat-id" error={formError} />
             </div>
 
             <div className="space-y-1.5">
@@ -274,7 +281,7 @@ export function SeatsSection({
                 并发上限
               </label>
               <Input
-                id="seat-capacity"
+                {...fieldErrorProps('seat-capacity', formError)}
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -283,18 +290,15 @@ export function SeatsSection({
                 value={capacityInput}
                 onChange={(event) => {
                   setCapacityInput(event.target.value)
-                  if (submitError) setSubmitError(null)
+                  if (formError) setFormError(null)
                 }}
                 disabled={isSubmitting}
                 className="tabular-nums"
               />
+              <FieldError id="seat-capacity" error={formError} />
             </div>
 
-            {submitError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {submitError}
-              </p>
-            ) : null}
+            <FieldError error={formError} />
 
             <DialogFooter>
               <Button

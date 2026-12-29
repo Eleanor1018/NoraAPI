@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowUpDown, ChevronRight, Plus, Search, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Plus, Search, X } from 'lucide-react'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -95,6 +95,31 @@ function RequestCounts({ completed, failed }: { completed: number; failed: numbe
         {formatCount(failed)}
       </span>
     </>
+  )
+}
+
+function SortHead({ active, ascending, className, onSort, children }: {
+  active: boolean
+  ascending?: boolean
+  className?: string
+  onSort: () => void
+  children: ReactNode
+}) {
+  const Icon = !active ? ArrowUpDown : ascending ? ArrowUp : ArrowDown
+  return (
+    <TableHead className={className} aria-sort={!active ? 'none' : ascending ? 'ascending' : 'descending'}>
+      <button
+        type="button"
+        onClick={onSort}
+        className={cn(
+          'inline-flex items-center gap-1 rounded-sm transition-colors hover:text-foreground',
+          active && 'text-foreground',
+        )}
+      >
+        <span>{children}</span>
+        <Icon aria-hidden="true" className={cn('size-3', active ? 'text-primary' : 'text-muted-foreground/80')} />
+      </button>
+    </TableHead>
   )
 }
 
@@ -314,40 +339,30 @@ export function WorkersSection({
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/65 hover:bg-muted/65">
-              <TableHead className="pl-5">
-                <button
-                  type="button"
-                  onClick={() => setSortBy('id')}
-                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
-                >
-                  实例 / 席位
-                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
-                </button>
-              </TableHead>
+              <SortHead className="pl-5" active={sortBy === 'id'} ascending onSort={() => setSortBy('id')}>
+                实例 / 席位
+              </SortHead>
               <TableHead>类型</TableHead>
               <TableHead>模型 / 提供方</TableHead>
               <TableHead>状态</TableHead>
               <TableHead className="text-right">并发</TableHead>
-              <TableHead className={cn(WIDE_ONLY, 'text-right')}>
-                <button
-                  type="button"
-                  onClick={() => setSortBy(sortBy === 'completed' ? 'failed' : 'completed')}
-                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
-                >
-                  完成 / 失败
-                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
-                </button>
-              </TableHead>
-              <TableHead className={cn(WIDE_ONLY, 'text-right')}>
-                <button
-                  type="button"
-                  onClick={() => setSortBy('last_seen')}
-                  className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
-                >
-                  最近活动
-                  <ArrowUpDown className="size-3 text-muted-foreground/80" />
-                </button>
-              </TableHead>
+              <SortHead
+                className={cn(WIDE_ONLY, 'text-right')}
+                active={sortBy === 'completed' || sortBy === 'failed'}
+                onSort={() => setSortBy(sortBy === 'completed' ? 'failed' : 'completed')}
+              >
+                <span className={cn(sortBy === 'failed' && 'font-normal')}>完成</span> /{' '}
+                <span className={cn(sortBy === 'completed' && 'font-normal')}>失败</span>
+                {sortBy === 'completed' && <span className="sr-only">，按完成数排序</span>}
+                {sortBy === 'failed' && <span className="sr-only">，按失败数排序</span>}
+              </SortHead>
+              <SortHead
+                className={cn(WIDE_ONLY, 'text-right')}
+                active={sortBy === 'last_seen'}
+                onSort={() => setSortBy('last_seen')}
+              >
+                最近活动
+              </SortHead>
               <TableHead className="pr-5 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -439,7 +454,8 @@ export function WorkersSection({
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => onRequestDrainAction(worker, !worker.draining)}
+                          aria-label={`${worker.draining ? '恢复' : '排空'} ${worker.id}`}
+                    onClick={() => onRequestDrainAction(worker, !worker.draining)}
                           className="h-8 px-3 text-xs"
                         >
                           {worker.draining ? '恢复' : '排空'}
@@ -448,7 +464,7 @@ export function WorkersSection({
                           variant="ghost"
                           size="icon"
                           onClick={() => onInspectWorker(worker.id)}
-                          aria-label={`查看 ${worker.id}`}
+                          aria-label={`查看 ${worker.id} 详情`}
                           className="hidden size-8 text-muted-foreground hover:text-primary @5xl/content:inline-flex"
                         >
                           <ChevronRight className="size-4" />
@@ -543,6 +559,7 @@ export function WorkersSection({
                   <Button
                     variant="ghost"
                     size="sm"
+                    aria-label={`查看 ${worker.id} 详情`}
                     onClick={() => onInspectWorker(worker.id)}
                     className="h-8 px-3 text-xs"
                   >
@@ -551,6 +568,7 @@ export function WorkersSection({
                   <Button
                     variant="outline"
                     size="sm"
+                    aria-label={`${worker.draining ? '恢复' : '排空'} ${worker.id}`}
                     onClick={() => onRequestDrainAction(worker, !worker.draining)}
                     className="h-8 px-3 text-xs"
                   >

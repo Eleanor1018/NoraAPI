@@ -16,7 +16,8 @@
   --accent-foreground: #452082;
   --destructive: #b3261e;
   --border: #e8e2f2;
-  --input: #d9d0e8;
+  /* Dark enough (3:1) to mark the edge of a field on every light surface. */
+  --input: #8d82a4;
   --ring: #7e51cf;
   --chart-1: #7042bf;
   --chart-2: #306e74;

@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Hint } from '@/components/ui/hint'
 import { formatCount, formatRate } from '@/lib/format'
 import { formatCacheHitRate, formatLatency, formatTps } from '@/lib/request-format'
 import type { RequestSummary } from '@/lib/requests'
@@ -35,25 +34,14 @@ export function performanceStats(summary?: RequestSummary, firstSamples?: number
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
-  const [open, setOpen] = useState(false)
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
-      <TooltipTrigger
-        type="button"
-        onClick={(event) => {
-          // Touch screens have no hover. Allow a tap to toggle the same hint.
-          event.preventDefault()
-          setOpen(!open)
-        }}
-        className="flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-xs text-muted-foreground hover:bg-primary/5 focus-visible:ring-2 @4xl/content:flex-row @4xl/content:gap-3"
-      >
-        <span className="underline decoration-primary/45 decoration-dotted underline-offset-4">{label}</span>
-        <span className="max-w-full text-base font-semibold break-words text-primary tabular-nums">{value}</span>
-      </TooltipTrigger>
-      <TooltipContent sideOffset={6} collisionPadding={12} className="max-w-64 leading-5">
-        {hint}
-      </TooltipContent>
-    </Tooltip>
+    <Hint
+      text={hint}
+      className="flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-xs text-muted-foreground hover:bg-primary/5 @4xl/content:flex-row @4xl/content:gap-3"
+    >
+      <span className="underline decoration-primary/45 decoration-dotted underline-offset-4">{label}</span>
+      <span className="max-w-full text-base font-semibold break-words text-primary tabular-nums">{value}</span>
+    </Hint>
   )
 }
 
