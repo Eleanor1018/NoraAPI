@@ -49,6 +49,7 @@ type issuedKey struct {
 }
 
 type overlay struct {
+	Scheduling      map[string]scheduler.Policy `json:",omitempty"`
 	Seats           []seatSpec
 	Backends        []binding
 	Keys            []issuedKey
@@ -70,7 +71,7 @@ type control struct {
 }
 
 func (s overlay) clone() overlay {
-	return overlay{Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
+	return overlay{Scheduling: maps.Clone(s.Scheduling), Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
 		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
@@ -131,6 +132,14 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 		}
 		g.pool.Extend(nil, []scheduler.Worker{spec})
 		g.used[digest] = true
+	}
+	for id, policy := range s.Scheduling {
+		// Deployment-file instances can disappear between restarts.
+		if _, _, exists := g.pool.Policy(id); !exists {
+			delete(s.Scheduling, id)
+		} else if !g.pool.SetPolicy(id, policy) {
+			return errors.New("invalid stored scheduling policy")
+		}
 	}
 	for id := range s.Activated {
 		g.pool.Activate(id)
