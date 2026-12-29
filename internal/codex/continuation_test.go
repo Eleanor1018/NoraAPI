@@ -96,7 +96,7 @@ func TestCheckpointDecisionMatchesSavedState(t *testing.T) {
 		}
 		s := newRPC(io.Discard, strings.NewReader(wire))
 		s.path = &telemetry.RunnerPath{}
-		err = s.continueTurn(q, c, h, func(turn.Event) error { return nil })
+		err = s.continueTurn(q, c, h, nil, func(turn.Event) error { return nil })
 		_, saved := s.threads[q.Scope]
 		if err != nil || s.path.Decision != want || saved != (want == "text") {
 			t.Fatalf("status=%s decision=%s saved=%t err=%v", status, s.path.Decision, saved, err)

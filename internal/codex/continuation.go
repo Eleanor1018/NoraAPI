@@ -21,10 +21,11 @@ func validScope(scope string) bool {
 // A checkpoint stores no prompt or reply. The CLI owns the ephemeral thread.
 // A caller can only append one user turn to an exact, acknowledged transcript.
 type checkpoint struct {
-	thread string
-	items  int
-	prefix [sha256.Size]byte
-	reply  [sha256.Size]byte
+	thread   string
+	items    int
+	prefix   [sha256.Size]byte
+	reply    [sha256.Size]byte
+	rawItems int // tool handoffs also bind the original client-side envelope
 }
 
 func fingerprint(req turn.Request, c *catalog, history []json.RawMessage) [sha256.Size]byte {
@@ -65,9 +66,13 @@ func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMess
 		return false
 	}
 	part := reply.Content[0]
-	return part.Type == "output_text" && len(part.Annotations) == 0 &&
-		sha256.Sum256([]byte(part.Text)) == p.reply &&
-		fingerprint(req, c, history[:p.items]) == p.prefix
+	if part.Type != "output_text" || len(part.Annotations) != 0 || sha256.Sum256([]byte(part.Text)) != p.reply {
+		return false
+	}
+	if p.rawItems != 0 {
+		return len(req.Input) == p.rawItems+2 && fingerprint(req, c, req.Input[:p.rawItems]) == p.prefix
+	}
+	return fingerprint(req, c, history[:p.items]) == p.prefix
 }
 
 // Only a completed CLI-local reasoning item may precede the visible
@@ -174,12 +179,16 @@ func (r *turnReceipt) valid() bool {
 	return r.returning == nil && r.offer == nil && r.reasoningID == "" && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
 }
 
-func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
+func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, output []string, emit turn.Emit) error {
 	previous := s.threads[req.Scope]
 	delete(s.threads, req.Scope)
 	id := previous.thread
 	inject := history
-	if previous.matches(req, c, history) {
+	raw := false
+	if s.pending != nil {
+		id, raw = s.pending.thread, true
+	} else if previous.matches(req, c, history) {
+		raw = previous.rawItems > 0
 		if s.path != nil {
 			s.path.Mode = "continue"
 		}
@@ -200,7 +209,13 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	receipt := &turnReceipt{visible: sha256.New()}
 	s.receipt = receipt
 	defer func() { s.receipt = nil }()
-	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
+	var err error
+	if s.pending != nil {
+		err = s.resumeTool(output, c, emit)
+	} else {
+		err = s.appendTurn(id, req, c, inject, emit)
+	}
+	if err != nil {
 		return err
 	}
 	save := !s.retire && !c.ambiguousReply && receipt.valid()
@@ -229,7 +244,13 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 		if s.threads == nil {
 			s.threads = make(map[string]checkpoint)
 		}
-		s.threads[req.Scope] = checkpoint{thread: id, items: len(history), prefix: fingerprint(req, c, history), reply: receipt.final}
+		cp := checkpoint{thread: id, items: len(history), reply: receipt.final}
+		prefix := history
+		if raw {
+			cp.rawItems, prefix = len(req.Input), req.Input
+		}
+		cp.prefix = fingerprint(req, c, prefix)
+		s.threads[req.Scope] = cp
 	}
 	return nil
 }

@@ -122,7 +122,7 @@ func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, re
 	switch {
 	case !representable:
 		r.block("tool_kind")
-	case r.seen || r.messageStarted || r.reasoningID != "" || [sha256.Size]byte(r.visible.Sum(nil)) != sha256.Sum256(nil):
+	case r.returning != nil || r.seen || r.messageStarted || r.reasoningID != "" || [sha256.Size]byte(r.visible.Sum(nil)) != sha256.Sum256(nil):
 		r.block("intermediate")
 	case o == nil:
 		r.block("tool_missing")
@@ -134,6 +134,19 @@ func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, re
 		r.block("tool_args")
 	}
 	return r.blocked == ""
+}
+
+func (r *turnReceipt) repeated(id string) bool {
+	return r.used[sha256.Sum256([]byte(id))]
+}
+
+// The process lease ceiling also bounds the number of call fingerprints.
+func (r *turnReceipt) handoff(rpcID int64, thread string, call turn.Call) *pendingTool {
+	if r.used == nil {
+		r.used = make(map[[sha256.Size]byte]bool)
+	}
+	r.used[r.offer.id] = true
+	return &pendingTool{rpcID: rpcID, thread: thread, turnID: r.offer.turn, call: toolDigest(call), offer: r.offer, used: r.used}
 }
 
 type inputText struct {
@@ -180,6 +193,10 @@ func (s *rpc) resumeTool(output []string, c *catalog, emit turn.Emit) error {
 	s.beginWait()
 	if s.write.Encode(object{"id": p.rpcID, "result": result}) != nil {
 		return turn.ErrUnavailable
+	}
+	if s.receipt != nil {
+		s.receipt.returning = &toolReturn{offer: p.offer, parts: parts}
+		s.receipt.used = p.used
 	}
 	s.pending = nil
 	return s.stream(p.thread, p.turnID, c, emit)
