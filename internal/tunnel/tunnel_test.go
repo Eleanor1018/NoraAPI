@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -211,5 +212,65 @@ func checkReconnect(t *testing.T, mismatch string) {
 		case <-ctx.Done():
 			t.Fatal("failed to reconnect")
 		}
+	}
+}
+
+func TestDroppedTunnelRejoinsOnFirstRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	id := worker.Identity{ID: "host", Model: "m", Seat: "s"}
+	link := new(Link)
+	client := worker.Client{Identity: id, Secret: "key", URL: "https://runner.invalid", Transport: link}
+	events := make(chan bool, 4)
+	var attempts atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
+			pinned := client
+			pinned.Transport = transport
+			return pinned.Healthy(ctx)
+		}, func(online bool) {
+			select {
+			case events <- online:
+			case <-ctx.Done():
+			}
+		})
+	}))
+	// Drop the actual TCP connection. Closing one HTTP/2 stream would
+	// exercise cancellation, not transport loss.
+	first := make(chan net.Conn, 1)
+	server.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateHijacked && attempts.Load() == 1 {
+			first <- c
+		}
+	}
+	server.Start()
+	defer server.Close()
+	go Connect(ctx, server.URL, id.ID, client.Secret, worker.Handler(id, client.Secret, echo{}))
+	wait := func(want bool) {
+		t.Helper()
+		select {
+		case ok := <-events:
+			if ok != want || (link.conn.Load() != nil) != want {
+				t.Fatalf("expected online=%t, got %t", want, ok)
+			}
+		case <-ctx.Done():
+			t.Fatalf("waiting for online=%t, attempts=%d", want, attempts.Load())
+		}
+	}
+	wait(true)
+	start := time.Now()
+	select {
+	case conn := <-first:
+		conn.Close()
+	case <-ctx.Done():
+		t.Fatal("no upgraded connection")
+	}
+	wait(false)
+	t.Logf("withdrew dead tunnel after %v", time.Since(start))
+	wait(true)
+	t.Logf("replacement healthy after %v, attempts=%d", time.Since(start), attempts.Load())
+	if attempts.Load() != 2 || !client.Healthy(ctx) {
+		t.Fatal("missed the first reconnect")
 	}
 }

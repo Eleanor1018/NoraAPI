@@ -48,6 +48,19 @@ func (l *Link) RoundTrip(r *http.Request) (*http.Response, error) {
 	return cc.RoundTrip(r)
 }
 
+// HTTP/2 closes its transport when the peer disappears. Wake Accept
+// immediately so the dead link cannot block the Runner's first retry.
+// Cancelling a single stream never closes this shared connection.
+type linkConn struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c *linkConn) Close() error {
+	c.cancel()
+	return c.Conn.Close()
+}
+
 // Accept must only be called after authentication. Never replace a live
 // connection or publish one to the scheduler until its identity matches.
 func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context.Context, http.RoundTripper) bool, observe func(bool)) {
@@ -71,7 +84,7 @@ func (l *Link) Accept(w http.ResponseWriter, r *http.Request, probe func(context
 	transport.ReadIdleTimeout = 20 * time.Second
 	transport.PingTimeout = 10 * time.Second
 	transport.WriteByteTimeout = 10 * time.Second
-	cc, err := transport.NewClientConn(conn)
+	cc, err := transport.NewClientConn(&linkConn{Conn: conn, cancel: cancel})
 	if err != nil {
 		return
 	}
