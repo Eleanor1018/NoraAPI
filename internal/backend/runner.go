@@ -59,6 +59,9 @@ func Runner(client worker.Client) Endpoint {
 			if path != nil && path.Mode != "" {
 				rec.RunnerPath = path
 			}
+			if !textOnly && err == nil && rec.FirstMS == nil {
+				rec.Reason = "empty_output"
+			}
 			return err
 		}
 		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
