@@ -67,14 +67,26 @@ type turnReceipt struct {
 	visible      hash.Hash
 	final        [sha256.Size]byte
 	seen, unsafe bool
+	offer        *toolOffer
 }
 
 func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) {
 	var item struct {
-		ThreadID string
-		Item     struct{ Type, Phase, Text string }
+		ThreadID, TurnID string
+		Item             struct {
+			Type, Phase, Text, Tool, ID, Status, Namespace string
+			Arguments                                      json.RawMessage
+		}
 	}
-	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread || item.Item.Type != "agentMessage" ||
+	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread || r.offer != nil {
+		r.unsafe = true
+		return
+	}
+	if item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
+		r.offer = &toolOffer{turn: item.TurnID, id: item.Item.ID, alias: item.Item.Tool, args: sha256.Sum256(item.Item.Arguments)}
+		return
+	}
+	if item.Item.Type != "agentMessage" ||
 		(item.Item.Phase != "" && item.Item.Phase != "final_answer") {
 		r.unsafe = true
 		return
@@ -88,7 +100,7 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 	}
 }
 func (r *turnReceipt) valid() bool {
-	return !r.unsafe && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
+	return r.offer == nil && !r.unsafe && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
 }
 
 func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
@@ -110,6 +122,10 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	defer func() { s.receipt = nil }()
 	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
 		return err
+	}
+	if p := s.pending; p != nil {
+		p.scope, p.items, p.prefix = req.Scope, len(req.Input), fingerprint(req, c, req.Input)
+		return nil
 	}
 	if !s.retire && receipt.valid() {
 		if s.threads == nil {

@@ -56,3 +56,28 @@ func toolItem(raw json.RawMessage, item any) bool {
 	d.DisallowUnknownFields()
 	return d.Decode(item) == nil
 }
+
+// A single dynamic call must be the only item observed before the client
+// handoff. Hidden reasoning, visible text or compaction makes it ambiguous.
+type toolOffer struct {
+	turn, id, alias string
+	args            [sha256.Size]byte
+}
+
+func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage) bool {
+	o := r.offer
+	return o != nil && !r.unsafe && !r.seen && o.turn == turnID && o.id == id && o.alias == alias &&
+		o.args == sha256.Sum256(args) && [sha256.Size]byte(r.visible.Sum(nil)) == sha256.Sum256(nil)
+}
+
+func (s *rpc) resumeTool(text string, c *catalog, emit turn.Emit) error {
+	p := s.pending
+	// No turn/start, no history injection and no command execution. The
+	// current authorized HTTP request owns the remainder of the CLI turn.
+	result := object{"success": true, "contentItems": []object{{"type": "inputText", "text": text}}}
+	if s.write.Encode(object{"id": p.rpcID, "result": result}) != nil {
+		return turn.ErrUnavailable
+	}
+	s.pending = nil
+	return s.stream(p.thread, c, emit)
+}

@@ -30,6 +30,7 @@ type process struct {
 
 const (
 	idleLimit      = 90 * time.Second
+	toolIdleLimit  = 15 * time.Second
 	maxProcessUses = 32
 	maxThreads     = 8
 )
@@ -65,7 +66,11 @@ func (s *processSlot) discard() {
 
 func (s *processSlot) expire() {
 	var timer *time.Timer
-	timer = time.AfterFunc(idleLimit, func() {
+	limit := idleLimit
+	if s.proc.pending != nil {
+		limit = toolIdleLimit
+	}
+	timer = time.AfterFunc(limit, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.idle == timer {
@@ -76,6 +81,10 @@ func (s *processSlot) expire() {
 }
 
 func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
+	return r.withProcess(ctx, nil, nil, func(s *rpc, _ string) error { return fn(s) })
+}
+
+func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, fn func(*rpc, string) error) error {
 	slot := r.slot
 	if slot == nil {
 		slot = &processSlot{}
@@ -97,6 +106,18 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 	if slot.idle != nil {
 		slot.idle.Stop()
 		slot.idle = nil
+	}
+	// An unanswered tool owns the CLI until one exact continuation.
+	// A probe or different request starts fresh before any RPC is sent.
+	var output string
+	if slot.proc != nil && slot.proc.pending != nil {
+		var ok bool
+		if req != nil {
+			output, ok = slot.proc.pending.matches(*req, c)
+		}
+		if !ok {
+			slot.discard()
+		}
 	}
 	if slot.proc == nil {
 		p, err := r.startProcess()
@@ -132,7 +153,7 @@ func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
 		}
 	}
 	p.uses++
-	err := fn(p.rpc)
+	err := fn(p.rpc, output)
 	keep = err == nil
 	return err
 }
@@ -173,7 +194,13 @@ func (r Runner) startProcess() (*process, error) {
 		cleanup()
 		return nil, turn.ErrUnavailable
 	}
-	return &process{rpc: newRPC(in, out), cancel: cancel, close: func() {
+	s := newRPC(in, out)
+	return &process{rpc: s, cancel: cancel, close: func() {
+		// EOF on an unanswered dynamic tool may be interpreted as an error
+		// result. Stop the process group before closing the pipe.
+		if s.pending != nil {
+			_ = cmd.Cancel()
+		}
 		_ = in.Close()
 		kill := time.AfterFunc(2*time.Second, cancel)
 		_, _ = io.Copy(io.Discard, out)

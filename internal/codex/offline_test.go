@@ -184,13 +184,13 @@ func TestOfflineCLI(t *testing.T) {
 	if n.Load() != 6 {
 		t.Fatal("unexpected upstream replay", n.Load())
 	}
-	// A tool interrupt must retire its process. A stable scoped conversation
-	// retains its upstream cache key even after another session intervenes.
+	// Authenticated tool round-trips and exact text continuations preserve
+	// their own CLI cache keys. Other scopes and edited history start fresh.
 	var k [6]string
 	for i := range k {
 		k[i] = <-keys
 	}
-	if k[0] == k[1] || k[2] == "" || k[2] == k[3] || k[2] != k[4] || k[4] == k[5] {
+	if k[0] == "" || k[0] != k[1] || k[0] == k[2] || k[2] == "" || k[2] == k[3] || k[2] != k[4] || k[4] == k[5] {
 		t.Fatalf("unexpected upstream key changes %q", k)
 	}
 }

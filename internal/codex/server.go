@@ -69,7 +69,10 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 	if err != nil {
 		return err
 	}
-	return r.withServer(ctx, func(s *rpc) error {
+	return r.withProcess(ctx, &req, c, func(s *rpc, output string) error {
+		if s.pending != nil {
+			return s.resumeTool(output, c, emit)
+		}
 		if r.slot != nil && len(req.Scope) == 64 {
 			return s.continueTurn(req, c, history, emit)
 		}
@@ -127,6 +130,7 @@ type rpc struct {
 	started   int
 	threads   map[string]checkpoint
 	receipt   *turnReceipt
+	pending   *pendingTool
 	retire    bool // Do not reuse after interrupted tools or incomplete probes.
 	plan      string
 	accountID string // Local comparison only. Never leave the Runner.
@@ -174,6 +178,12 @@ func (s *rpc) call(method string, params object, result any) error {
 			return err
 		}
 		if m.ID == nil {
+			if s.pending != nil {
+				switch m.Method {
+				case "error", "turn/completed", "thread/compacted", "item/started", "item/completed", "item/agentMessage/delta", "serverRequest/resolved":
+					return turn.ErrUnavailable
+				}
+			}
 			continue
 		}
 		var id int
@@ -272,6 +282,13 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			event, err := c.resolve(p.Tool, p.CallID, p.Arguments)
 			if err != nil {
 				return err
+			}
+			if s.receipt != nil && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments) && !event.Call.Custom {
+				var id *int64
+				if json.Unmarshal(m.ID, &id) == nil && id != nil && *id >= 0 {
+					s.pending = &pendingTool{rpcID: *id, thread: thread, call: toolDigest(*event.Call)}
+					return emit(event)
+				}
 			}
 			s.retire = true
 			// No tool runs here. The next HTTP request supplies the result in history.
