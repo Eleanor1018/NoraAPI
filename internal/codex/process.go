@@ -15,12 +15,13 @@ import (
 // One process per Runner, never a global cache. Requests and account probes
 // already serialize through account.Monitor. Keep that invariant here too.
 type processSlot struct {
-	leased    atomic.Bool
-	mu        sync.Mutex
-	proc      *process
-	idle      *time.Timer
-	idleUntil time.Time
-	closed    bool
+	leased      atomic.Bool
+	mu          sync.Mutex
+	proc        *process
+	idle        *time.Timer
+	idleUntil   time.Time
+	closed      bool
+	threadLimit int // Zero uses the default budget.
 }
 
 type process struct {
@@ -40,8 +41,11 @@ const (
 
 // After the rotation point a process may finish existing conversations,
 // but must never create another thread.
-func (p *process) full() bool {
-	return p.uses >= rotateAfter || p.started >= maxThreads
+func (p *process) full(limit int) bool {
+	if limit == 0 {
+		limit = maxThreads
+	}
+	return p.uses >= rotateAfter || p.started >= limit
 }
 
 // WithReuse shares the isolated CLI across calls on the returned Runner.
@@ -140,7 +144,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			}
 			slot.discard()
 		}
-	} else if p != nil && p.full() && req != nil {
+	} else if p != nil && p.full(slot.threadLimit) && req != nil {
 		// A full process can still serve probes and exact continuations.
 		// Rotate before any request that would create another thread.
 		previous := p.threads[req.Scope]
@@ -169,7 +173,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	stop := context.AfterFunc(ctx, p.cancel)
 	keep := false
 	defer func() {
-		exhausted := p.uses >= maxProcessUses || (p.full() && p.pending == nil && len(p.threads) == 0)
+		exhausted := p.uses >= maxProcessUses || (p.full(slot.threadLimit) && p.pending == nil && len(p.threads) == 0)
 		if exhausted && path != nil && (path.Decision == "text" || path.Decision == "tool_wait") {
 			path.Decision = "process_limit"
 		}
