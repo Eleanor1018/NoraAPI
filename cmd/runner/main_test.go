@@ -2,11 +2,27 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/codex"
 	"github.com/Eleanor1018/NoraAPI/internal/textcli"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
+
+func TestInvalidCodexThreadLimitStopsBeforeVerify(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("NORA_CODEX_REUSE", "1")
+	id := worker.Identity{Provider: "codex", AuthMode: account.Subscription}
+	for _, raw := range []string{"", "-1", "0", "17", "1.5", "invalid", "99999999999999999999"} {
+		t.Setenv("NORA_CODEX_MAX_THREADS", raw)
+		err := startRunner(t.Context(), codex.Runner{}, id, "", "", "", false)
+		if err == nil || !strings.Contains(err.Error(), "NORA_CODEX_MAX_THREADS") {
+			t.Errorf("thread limit %q: %v", raw, err)
+		}
+	}
+}
 
 func TestExplicitSubscription(t *testing.T) {
 	for provider, keyName := range map[string]string{"claude": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"} {

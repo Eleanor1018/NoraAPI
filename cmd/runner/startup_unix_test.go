@@ -48,6 +48,7 @@ func TestCodexStartup(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("NORA_CODEX_PLAN", "free")
+	t.Setenv("NORA_CODEX_MAX_THREADS", "16")
 	id := worker.Identity{ID: "test", Seat: "test", Provider: "codex", AuthMode: account.Subscription, Model: "test"}
 	const separate = "schema init auth close init auth limits models close"
 	// Stop at gateway URL validation after the synchronous monitor probe.
@@ -69,6 +70,9 @@ func TestCodexStartup(t *testing.T) {
 			}
 			t.Setenv("CODEX_HOME", home)
 			t.Setenv("NORA_CODEX_REUSE", tc.reuse)
+			if tc.verifyOnly || tc.reuse == "0" {
+				t.Setenv("NORA_CODEX_MAX_THREADS", "invalid")
+			}
 			cli := codex.Runner{Binary: bin, Account: "test@example.org", ExpectedPlan: tc.plan}
 			err := startRunner(t.Context(), cli, id, strings.Repeat("k", 32), "://", "", tc.verifyOnly)
 			if tc.wantErr == "" {

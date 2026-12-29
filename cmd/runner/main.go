@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -132,11 +133,26 @@ func run() {
 	}
 }
 
+func reuseCodex(r codex.Runner) (codex.Runner, error) {
+	raw, set := os.LookupEnv("NORA_CODEX_MAX_THREADS")
+	if !set {
+		return r.WithReuse(), nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return codex.Runner{}, errors.New("thread limit must be an integer")
+	}
+	return r.WithThreadLimit(n)
+}
+
 func startRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, secret, connect, addr string, verifyOnly bool) error {
 	// The monitor can borrow Verify's empty server and recheck the account.
 	// Register Close first so the monitor stops before the profile is released.
 	if r, ok := cli.(codex.Runner); ok && !verifyOnly && id.AuthMode == account.Subscription && os.Getenv("NORA_CODEX_REUSE") == "1" {
-		warm := r.WithReuse()
+		warm, err := reuseCodex(r)
+		if err != nil {
+			return fmt.Errorf("NORA_CODEX_MAX_THREADS: %w", err)
+		}
 		defer warm.Close()
 		cli = warm
 	}
