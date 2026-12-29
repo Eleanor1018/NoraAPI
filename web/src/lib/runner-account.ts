@@ -53,6 +53,7 @@ export interface RunnerAccount {
   plan?: string
   checkedAt: number
   listed?: boolean
+  modelListings: Map<string, boolean>
   allowed?: boolean
   restartRequired: boolean
   limited: boolean
@@ -78,7 +79,7 @@ function parseWindow(raw: unknown): UsageWindow | undefined {
   }
 }
 
-export function parseAccount(raw: unknown): RunnerAccount | undefined {
+export function parseAccount(raw: unknown, models: string[]): RunnerAccount | undefined {
   if (!raw || typeof raw !== 'object') return
   const data = raw as Record<string, unknown>
   const { login } = data
@@ -91,8 +92,16 @@ export function parseAccount(raw: unknown): RunnerAccount | undefined {
       login !== 'mismatch')
   )
     return
+  const modelListings = new Map<string, boolean>()
+  const listings = data.model_listings
+  if (listings && typeof listings === 'object') {
+    for (const [model, listed] of Object.entries(listings)) {
+      if (models.includes(model) && typeof listed === 'boolean') modelListings.set(model, listed)
+    }
+  }
   return {
     login,
+    modelListings,
     plan: typeof data.plan === 'string' ? plans.get(data.plan) : undefined,
     checkedAt,
     listed: typeof data.listed === 'boolean' ? data.listed : undefined,

@@ -112,7 +112,7 @@ export interface CreateKeyInput extends KeyPolicyInput {
 export interface CreateRunnerBackendInput {
   id: string
   seat: string
-  model: string
+  models: string[]
   kind: 'runner'
   provider: RunnerProvider
   auth_mode: RunnerAuthMode
@@ -244,7 +244,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
     online: Boolean(raw.online ?? raw.healthy),
-    account: subscription ? parseAccount(raw.account) : undefined,
+    account: subscription ? parseAccount(raw.account, models) : undefined,
     draining: Boolean(raw.draining),
     busy,
     active,
@@ -635,7 +635,9 @@ export function createBackend(
   const payload = {
     id: input.id,
     seat: input.seat,
-    model: input.model,
+    ...(input.models.length === 1
+      ? { model: input.models[0] }
+      : { models: input.models.map(model => ({ model })) }),
     kind: 'runner',
     auth_mode: input.auth_mode,
     provider: input.provider,

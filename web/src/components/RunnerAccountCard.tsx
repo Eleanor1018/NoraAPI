@@ -15,6 +15,10 @@ function duration(minutes: number) {
   return minutes + ' 分钟'
 }
 
+function listingLabel(listed?: boolean) {
+  return listed == null ? '未知' : listed ? '已列出' : '未列出'
+}
+
 export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
   if (worker.auth_mode !== 'subscription') return null
   const title = providerName(worker.provider) + ' 账号'
@@ -40,10 +44,12 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
               <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <dt className="text-muted-foreground">套餐</dt>
                 <dd className="text-right">{a.plan ?? '未知'}</dd>
-                <dt className="text-muted-foreground">配置模型</dt>
-                <dd className="text-right">
-                  {a.listed == null ? '未知' : a.listed ? '已列出' : '未列出'}
-                </dd>
+                {worker.models.length === 1 && (
+                  <>
+                    <dt className="text-muted-foreground">配置模型</dt>
+                    <dd className="text-right">{listingLabel(a.listed)}</dd>
+                  </>
+                )}
                 <dt className="text-muted-foreground">订阅额度</dt>
                 <dd className="text-right">{issue ?? (a.allowed ? '可用' : '未知')}</dd>
               </dl>
@@ -79,6 +85,21 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
             </>
           )}
         </>
+      )}
+      {worker.models.length > 1 && (
+        <ul aria-label="授权模型" className="mt-3 max-h-44 space-y-1.5 overflow-y-auto border-t border-primary/10 pt-3 text-xs">
+          {worker.models.map(model => {
+            const listed = a?.modelListings.get(model)
+            return (
+              <li key={model} className="flex items-center justify-between gap-2">
+                <span className="break-all font-mono">{model}</span>
+                <span className="shrink-0 rounded-full bg-background/80 px-2 py-1 text-muted-foreground">
+                  {worker.provider === 'antigravity' && listed === false ? '未列出 · 停派' : listingLabel(listed)}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
       )}
     </section>
   )
