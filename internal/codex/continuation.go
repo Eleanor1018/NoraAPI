@@ -73,10 +73,18 @@ func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMess
 // The CLI may keep reasoning, compaction or intermediate assistant messages
 // the client never received. Continue only after one verified text reply.
 type turnReceipt struct {
-	visible                      hash.Hash
-	final                        [sha256.Size]byte
-	seen, unsafe, messageStarted bool
-	offer                        *toolOffer
+	visible              hash.Hash
+	final                [sha256.Size]byte
+	seen, messageStarted bool
+	blocked              string
+	offer                *toolOffer
+}
+
+// Keep only the first reason. Never store event payloads or vendor strings.
+func (r *turnReceipt) block(reason string) {
+	if r.blocked == "" {
+		r.blocked = reason
+	}
 }
 
 func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) {
@@ -88,29 +96,37 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		}
 	}
 	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread || r.offer != nil {
-		r.unsafe = true
+		r.block("unknown")
 		return
 	}
 	if !r.messageStarted && item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
 		r.offer = &toolOffer{turn: item.TurnID, id: item.Item.ID, alias: item.Item.Tool, args: sha256.Sum256(item.Item.Arguments)}
 		return
 	}
-	if item.Item.Type != "agentMessage" ||
-		(item.Item.Phase != "" && item.Item.Phase != "final_answer") {
-		r.unsafe = true
+	switch item.Item.Type {
+	case "agentMessage":
+		if item.Item.Phase != "" && item.Item.Phase != "final_answer" {
+			r.block("intermediate")
+			return
+		}
+	case "reasoning":
+		r.block("reasoning")
+		return
+	default:
+		r.block("unknown")
 		return
 	}
 	r.messageStarted = true
 	if completed {
 		if r.seen || item.Item.Text == "" {
-			r.unsafe = true
+			r.block("multiple")
 		}
 		r.seen = true
 		r.final = sha256.Sum256([]byte(item.Item.Text))
 	}
 }
 func (r *turnReceipt) valid() bool {
-	return r.offer == nil && !r.unsafe && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
+	return r.offer == nil && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
 }
 
 func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
@@ -119,8 +135,17 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	id := previous.thread
 	inject := history
 	if previous.matches(req, c, history) {
+		if s.path != nil {
+			s.path.Mode = "continue"
+		}
 		inject = history[previous.items+1:]
 	} else {
+		if s.path != nil && s.path.Fallback == "" {
+			s.path.Fallback = "no_checkpoint"
+			if previous.thread != "" {
+				s.path.Fallback = "history"
+			}
+		}
 		var err error
 		id, err = s.startThread(req, c)
 		if err != nil {
@@ -132,6 +157,20 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 	defer func() { s.receipt = nil }()
 	if err := s.appendTurn(id, req, c, inject, emit); err != nil {
 		return err
+	}
+	if s.path != nil {
+		switch {
+		case receipt.blocked != "":
+			s.path.Decision = receipt.blocked
+		case s.pending != nil:
+			s.path.Decision = "tool_wait"
+		case s.retire:
+			s.path.Decision = "tool_rejected"
+		case receipt.valid():
+			s.path.Decision = "text"
+		default:
+			s.path.Decision = "incomplete"
+		}
 	}
 	if p := s.pending; p != nil {
 		p.scope, p.items, p.prefix = req.Scope, len(req.Input), fingerprint(req, c, req.Input)

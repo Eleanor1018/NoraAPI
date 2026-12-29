@@ -66,7 +66,7 @@ type toolOffer struct {
 
 func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage) bool {
 	o := r.offer
-	return o != nil && !r.unsafe && !r.seen && o.turn == turnID && o.id == id && o.alias == alias &&
+	return o != nil && r.blocked == "" && !r.seen && o.turn == turnID && o.id == id && o.alias == alias &&
 		o.args == sha256.Sum256(args) && [sha256.Size]byte(r.visible.Sum(nil)) == sha256.Sum256(nil)
 }
 
@@ -75,6 +75,7 @@ func (s *rpc) resumeTool(text string, c *catalog, emit turn.Emit) error {
 	// No turn/start, no history injection and no command execution. The
 	// current authorized HTTP request owns the remainder of the CLI turn.
 	result := object{"success": true, "contentItems": []object{{"type": "inputText", "text": text}}}
+	s.beginWait()
 	if s.write.Encode(object{"id": p.rpcID, "result": result}) != nil {
 		return turn.ErrUnavailable
 	}

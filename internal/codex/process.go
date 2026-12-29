@@ -109,6 +109,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	}
 	// An unanswered tool owns the CLI until one exact continuation.
 	// A probe or different request starts fresh before any RPC is sent.
+	path := turn.Path(ctx)
 	var output string
 	if slot.proc != nil && slot.proc.pending != nil {
 		var ok bool
@@ -116,8 +117,15 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			output, ok = slot.proc.pending.matches(*req, c)
 		}
 		if !ok {
+			if path != nil {
+				path.Fallback = "tool_mismatch"
+			}
 			slot.discard()
 		}
+	}
+	start := time.Now()
+	if path != nil {
+		path.ProcessReused = slot.proc != nil
 	}
 	if slot.proc == nil {
 		p, err := r.startProcess()
@@ -127,11 +135,16 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		slot.proc = p
 	}
 	p := slot.proc
+	p.path = path
+	defer func() { p.path = nil }()
 	// A request owns cancellation only for its lease. A late cancellation
 	// cannot kill the next request or reinsert an interrupted process.
 	stop := context.AfterFunc(ctx, p.cancel)
 	keep := false
 	defer func() {
+		if path != nil && (path.Decision == "text" || path.Decision == "tool_wait") && (p.uses >= maxProcessUses || p.started >= maxThreads) {
+			path.Decision = "process_limit"
+		}
 		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || p.uses >= maxProcessUses || p.started >= maxThreads {
 			slot.discard()
 		} else {
@@ -143,6 +156,10 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 			return err
 		}
 	}
+	if path != nil {
+		path.StartupMS = time.Since(start).Milliseconds()
+		start = time.Now()
+	}
 	if len(r.offlineArgs) == 0 {
 		oldID, oldPlan := p.accountID, p.plan
 		if err := p.verifyAccount(r.Account, r.ExpectedPlan); err != nil {
@@ -151,6 +168,9 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		if p.uses > 0 && (oldID != p.accountID || oldPlan != p.plan) {
 			return errMismatch
 		}
+	}
+	if path != nil {
+		path.VerifyMS = time.Since(start).Milliseconds()
 	}
 	// Account verification can outlive a disconnected client.
 	if err := ctx.Err(); err != nil {

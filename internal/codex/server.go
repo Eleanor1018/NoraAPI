@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
@@ -70,6 +71,19 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		return err
 	}
 	return r.withProcess(ctx, &req, c, func(s *rpc, output string) error {
+		if s.path != nil {
+			s.stage = time.Now()
+			emit = s.timeFirst(emit)
+			s.path.Mode, s.path.Decision = "new", "untracked"
+			switch {
+			case s.pending != nil:
+				s.path.Mode = "tool"
+			case r.slot == nil:
+				s.path.Fallback = "disabled"
+			case !validScope(req.Scope):
+				s.path.Fallback = "no_scope"
+			}
+		}
 		if s.pending != nil {
 			return s.resumeTool(output, c, emit)
 		}
@@ -118,6 +132,7 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 	if req.Effort != "" {
 		params["effort"] = req.Effort
 	}
+	s.beginWait()
 	if err := s.call("turn/start", params, nil); err != nil {
 		return err
 	}
@@ -127,6 +142,8 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
+	path      *telemetry.RunnerPath // only attached for the current lease
+	stage     time.Time
 	started   int
 	threads   map[string]checkpoint
 	receipt   *turnReceipt
@@ -244,7 +261,7 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			continue
 		case "thread/compacted":
 			if s.receipt != nil {
-				s.receipt.unsafe = true
+				s.receipt.block("compaction")
 			}
 			continue
 		case "thread/tokenUsage/updated":
