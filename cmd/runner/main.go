@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -126,9 +127,22 @@ func run() {
 	if !*verify && (id.ID == "" || id.Seat == "" || len(secret) < 32) {
 		log.Fatal("runner requires worker identity, model, seat and a dedicated key")
 	}
+	if err := startRunner(ctx, cli, id, secret, *connect, *addr, *verify); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func startRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, secret, connect, addr string, verifyOnly bool) error {
+	// The monitor can borrow Verify's empty server and recheck the account.
+	// Register Close first so the monitor stops before the profile is released.
+	if r, ok := cli.(codex.Runner); ok && !verifyOnly && id.AuthMode == account.Subscription && os.Getenv("NORA_CODEX_REUSE") == "1" {
+		warm := r.WithReuse()
+		defer warm.Close()
+		cli = warm
+	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err = cli.Verify(startup)
-	if *verify && err == nil && id.AuthMode == account.Subscription {
+	err := cli.Verify(startup)
+	if verifyOnly && err == nil && id.AuthMode == account.Subscription {
 		var a account.Snapshot
 		a, err = cli.ProbeModels(startup, id.ModelIDs(), nil)
 		if err == nil {
@@ -137,21 +151,10 @@ func run() {
 	}
 	cancel()
 	if err != nil {
-		log.Fatal(*provider, " CLI setup failed: ", err)
+		return fmt.Errorf("%s CLI setup failed: %w", id.Provider, err)
 	}
-	if *verify {
-		return
-	}
-	if err := serveRunner(ctx, cli, id, secret, *connect, *addr); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, secret, connect, addr string) error {
-	if r, ok := cli.(codex.Runner); ok && id.AuthMode == account.Subscription && os.Getenv("NORA_CODEX_REUSE") == "1" {
-		warm := r.WithReuse()
-		defer warm.Close() // Stop the monitor before releasing its CLI profile.
-		cli = warm
+	if verifyOnly {
+		return nil
 	}
 	if r, ok := cli.(textcli.Runner); ok && id.Provider == "antigravity" && os.Getenv("NORA_AGY_REUSE") == "1" {
 		warm := r.WithAgyReuse()
