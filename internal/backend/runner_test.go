@@ -64,8 +64,26 @@ func TestRunnerDispatchAndFirstContent(t *testing.T) {
 	}
 }
 
+const usageFrames = `{"event":{"keep_alive":true}}{"event":{"usage":{"input_tokens":7,"cached_tokens":4}}}`
+
+func runnerWithFrames(t *testing.T, provider, frames string) Endpoint {
+	t.Helper()
+	calls := 0
+	client := worker.Client{Identity: worker.Identity{Provider: provider, Model: "m"}, URL: "http://runner"}
+	client.Transport = runnerTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		defer r.Body.Close()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(frames))}, nil
+	})
+	t.Cleanup(func() {
+		if calls != 1 {
+			t.Errorf("expected one runner call, got %d", calls)
+		}
+	})
+	return Runner(client)
+}
+
 func TestRunnerEmptyOutput(t *testing.T) {
-	const usage = `{"event":{"keep_alive":true}}{"event":{"usage":{"input_tokens":7,"cached_tokens":4}}}`
 	const ok = `{"end":"ok"}`
 	const tool = `{"event":{"call":{"call_id":"c1","name":"read","arguments":"{}"}}}`
 	for _, tc := range []struct {
@@ -73,32 +91,65 @@ func TestRunnerEmptyOutput(t *testing.T) {
 		wantErr                        error
 		content                        bool
 	}{
-		{"usage only", "codex", usage + ok, "empty_output", nil, false},
-		{"legacy", "", usage + ok, "empty_output", nil, false},
-		{"tool only", "codex", usage + tool + ok, "", nil, true},
-		{"failed", "codex", usage + `{"end":"unavailable"}`, "", turn.ErrUnavailable, false},
-		{"other provider", "claude", usage + ok, "", nil, false},
+		{"legacy", "", ok, "empty_output", nil, false},
+		{"tool only", "codex", tool + ok, "", nil, true},
+		{"failed", "codex", `{"end":"unavailable"}`, "", turn.ErrUnavailable, false},
+		{"other provider", "claude", ok, "", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			client := worker.Client{Identity: worker.Identity{Provider: tc.provider, Model: "m"}, URL: "http://runner"}
-			client.Transport = runnerTransport(func(r *http.Request) (*http.Response, error) {
-				calls++
-				defer r.Body.Close()
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.frames))}, nil
-			})
+			runner := runnerWithFrames(t, tc.provider, usageFrames+tc.frames)
 			rec := telemetry.Record{StartedAt: time.Now(), Protocol: Responses}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-			err := Runner(client).Execute(w, r, []byte(`{"model":"m","input":"hi"}`), &rec)
-			if err != tc.wantErr || calls != 1 || rec.Reason != tc.reason || (rec.FirstMS != nil) != tc.content || rec.RunnerPath != nil {
-				t.Fatalf("calls %d, err %v, record %+v", calls, err, rec)
+			err := runner.Execute(w, r, []byte(`{"model":"m","input":"hi"}`), &rec)
+			if err != tc.wantErr || rec.Reason != tc.reason || (rec.FirstMS != nil) != tc.content || rec.RunnerPath != nil {
+				t.Fatalf("err %v, record %+v", err, rec)
 			}
 			if rec.Usage.Input == nil || *rec.Usage.Input != 7 || rec.Usage.Cached == nil || *rec.Usage.Cached != 4 {
 				t.Fatalf("lost usage %+v", rec.Usage)
 			}
 			if err == nil && (rec.Outcome != telemetry.Completed || w.Code != http.StatusOK || strings.Contains(w.Body.String(), "empty_output")) {
 				t.Fatalf("outcome %q, status %d, body %s", rec.Outcome, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestRunnerEmptyOutputProtocols(t *testing.T) {
+	const messages = `"messages":[{"role":"user","content":"hi"}],"model":"m","max_tokens":128`
+	const contents = `{"contents":[{"parts":[{"text":"hi"}]}]}`
+	for _, tc := range []struct{ protocol, format, path, body, marker string }{
+		{Responses, "json", "/v1/responses", `{"model":"m","input":"hi"}`, `"output":[]`},
+		{Responses, "sse", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "event: response.completed"},
+		{Anthropic, "json", "/v1/messages", "{" + messages + "}", ""},
+		{Anthropic, "sse", "/v1/messages", `{"stream":true,` + messages + "}", "event: error"},
+		{Gemini, "json", "/v1beta/models/m:generateContent", contents, ""},
+		{Gemini, "sse", "/v1beta/models/m:streamGenerateContent", contents, `"status":"UNAVAILABLE"`},
+	} {
+		t.Run(tc.protocol+"/"+tc.format, func(t *testing.T) {
+			runner := runnerWithFrames(t, "codex", usageFrames+`{"end":"ok"}`)
+			rec := telemetry.Record{StartedAt: time.Now(), Protocol: tc.protocol, Model: "m"}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			if tc.protocol == Gemini {
+				r.SetPathValue("operation", strings.TrimPrefix(tc.path, "/v1beta/models/"))
+			}
+			err := runner.Execute(w, r, []byte(tc.body), &rec)
+			if rec.Reason != "empty_output" || rec.FirstMS != nil || rec.RunnerPath != nil || rec.Usage.Cached == nil || *rec.Usage.Cached != 4 {
+				t.Fatalf("unexpected telemetry %+v", rec)
+			}
+			// Native bridges reject empty completions even after a successful Runner end frame.
+			if tc.protocol == Responses {
+				if err != nil || rec.Outcome != telemetry.Completed || w.Code != http.StatusOK {
+					t.Fatalf("err %v, outcome %q, status %d", err, rec.Outcome, w.Code)
+				}
+			} else if err != turn.ErrUnavailable || rec.Outcome == telemetry.Completed {
+				t.Fatalf("err %v, outcome %q", err, rec.Outcome)
+			}
+			out := w.Body.String()
+			if w.Flushed != (tc.format == "sse") || (tc.marker == "" && out != "") ||
+				!strings.Contains(out, tc.marker) || strings.Contains(out, "empty_output") {
+				t.Fatalf("unexpected public response %q", out)
 			}
 		})
 	}
