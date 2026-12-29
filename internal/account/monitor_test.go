@@ -90,3 +90,37 @@ func TestAntigravityRechecksCatalogBeforeHeartbeat(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryRequiresSeparateLoginQuotaAndModelEvidence(t *testing.T) {
+	m := &Monitored{provider: "antigravity", models: []string{"a", "b"}}
+	allowed, denied := true, false
+	m.Observe(Snapshot{Login: Mismatch, CheckedAt: 1})
+	m.Observe(Snapshot{Login: Unconfirmed, CheckedAt: 2, Allowed: &denied, Limited: true})
+	m.Observe(Snapshot{Login: Unconfirmed, CheckedAt: 3, Allowed: &allowed})
+	if got := m.AccountStatus(); got.Login != Mismatch || !got.Limited || got.CheckedAt != 1 {
+		t.Fatalf("quota report replaced login check: %+v", got)
+	}
+	listings := map[string]bool{"a": true, "b": false}
+	m.Observe(Snapshot{Login: Verified, CheckedAt: 4, ModelListings: listings})
+	if !m.AccountStatus().Limited {
+		t.Fatal("catalog cleared quota")
+	}
+	m.publish(Snapshot{}, turn.ErrUnavailable)
+	if got := m.AccountStatus(); !got.Limited || got.CheckedAt != 4 {
+		t.Fatal("network failure refreshed status")
+	}
+	m.Observe(Snapshot{Login: Verified, CheckedAt: 5, Allowed: &allowed})
+	if m.AccountStatus().CanDispatch(m.provider) {
+		t.Fatal("quota cleared missing catalog")
+	}
+	m.Observe(Snapshot{Login: Verified, CheckedAt: 6, ModelListings: listings})
+	got := m.AccountStatus()
+	if !got.CanDispatchModel(m.provider, "a") || got.CanDispatchModel(m.provider, "b") {
+		t.Fatal("model grant recovered without listing")
+	}
+	for _, model := range []string{"b", "foreign"} {
+		if err := m.Run(t.Context(), turn.Request{Model: model}, nil); err != turn.ErrUnavailable {
+			t.Fatal(err)
+		}
+	}
+}

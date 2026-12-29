@@ -13,7 +13,7 @@ import (
 
 // auth status checks the local identity, not model entitlements or usage.
 // Never return stdout, stderr, or an error that may include login details.
-func (r Runner) claudeProbe(ctx context.Context, dir string, env []string, _ string) (account.Snapshot, error) {
+func (r Runner) claudeProbe(ctx context.Context, dir string, env []string) (account.Snapshot, error) {
 	args := []string{"--safe-mode", "--setting-sources", "", "auth", "status", "--json"}
 	out, _, exit, err := r.output(ctx, dir, env, args)
 	if ctx.Err() != nil {

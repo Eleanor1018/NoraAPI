@@ -16,9 +16,6 @@ import (
 // Only login --status is on the request path. Model and quota checks make
 // network calls and are performed by the serialized subscription monitor.
 func (r Runner) agyIdentity(ctx context.Context, s session) error {
-	if !validModel(s.model) || !strings.HasPrefix(s.model, "gemini-") {
-		return turn.ErrInvalid
-	}
 	before, err := os.Lstat(r.agyLoginFile())
 	if err != nil || !before.Mode().IsRegular() {
 		return turn.ErrUnavailable
@@ -77,7 +74,7 @@ func (r Runner) agyProbe(ctx context.Context, s session, models []string, publis
 		if !ok || !validModel(id) {
 			return a, nil
 		}
-		found[id] = true
+		found[id] = strings.HasPrefix(id, "gemini-")
 	}
 	a.SetListings(models, found)
 	if !a.CanDispatch(r.Provider) {

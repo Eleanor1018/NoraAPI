@@ -121,7 +121,7 @@ func (r Runner) check(ctx context.Context, s session, models []string) (account.
 		return account.Snapshot{}, turn.ErrInvalid
 	}
 	if r.Provider == "claude" {
-		return r.claudeProbe(ctx, s.dir, s.env, models[0])
+		return r.claudeProbe(ctx, s.dir, s.env)
 	}
 	return r.geminiProbe(ctx, s.dir, s.env, models)
 }
@@ -142,7 +142,7 @@ func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(a
 		}
 		r.slot.discard()
 	}
-	err = r.withSession(models[0], func(s session) error {
+	err = r.withSession("", func(s session) error {
 		var e error
 		if r.Provider == "antigravity" {
 			a, e = r.agyProbe(ctx, s, models, publish)
@@ -159,7 +159,7 @@ func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
 }
 
 func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit, models []string, publish func(account.Snapshot)) error {
-	if emit == nil || q.Effort != "" {
+	if emit == nil || q.Effort != "" || (r.Provider == "antigravity" && !strings.HasPrefix(q.Model, "gemini-")) {
 		return turn.ErrInvalid
 	}
 	input, err := buildTranscript(q)

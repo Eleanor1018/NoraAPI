@@ -167,3 +167,42 @@ func TestAgyIdleExpiryAndCancelledDelivery(t *testing.T) {
 		t.Fatal("reused interrupted conversation", err)
 	}
 }
+
+func TestAgySharedSubscriptionLifecycle(t *testing.T) {
+	r := agyProcessFixture(t)
+	models := []string{"absent", "gemini-test", "gemini-other"}
+	m := account.MonitorModels(t.Context(), r, r.Provider, models, time.Hour)
+	defer m.Close()
+	if a := m.AccountStatus(); !a.ValidFor(models) || !a.CanDispatchModel(r.Provider, "gemini-test") {
+		t.Fatal("missing sibling blocked the shared login", a)
+	}
+	run := func(model string, want error) {
+		t.Helper()
+		q := agyQuestion()
+		q.Model = model
+		err := m.Run(t.Context(), q, func(turn.Event) error { return nil })
+		if !errors.Is(err, want) {
+			t.Fatal(model, err, want)
+		}
+	}
+	run("gemini-other", turn.ErrUnavailable)
+	run("gemini-test", nil)
+	if err := os.Remove(r.agyLoginFile()); err != nil {
+		t.Fatal(err)
+	}
+	run("gemini-test", turn.ErrUnavailable)
+	if a := m.AccountStatus(); a.Login != account.LoginRequired || r.slot.p != nil {
+		t.Fatal("did not retire revoked login", a)
+	}
+	if err := os.WriteFile(r.agyLoginFile(), []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("gemini-test", turn.ErrUnavailable)
+	a, err := r.ProbeModels(t.Context(), models, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Observe(a)
+	run("gemini-test", nil)
+	run("gemini-other", turn.ErrUnavailable)
+}
