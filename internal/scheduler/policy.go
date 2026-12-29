@@ -54,16 +54,21 @@ func (w *Worker) inReserve(now time.Time) bool {
 	if w.Scheduling.ReservePercent == 0 || a == nil || a.Login != account.Verified || !a.Valid() {
 		return false
 	}
+	fresh := func(at int64) bool {
+		age := now.Unix() - at
+		return age >= -60 && age <= 300
+	}
+	if !fresh(a.CheckedAt) {
+		return false
+	}
 	for _, window := range []*account.Window{a.Primary, a.Secondary} {
 		if window == nil || (window.Reset != 0 && window.Reset <= now.Unix()) {
 			continue
 		}
-		read := a.CheckedAt
-		if window.ObservedAt != 0 {
-			read = min(read, window.ObservedAt)
+		if window.ObservedAt != 0 && !fresh(window.ObservedAt) {
+			continue
 		}
-		age := now.Unix() - read
-		if age >= -60 && age <= 300 && 100-*window.Used <= w.Scheduling.ReservePercent {
+		if 100-*window.Used <= w.Scheduling.ReservePercent {
 			return true
 		}
 	}

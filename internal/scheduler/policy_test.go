@@ -36,7 +36,9 @@ func TestReserveUsesFreshVerifiedWindows(t *testing.T) {
 	for _, update := range []func(){
 		func() { used = 89 },
 		func() { used = 98; window.ObservedAt = now.Unix() - 301 },
-		func() { window.ObservedAt = 0; window.Reset = now.Unix() },
+		func() { window.ObservedAt = now.Unix() + 61 },
+		func() { window.ObservedAt = now.Unix(); w.Account.CheckedAt = now.Unix() + 61 },
+		func() { w.Account.CheckedAt = now.Unix(); window.ObservedAt = 0; window.Reset = now.Unix() },
 		func() { window.Reset = 0; w.Account.Login = account.Unconfirmed },
 		func() { w.Account = nil },
 	} {
