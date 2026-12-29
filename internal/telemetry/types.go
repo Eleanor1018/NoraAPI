@@ -24,6 +24,9 @@ type Usage struct {
 // times. FirstMS runs from dispatch to the local runner after request decoding
 // to the first text or tool event.
 type RunnerPath struct {
+	// Empty completions have no first-content time. Carry the classification
+	// separately from the timed path, which is absent in this case.
+	EmptyCause      string `json:"-"`
 	ProcessReused   bool   `json:"process_reused"`
 	PairedReasoning bool   `json:"paired_reasoning,omitempty"`
 	Mode            string `json:"mode"`
@@ -36,6 +39,15 @@ type RunnerPath struct {
 	// StartAckUS is nested in WaitMS. Tool replies don't start a new turn.
 	StartAckUS int64 `json:"start_ack_us,omitempty"`
 	FirstMS    int64 `json:"first_ms"`
+}
+
+// ValidEmptyCause limits empty completion observations to protocol events.
+func ValidEmptyCause(cause string) bool {
+	switch cause {
+	case "no_message", "empty_message", "final_without_delta", "ambiguous":
+		return true
+	}
+	return false
 }
 
 type Record struct {
@@ -53,6 +65,7 @@ type Record struct {
 	Outcome      string      `json:"outcome"`
 	Transport    string      `json:"transport"`
 	Reason       string      `json:"reason"`
+	EmptyCause   string      `json:"empty_cause,omitempty"`
 	QueueMS      int64       `json:"queue_ms"`
 	DispatchMS   *int64      `json:"dispatch_ms,omitempty"`
 	RunnerPath   *RunnerPath `json:"runner_path,omitempty"`
