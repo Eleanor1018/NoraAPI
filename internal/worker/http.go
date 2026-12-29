@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,37 +20,6 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
-
-type Identity struct {
-	AuthMode string `json:"auth_mode,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	ID       string `json:"id"`
-	Seat     string `json:"seat"`
-	Model    string `json:"model"`
-}
-
-func (id Identity) normalized() Identity {
-	// Pre-v0.5 runners could only run Codex.
-	if id.Provider == "" {
-		id.Provider = "codex"
-	}
-	id.AuthMode = account.Mode(id.Provider, id.AuthMode)
-	return id
-}
-
-// Legacy runners used Codex login or provider API keys. A distinct
-// subscription endpoint prevents an old or recently replaced HTTP runner
-// from silently accepting a turn under the wrong billing method.
-func (id Identity) runPath() string {
-	id = id.normalized()
-	if id.AuthMode == "" {
-		return ""
-	}
-	if id.AuthMode == account.Subscription && id.Provider != "codex" {
-		return "/internal/subscriptions/" + id.Provider + "/run"
-	}
-	return "/internal/run"
-}
 
 type heartbeat struct {
 	Identity
@@ -81,8 +51,8 @@ func terminal(err error) string {
 }
 
 func Handler(identity Identity, secret string, runner Runner) http.Handler {
-	path := identity.runPath()
-	if path == "" {
+	identity, err := identity.Canonical()
+	if err != nil {
 		return http.NotFoundHandler()
 	}
 	key := auth.Key(secret)
@@ -94,10 +64,14 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		h := heartbeat{Identity: identity}
 		if source, ok := runner.(interface{ AccountStatus() *account.Snapshot }); ok && account.Mode(identity.Provider, identity.AuthMode) == account.Subscription {
 			h.Account = source.AccountStatus()
+			if h.Account != nil && !h.Account.ValidFor(identity.ModelIDs()) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		_ = json.NewEncoder(w).Encode(h)
 	})
-	mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+identity.runPath(), func(w http.ResponseWriter, r *http.Request) {
 		// A stream reset can free the gateway lease just before the old CLI
 		// finishes teardown. Allow one successor to wait without replaying it.
 		select {
@@ -126,7 +100,7 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 			return
 		}
 		var req turn.Request
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req) != nil || req.Model != identity.Model {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&req) != nil || !slices.Contains(identity.ModelIDs(), req.Model) {
 			w.WriteHeader(400)
 			return
 		}
@@ -222,13 +196,15 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	}
 	defer body.Close()
 	var h heartbeat
-	raw, err := io.ReadAll(io.LimitReader(body, 4097))
-	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &h) != nil {
+	raw, err := io.ReadAll(io.LimitReader(body, (16<<10)+1))
+	if err != nil || len(raw) > 16<<10 || json.Unmarshal(raw, &h) != nil {
 		return nil, false
 	}
-	h.Identity = h.Identity.normalized()
-	c.Identity = c.Identity.normalized()
-	if c.AuthMode == "" || h.Identity != c.Identity || (h.Account != nil && (c.AuthMode != account.Subscription || !h.Account.Valid())) {
+	got, err := h.Identity.Canonical()
+	want, expectedErr := c.Identity.Canonical()
+	if err != nil || expectedErr != nil || got.ID != want.ID || got.Seat != want.Seat ||
+		got.Provider != want.Provider || got.AuthMode != want.AuthMode || !slices.Equal(got.ModelIDs(), want.ModelIDs()) ||
+		(h.Account != nil && (want.AuthMode != account.Subscription || !h.Account.ValidFor(want.ModelIDs()))) {
 		return nil, false
 	}
 	return h.Account, true
@@ -238,6 +214,9 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 	path := c.runPath()
 	if path == "" {
 		return turn.ErrUnavailable
+	}
+	if !slices.Contains(c.ModelIDs(), req.Model) {
+		return turn.ErrInvalid
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

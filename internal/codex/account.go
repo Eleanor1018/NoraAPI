@@ -2,6 +2,7 @@ package codex
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,8 @@ func (s *rpc) limits() account.Snapshot {
 }
 
 // A truncated list or an unsupported call provides no negative evidence.
-func (s *rpc) listed(model string) *bool {
+func (s *rpc) listModels(a *account.Snapshot, models []string) {
+	found := make(map[string]bool)
 	params := object{"limit": 100, "includeHidden": true}
 	for range 8 {
 		var page struct {
@@ -96,18 +98,19 @@ func (s *rpc) listed(model string) *bool {
 			NextCursor string
 		}
 		if s.call("model/list", params, &page) != nil || page.Data == nil {
-			return nil
+			return
 		}
 		for _, m := range page.Data {
-			if m.ID == model || m.Model == model {
-				listed := true
-				return &listed
+			for _, id := range []string{m.ID, m.Model} {
+				if id != "" && slices.Contains(models, id) {
+					found[id] = true
+				}
 			}
 		}
-		if page.NextCursor == "" {
-			return new(bool)
+		if page.NextCursor == "" || len(found) == len(models) {
+			a.SetListings(models, found)
+			return
 		}
 		params["cursor"] = page.NextCursor
 	}
-	return nil
 }

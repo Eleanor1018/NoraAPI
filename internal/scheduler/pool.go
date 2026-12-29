@@ -33,7 +33,7 @@ const (
 
 type Worker struct {
 	Scheduling       Policy            `json:"scheduling"`
-	Models           []string          `json:"models,omitempty"` // All public names on a shared API. Model remains the first for older clients.
+	Models           []string          `json:"models,omitempty"` // All public names sharing one backend. Model remains the first for older clients.
 	Version          uint64            `json:"-"`
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
@@ -137,6 +137,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
+			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {
 				w.Provider = "codex"
 			}
@@ -369,7 +370,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			continue
 		}
 		preferred := w == prior.worker && w.registered == prior.registration
-		skip := p.unavailable(w, now)
+		skip := p.unavailable(w, t.model, now)
 		switch skip {
 		case "offline":
 			reconnecting = reconnecting || w.Kind == Runner
@@ -539,11 +540,19 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 		a = nil
 	}
 	transition := w.Online != online || w.Account.Blocked() != a.Blocked()
+	if len(w.Models) > 1 && w.Kind == Runner && online {
+		for _, model := range w.Models {
+			if w.Account.CanDispatchModel(w.Provider, model) != a.CanDispatchModel(w.Provider, model) {
+				transition = true
+				break
+			}
+		}
+	}
 	w.Online, w.Account = online, a
 	healthy := online && a.CanDispatch(w.Provider)
 	// Only Codex has legacy subscription runners without account checks.
-	if w.AuthMode == account.Subscription && w.Provider != "codex" {
-		healthy = healthy && a != nil && a.Login == account.Verified
+	if w.AuthMode == account.Subscription && (w.Provider != "codex" || len(w.Models) > 1) {
+		healthy = healthy && a != nil && a.Login == account.Verified && a.ValidFor(w.models())
 	}
 	if online {
 		now := time.Now().UTC()

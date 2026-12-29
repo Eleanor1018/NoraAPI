@@ -117,3 +117,42 @@ func TestAntigravityNeedsCurrentModelListing(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscriptionModelsShareCapacityAndRecoverIndependently(t *testing.T) {
+	p := New([]Seat{{ID: "s", Capacity: 3}}, []Worker{{Provider: "antigravity", ID: "r", Seat: "s", Model: "a", Models: []string{"a", "b"}}}, 0, time.Second)
+	run := func(model string, want error) {
+		t.Helper()
+		if got := p.Run(t.Context(), "s", model, "", accept); got != want {
+			t.Fatalf("%s: got %v want %v", model, got, want)
+		}
+	}
+	observe := func(a, b bool) {
+		p.ObserveRunner("r", &account.Snapshot{Login: account.Verified, CheckedAt: 1, ModelListings: map[string]bool{"a": a, "b": b}}, true)
+	}
+	observe(true, true)
+	if err := p.Run(t.Context(), "s", "a", "first", func(string) error {
+		run("b", turn.ErrBusy)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	observe(false, true)
+	run("a", turn.ErrUnavailable)
+	run("b", nil)
+	p.Observe("r", false)
+	run("b", turn.ErrUnavailable)
+	p.Observe("r", true)
+	run("a", turn.ErrUnavailable)
+	run("b", turn.ErrUnavailable)
+	observe(true, false)
+	run("a", nil)
+	run("b", turn.ErrUnavailable)
+	if err := p.Run(t.Context(), "s", "a", "", func(string) error { return turn.ErrQuota }); err != turn.ErrQuota {
+		t.Fatal(err)
+	}
+	observe(true, true)
+	run("a", turn.ErrBusy)
+	run("b", turn.ErrBusy)
+	p.SetPaused("s", "antigravity", false)
+	run("b", nil)
+}

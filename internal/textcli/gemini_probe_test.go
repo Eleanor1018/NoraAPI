@@ -69,7 +69,17 @@ exit "$EXIT"
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := r.geminiProbe(t.Context(), home, env, tc.model)
+			if tc.name == "listed" {
+				models := []string{tc.model, "missing"}
+				s, err := r.geminiProbe(t.Context(), home, env, models)
+				if err != nil || !s.ValidFor(models) || !s.ModelListings[tc.model] || s.ModelListings["missing"] {
+					t.Fatal("wrong multi-model projection", s, err)
+				}
+				if err := os.Remove(filepath.Join(home, ".gemini", "google_accounts.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := r.geminiProbe(t.Context(), home, env, []string{tc.model})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %+v %v", s, err)
 			}
@@ -84,7 +94,7 @@ exit "$EXIT"
 					s.Plan != "" || s.Allowed != nil || s.Limited {
 					t.Fatalf("unexpected evidence %+v", s)
 				}
-				if _, err := r.geminiProbe(t.Context(), home, env, tc.model); !errors.Is(err, turn.ErrUnavailable) {
+				if _, err := r.geminiProbe(t.Context(), home, env, []string{tc.model}); !errors.Is(err, turn.ErrUnavailable) {
 					t.Fatal("reused identity cache")
 				}
 			}

@@ -69,6 +69,43 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 	return cli, nil
 }
 
+func runnerIdentity(provider string, verify bool) (worker.Identity, error) {
+	id := worker.Identity{
+		AuthMode: os.Getenv("NORA_AUTH_MODE"), Provider: provider, ID: os.Getenv("NORA_WORKER_ID"),
+		Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL"),
+	}
+	if raw := os.Getenv("NORA_MODELS"); raw != "" {
+		id.Models = strings.Split(raw, ",")
+		for i := range id.Models {
+			id.Models[i] = strings.TrimSpace(id.Models[i])
+		}
+	}
+	// Keep the legacy login-only check when no model was requested.
+	if verify && id.Model == "" && id.Models == nil {
+		id.AuthMode = account.Mode(provider, id.AuthMode)
+		return id, nil
+	}
+	return id.Canonical()
+}
+
+func verifySubscription(a account.Snapshot, id worker.Identity) error {
+	if a.Login != account.Verified || !a.ValidFor(id.ModelIDs()) {
+		return errors.New("could not verify the subscription login")
+	}
+	plan := os.Getenv("NORA_CODEX_PLAN")
+	if id.Provider == "antigravity" || (id.Provider == "codex" && plan != "") {
+		if a.Blocked() || (id.Provider == "codex" && a.Plan != plan) {
+			return errors.New("could not confirm subscription plan or allowance")
+		}
+		for _, model := range id.ModelIDs() {
+			if listed := a.ListedFor(model); listed == nil || !*listed {
+				return errors.New("could not confirm availability of all requested models")
+			}
+		}
+	}
+	return nil
+}
+
 func run() {
 	provider := flag.String("provider", "codex", "CLI to run: codex, claude, gemini or antigravity")
 	addr := flag.String("listen", "127.0.0.1:8090", "private HTTP listen address")
@@ -77,30 +114,25 @@ func run() {
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	id := worker.Identity{AuthMode: account.Mode(*provider, os.Getenv("NORA_AUTH_MODE")), Provider: *provider, ID: os.Getenv("NORA_WORKER_ID"), Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL")}
+	id, err := runnerIdentity(*provider, *verify)
+	if err != nil {
+		log.Fatal(err)
+	}
 	secret := os.Getenv("NORA_WORKER_KEY")
 	cli, err := selectCLI(*provider, id.AuthMode)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if !*verify && (id.ID == "" || id.Seat == "" || id.Model == "" || len(secret) < 32) {
+	if !*verify && (id.ID == "" || id.Seat == "" || len(secret) < 32) {
 		log.Fatal("runner requires worker identity, model, seat and a dedicated key")
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = cli.Verify(startup)
 	if *verify && err == nil && id.AuthMode == account.Subscription {
 		var a account.Snapshot
-		a, err = cli.Probe(startup, id.Model, func(account.Snapshot) {})
-		if err == nil && a.Login != account.Verified {
-			err = errors.New("could not verify the subscription login")
-		}
-		if err == nil && *provider == "antigravity" && !a.CanDispatch(*provider) {
-			err = errors.New("could not confirm availability of the requested model")
-		}
-		if err == nil && *provider == "codex" && os.Getenv("NORA_CODEX_PLAN") != "" {
-			if a.Plan != os.Getenv("NORA_CODEX_PLAN") || a.Blocked() || a.Listed == nil || !*a.Listed {
-				err = errors.New("could not confirm the requested Codex plan, allowance and model")
-			}
+		a, err = cli.ProbeModels(startup, id.ModelIDs(), nil)
+		if err == nil {
+			err = verifySubscription(a, id)
 		}
 	}
 	cancel()
@@ -128,7 +160,7 @@ func serveRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, se
 	}
 	var executor worker.Runner = cli
 	if id.AuthMode == account.Subscription {
-		monitor := account.Monitor(ctx, cli, id.Provider, id.Model, account.RefreshInterval)
+		monitor := account.MonitorModels(ctx, cli, id.Provider, id.ModelIDs(), account.RefreshInterval)
 		defer monitor.Close()
 		executor = monitor
 	}

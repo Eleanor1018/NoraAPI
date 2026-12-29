@@ -66,11 +66,11 @@ func (p *Pool) pick(r route, peers []*Worker) (*Worker, string) {
 
 // A reserved RPM token may still be returned. Only a spent one is a
 // hard limit. This classification drives both queueing and explanations.
-func (p *Pool) unavailable(w *Worker, now time.Time) string {
+func (p *Pool) unavailable(w *Worker, model string, now time.Time) string {
 	switch {
 	case w.Draining:
 		return "draining"
-	case w.Kind == Runner && w.Online && !w.Healthy:
+	case w.Kind == Runner && w.Online && (!w.Healthy || !w.Account.CanDispatchModel(w.Provider, model)):
 		return "blocked"
 	case !w.Healthy || now.Before(w.unavailableUntil):
 		return "offline"

@@ -25,7 +25,7 @@ func (g *Gateway) createBackend(w http.ResponseWriter, r *http.Request) {
 	b := binding{BackendConfig: input.BackendConfig, Secret: input.Secret}
 	// A browser can supply a new credential but can never select an
 	// environment variable from the gateway process.
-	if b.SecretEnv != "" || b.Pending || len(b.Models) != 0 || !identifier.MatchString(b.ID) || !identifier.MatchString(b.Model) ||
+	if b.SecretEnv != "" || b.Pending || (b.Kind != scheduler.Runner && b.Models != nil) || !identifier.MatchString(b.ID) ||
 		!identifier.MatchString(b.Provider) || len(b.Secret) == 0 || strings.ContainsAny(b.Secret, " \t\r\n") ||
 		(b.Kind == scheduler.Runner && len(b.Secret) < 32) {
 		reject(w, 400)

@@ -116,17 +116,24 @@ func (r Runner) Verify(ctx context.Context) error {
 	})
 }
 
-func (r Runner) check(ctx context.Context, s session, model string) (account.Snapshot, error) {
+func (r Runner) check(ctx context.Context, s session, models []string) (account.Snapshot, error) {
 	if r.Home == "" {
 		return account.Snapshot{}, turn.ErrInvalid
 	}
 	if r.Provider == "claude" {
-		return r.claudeProbe(ctx, s.dir, s.env, model)
+		return r.claudeProbe(ctx, s.dir, s.env, models[0])
 	}
-	return r.geminiProbe(ctx, s.dir, s.env, model)
+	return r.geminiProbe(ctx, s.dir, s.env, models)
 }
 
-func (r Runner) Probe(ctx context.Context, model string, publish func(account.Snapshot)) (a account.Snapshot, err error) {
+func (r Runner) Probe(ctx context.Context, model string, publish func(account.Snapshot)) (account.Snapshot, error) {
+	return r.ProbeModels(ctx, []string{model}, publish)
+}
+
+func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(account.Snapshot)) (a account.Snapshot, err error) {
+	if len(models) == 0 {
+		return a, turn.ErrInvalid
+	}
 	if r.slot != nil {
 		r.slot.mu.Lock()
 		defer r.slot.mu.Unlock()
@@ -135,12 +142,12 @@ func (r Runner) Probe(ctx context.Context, model string, publish func(account.Sn
 		}
 		r.slot.discard()
 	}
-	err = r.withSession(model, func(s session) error {
+	err = r.withSession(models[0], func(s session) error {
 		var e error
 		if r.Provider == "antigravity" {
-			a, e = r.agyProbe(ctx, s, publish)
+			a, e = r.agyProbe(ctx, s, models, publish)
 		} else {
-			a, e = r.check(ctx, s, model)
+			a, e = r.check(ctx, s, models)
 		}
 		return e
 	})
@@ -148,10 +155,10 @@ func (r Runner) Probe(ctx context.Context, model string, publish func(account.Sn
 }
 
 func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
-	return r.RunObserved(ctx, q, emit, nil)
+	return r.RunObserved(ctx, q, emit, []string{q.Model}, nil)
 }
 
-func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit, publish func(account.Snapshot)) error {
+func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit, models []string, publish func(account.Snapshot)) error {
 	if emit == nil || q.Effort != "" {
 		return turn.ErrInvalid
 	}
@@ -175,7 +182,7 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 		var observe func([]byte) error
 		if r.Home != "" {
 			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			a, err := r.check(probeCtx, s, q.Model)
+			a, err := r.check(probeCtx, s, models)
 			cancel()
 			if err != nil {
 				return err
@@ -193,7 +200,7 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 			observe = func(line []byte) error {
 				before := a
 				err := signal(line, &a)
-				if publish != nil && a != before {
+				if publish != nil && (a.Primary != before.Primary || a.Secondary != before.Secondary) {
 					a.CheckedAt = time.Now().Unix()
 					publish(a)
 				}

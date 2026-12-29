@@ -1,6 +1,7 @@
 package textcli
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
@@ -27,7 +28,7 @@ func TestGeminiSignals(t *testing.T) {
 		{`not-json`, nil},
 	} {
 		var a account.Snapshot
-		if got := geminiSignal([]byte(tc.event), &a); got != tc.want || a != (account.Snapshot{}) {
+		if got := geminiSignal([]byte(tc.event), &a); got != tc.want || !reflect.DeepEqual(a, account.Snapshot{}) {
 			t.Errorf("%s: got %v %+v", tc.event, got, a)
 		}
 	}

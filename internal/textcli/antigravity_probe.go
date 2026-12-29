@@ -52,7 +52,7 @@ func sameAgyLogin(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
 }
 
-func (r Runner) agyProbe(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {
+func (r Runner) agyProbe(ctx context.Context, s session, models []string, publish func(account.Snapshot)) (account.Snapshot, error) {
 	// Leave time within the monitor deadline to invalidate an old listing
 	// on a catalog timeout. A foreground cancellation preserves the last probe.
 	catalogCtx, cancelCatalog := context.WithTimeout(ctx, 8*time.Second)
@@ -71,16 +71,16 @@ func (r Runner) agyProbe(ctx context.Context, s session, publish func(account.Sn
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return a, nil
 	}
-	listed := false
+	found := make(map[string]bool)
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		id, _, ok := strings.Cut(line, "\t")
 		if !ok || !validModel(id) {
 			return a, nil
 		}
-		listed = listed || id == s.model
+		found[id] = true
 	}
-	a.Listed = &listed
-	if !listed {
+	a.SetListings(models, found)
+	if !a.CanDispatch(r.Provider) {
 		return a, nil
 	}
 	if publish != nil {

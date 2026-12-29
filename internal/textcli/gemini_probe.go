@@ -16,7 +16,7 @@ import (
 // With oauth-personal enforced, Gemini CLI 0.74.1 authenticates before
 // listing models. Only its Google sign-in path writes a fresh active email.
 // The model catalog alone (also available anonymously) proves no identity.
-func (r Runner) geminiProbe(ctx context.Context, dir string, env []string, model string) (account.Snapshot, error) {
+func (r Runner) geminiProbe(ctx context.Context, dir string, env, models []string) (account.Snapshot, error) {
 	var home string
 	for _, v := range env {
 		if path, ok := strings.CutPrefix(v, "GEMINI_CLI_HOME="); ok {
@@ -70,12 +70,12 @@ func (r Runner) geminiProbe(ctx context.Context, dir string, env []string, model
 	if json.Unmarshal(out, &catalog) != nil || len(catalog) == 0 {
 		return account.Snapshot{}, turn.ErrUnavailable
 	}
-	listed := false
+	found := make(map[string]bool)
 	for _, entry := range catalog {
 		if entry.ModelID == "" {
 			return account.Snapshot{}, turn.ErrUnavailable
 		}
-		listed = listed || entry.ModelID == model
+		found[entry.ModelID] = true
 	}
 	after, err := os.Lstat(login)
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
@@ -83,8 +83,6 @@ func (r Runner) geminiProbe(ctx context.Context, dir string, env []string, model
 		return s, nil
 	}
 	s.Login = account.Verified
-	if model != "" {
-		s.Listed = &listed
-	}
+	s.SetListings(models, found)
 	return s, nil
 }
