@@ -229,9 +229,11 @@ func (s *rpc) call(method string, params object, result any) error {
 	}
 }
 func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
-	if s.receipt != nil {
-		s.receipt.turnID = turnID
+	receipt := s.receipt
+	if receipt == nil {
+		receipt = &turnReceipt{}
 	}
+	receipt.turnID = turnID
 	for {
 		m, err := s.next()
 		if err != nil {
@@ -279,8 +281,10 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			}
 			continue
 		case "item/started", "item/completed":
-			if s.receipt != nil {
-				s.receipt.observe(thread, m.Params, m.Method == "item/completed")
+			completed := m.Method == "item/completed"
+			item := receipt.observe(thread, m.Params, completed)
+			if !completed && turnID != "" && item.TurnID == turnID && item.Item.ID != "" {
+				s.markFirstEvent(item.Item.Type)
 			}
 			continue
 		case "thread/compacted":

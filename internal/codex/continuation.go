@@ -96,19 +96,22 @@ func (r *turnReceipt) block(reason string) {
 	}
 }
 
-func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) {
-	var item struct {
-		ThreadID, TurnID string
-		Item             struct {
-			Type, Phase, Text, Tool, ID, Status, Namespace string
-			Arguments, ContentItems                        json.RawMessage
-			Success                                        bool
-		}
+type itemEvent struct {
+	ThreadID, TurnID string
+	Item             struct {
+		Type, Phase, Text, Tool, ID, Status, Namespace string
+		Arguments, ContentItems                        json.RawMessage
+		Success                                        bool
 	}
+}
+
+// Decode each lifecycle event once. Only items belonging to this turn can
+// supply a timing sample or participate in final-message validation.
+func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) (item itemEvent) {
 	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread ||
 		(r.turnID != "" && r.turnID != item.TurnID) || r.offer != nil {
 		r.block("unknown")
-		return
+		return itemEvent{}
 	}
 	if t := r.returning; t != nil {
 		x := item.Item
@@ -150,6 +153,7 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		r.seen = true
 		r.final = sha256.Sum256([]byte(item.Item.Text))
 	}
+	return
 }
 
 func (r *turnReceipt) reasoning(id string, completed bool) {
