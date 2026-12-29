@@ -133,10 +133,11 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 		params["effort"] = req.Effort
 	}
 	s.beginWait()
-	if err := s.call("turn/start", params, nil); err != nil {
+	var started struct{ Turn struct{ ID string } }
+	if err := s.call("turn/start", params, &started); err != nil {
 		return err
 	}
-	return s.stream(id, c, emit)
+	return s.stream(id, started.Turn.ID, c, emit)
 }
 
 // This is the App Server stdio dialect: one JSON object per line, no
@@ -195,10 +196,14 @@ func (s *rpc) call(method string, params object, result any) error {
 			return err
 		}
 		if m.ID == nil {
-			if s.pending != nil {
-				switch m.Method {
-				case "error", "turn/completed", "thread/compacted", "item/started", "item/completed", "item/agentMessage/delta", "serverRequest/resolved":
+			switch m.Method {
+			case "error", "turn/completed", "thread/compacted", "item/started", "item/completed", "item/agentMessage/delta", "serverRequest/resolved",
+				"item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta":
+				if s.pending != nil {
 					return turn.ErrUnavailable
+				}
+				if s.receipt != nil {
+					s.receipt.block("unknown")
 				}
 			}
 			continue
@@ -222,7 +227,10 @@ func (s *rpc) call(method string, params object, result any) error {
 		return nil
 	}
 }
-func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
+func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
+	if s.receipt != nil {
+		s.receipt.turnID = turnID
+	}
 	for {
 		m, err := s.next()
 		if err != nil {
@@ -232,8 +240,8 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			ThreadID, TurnID, Delta, CallID, Tool, Namespace string
 			Arguments                                        json.RawMessage
 			Turn                                             struct {
-				Status string
-				Error  struct{ CodexErrorInfo json.RawMessage }
+				ID, Status string
+				Error      struct{ CodexErrorInfo json.RawMessage }
 			}
 		}
 		if m.Method != "item/tool/call" && m.ID != nil {
@@ -244,7 +252,22 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != thread {
 				return turn.ErrUnavailable
 			}
+			eventTurn := p.TurnID
+			if m.Method == "turn/completed" {
+				eventTurn = p.Turn.ID
+			}
+			if turnID != "" && turnID != eventTurn {
+				return turn.ErrUnavailable
+			}
+		case "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta":
+			if s.receipt != nil {
+				s.receipt.reasoningDelta(thread, m.Params)
+			}
+			continue
 		case "error":
+			if s.receipt != nil {
+				s.receipt.block("unknown")
+			}
 			var event struct {
 				ThreadID  string
 				WillRetry *bool
@@ -286,6 +309,10 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 		case "item/agentMessage/delta":
 			if p.Delta != "" {
 				if s.receipt != nil {
+					if s.receipt.reasoningID != "" {
+						s.receipt.block("reasoning")
+					}
+					s.receipt.messageStarted = true
 					_, _ = io.WriteString(s.receipt.visible, p.Delta)
 				}
 				if err := emit(turn.Event{Delta: p.Delta}); err != nil {
@@ -303,7 +330,7 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if s.receipt != nil && p.Namespace == "" && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments) && !event.Call.Custom {
 				var id *int64
 				if json.Unmarshal(m.ID, &id) == nil && id != nil && *id >= 0 {
-					s.pending = &pendingTool{rpcID: *id, thread: thread, call: toolDigest(*event.Call)}
+					s.pending = &pendingTool{rpcID: *id, thread: thread, turnID: p.TurnID, call: toolDigest(*event.Call)}
 					return emit(event)
 				}
 			}

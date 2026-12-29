@@ -92,7 +92,7 @@ func TestOnlySingleDynamicCallMayWait(t *testing.T) {
 			s.receipt = &turnReceipt{visible: sha256.New()}
 			c := &catalog{calls: map[string]turn.Call{"nora_0": {Name: "read"}}}
 			calls := 0
-			if err := s.stream("t", c, func(e turn.Event) error {
+			if err := s.stream("t", "", c, func(e turn.Event) error {
 				if e.Call != nil {
 					calls++
 				}

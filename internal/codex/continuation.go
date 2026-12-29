@@ -70,9 +70,11 @@ func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMess
 		fingerprint(req, c, history[:p.items]) == p.prefix
 }
 
-// The CLI may keep reasoning, compaction or intermediate assistant messages
-// the client never received. Continue only after one verified text reply.
+// Only a completed CLI-local reasoning item may precede the visible
+// answer or tool. Its content belongs to the ephemeral CLI thread.
 type turnReceipt struct {
+	turnID, reasoningID  string
+	paired               bool
 	visible              hash.Hash
 	final                [sha256.Size]byte
 	seen, messageStarted bool
@@ -95,8 +97,17 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 			Arguments                                      json.RawMessage
 		}
 	}
-	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread || r.offer != nil {
+	if json.Unmarshal(raw, &item) != nil || item.ThreadID != thread ||
+		(r.turnID != "" && r.turnID != item.TurnID) || r.offer != nil {
 		r.block("unknown")
+		return
+	}
+	if item.Item.Type == "reasoning" {
+		r.reasoning(item.Item.ID, completed)
+		return
+	}
+	if r.reasoningID != "" {
+		r.block("reasoning")
 		return
 	}
 	if !r.messageStarted && item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
@@ -109,9 +120,6 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 			r.block("intermediate")
 			return
 		}
-	case "reasoning":
-		r.block("reasoning")
-		return
 	default:
 		r.block("unknown")
 		return
@@ -125,8 +133,32 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		r.final = sha256.Sum256([]byte(item.Item.Text))
 	}
 }
+
+func (r *turnReceipt) reasoning(id string, completed bool) {
+	switch {
+	case r.turnID == "" || id == "" || r.messageStarted:
+		r.block("reasoning")
+	case !completed && r.reasoningID == "":
+		r.reasoningID = id
+	case completed && r.reasoningID == id:
+		r.reasoningID = ""
+		r.paired = true
+	default:
+		r.block("reasoning")
+	}
+}
+
+// Read only routing fields. Never decode, persist or echo the payload.
+func (r *turnReceipt) reasoningDelta(thread string, raw json.RawMessage) {
+	var ref struct{ ThreadID, TurnID, ItemID string }
+	if r.reasoningID == "" || json.Unmarshal(raw, &ref) != nil || ref.ThreadID != thread ||
+		ref.TurnID != r.turnID || ref.ItemID != r.reasoningID {
+		r.block("reasoning")
+	}
+}
+
 func (r *turnReceipt) valid() bool {
-	return r.offer == nil && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
+	return r.offer == nil && r.reasoningID == "" && r.blocked == "" && r.seen && [sha256.Size]byte(r.visible.Sum(nil)) == r.final
 }
 
 func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
@@ -159,6 +191,7 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 		return err
 	}
 	if s.path != nil {
+		s.path.PairedReasoning = receipt.paired
 		switch {
 		case receipt.blocked != "":
 			s.path.Decision = receipt.blocked

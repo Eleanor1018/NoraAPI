@@ -97,13 +97,13 @@ func TestTurnAuthDenial(t *testing.T) {
 		`{"method":"error","params":{"threadId":"t","willRetry":false,"error":{"codexErrorInfo":"unauthorized"}}}`,
 	} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(raw))
-		if err := s.stream("t", nil, nil); err != errLogin {
+		if err := s.stream("t", "", nil, nil); err != errLogin {
 			t.Fatal(err)
 		}
 	}
 	s := newRPC(&bytes.Buffer{}, strings.NewReader(`{"method":"error","params":{"threadId":"t","willRetry":true,"error":{"codexErrorInfo":"unauthorized"}}}
 {"method":"turn/completed","params":{"threadId":"t","turn":{"status":"completed"}}}`))
-	if err := s.stream("t", nil, nil); err != nil {
+	if err := s.stream("t", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }

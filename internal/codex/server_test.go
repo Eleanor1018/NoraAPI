@@ -28,7 +28,7 @@ func TestStream(t *testing.T) {
 	} {
 		var out string
 		s := newRPC(new(bytes.Buffer), strings.NewReader(delta+tc.last))
-		err := s.stream("t", nil, func(e turn.Event) error {
+		err := s.stream("t", "", nil, func(e turn.Event) error {
 			if e.Usage != nil {
 				t.Fatalf("unexpected usage event: %+v", e.Usage)
 			}
@@ -150,7 +150,7 @@ func TestStreamUsage(t *testing.T) {
 			var out string
 			var got []*telemetry.Usage
 			s := newRPC(new(bytes.Buffer), strings.NewReader(tc.body))
-			err := s.stream("t", nil, func(e turn.Event) error {
+			err := s.stream("t", "", nil, func(e turn.Event) error {
 				if e.Usage != nil {
 					if e.Delta != "" || e.Call != nil || e.KeepAlive {
 						t.Fatalf("usage must be emitted separately: %+v", e)
@@ -191,7 +191,7 @@ func TestStreamUsage(t *testing.T) {
 		var gotUsage *telemetry.Usage
 		var gotCall *turn.Call
 		s := newRPC(&outBuf, strings.NewReader(body))
-		if err := s.stream("t", c, func(e turn.Event) error {
+		if err := s.stream("t", "", c, func(e turn.Event) error {
 			if e.Usage != nil {
 				if e.Delta != "" || e.Call != nil || e.KeepAlive {
 					t.Fatalf("usage must be emitted separately: %+v", e)
@@ -224,7 +224,7 @@ func TestStreamUsage(t *testing.T) {
 			`{"method":"thread/tokenUsage/updated","params":{"threadId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":5,"totalTokens":15}}}}` + "\n" +
 			done
 		s := newRPC(new(bytes.Buffer), strings.NewReader(body))
-		err := s.stream("t", nil, func(e turn.Event) error {
+		err := s.stream("t", "", nil, func(e turn.Event) error {
 			if e.Usage != nil {
 				return stop
 			}

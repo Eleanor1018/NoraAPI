@@ -13,10 +13,10 @@ import (
 // never the prompt, arguments or output. The RPC ID belongs to the CLI, not
 // the client. Only the Runner can use it to answer the pending request.
 type pendingTool struct {
-	scope, thread string
-	rpcID         int64
-	items         int
-	prefix, call  [sha256.Size]byte
+	scope, thread, turnID string
+	rpcID                 int64
+	items                 int
+	prefix, call          [sha256.Size]byte
 }
 
 func toolDigest(call turn.Call) [sha256.Size]byte {
@@ -58,7 +58,7 @@ func toolItem(raw json.RawMessage, item any) bool {
 }
 
 // A single dynamic call must be the only item observed before the client
-// handoff. Hidden reasoning, visible text or compaction makes it ambiguous.
+// handoff. Unpaired reasoning, visible text or compaction makes it ambiguous.
 type toolOffer struct {
 	turn, id, alias string
 	args            [sha256.Size]byte
@@ -80,5 +80,5 @@ func (s *rpc) resumeTool(text string, c *catalog, emit turn.Emit) error {
 		return turn.ErrUnavailable
 	}
 	s.pending = nil
-	return s.stream(p.thread, c, emit)
+	return s.stream(p.thread, p.turnID, c, emit)
 }
