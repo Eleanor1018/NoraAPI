@@ -24,15 +24,16 @@ type Usage struct {
 // times. FirstMS runs from dispatch to the local runner after request decoding
 // to the first text or tool event.
 type RunnerPath struct {
-	ProcessReused bool   `json:"process_reused"`
-	Mode          string `json:"mode"`
-	Fallback      string `json:"fallback,omitempty"`
-	Decision      string `json:"decision,omitempty"`
-	StartupMS     int64  `json:"startup_ms"`
-	VerifyMS      int64  `json:"verify_ms"`
-	PrepareMS     int64  `json:"prepare_ms"`
-	WaitMS        int64  `json:"wait_ms"`
-	FirstMS       int64  `json:"first_ms"`
+	ProcessReused   bool   `json:"process_reused"`
+	PairedReasoning bool   `json:"paired_reasoning,omitempty"`
+	Mode            string `json:"mode"`
+	Fallback        string `json:"fallback,omitempty"`
+	Decision        string `json:"decision,omitempty"`
+	StartupMS       int64  `json:"startup_ms"`
+	VerifyMS        int64  `json:"verify_ms"`
+	PrepareMS       int64  `json:"prepare_ms"`
+	WaitMS          int64  `json:"wait_ms"`
+	FirstMS         int64  `json:"first_ms"`
 }
 
 type Record struct {

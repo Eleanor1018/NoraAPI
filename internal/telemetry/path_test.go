@@ -10,7 +10,7 @@ func TestRunnerPathValidation(t *testing.T) {
 	for _, p := range []RunnerPath{
 		{Mode: "new"},
 		{Mode: "new", Fallback: "tool_mismatch", Decision: "tool_wait", StartupMS: 50, VerifyMS: 10, PrepareMS: 5, WaitMS: 27, FirstMS: 92},
-		{Mode: "continue", ProcessReused: true, Decision: "text"},
+		{Mode: "continue", ProcessReused: true, Decision: "text", PairedReasoning: true},
 		{Mode: "tool", ProcessReused: true, Decision: "untracked"},
 	} {
 		raw, err := json.Marshal(p)

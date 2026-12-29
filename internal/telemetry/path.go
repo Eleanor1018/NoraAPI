@@ -50,7 +50,8 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 	}
 	var p RunnerPath
 	fields := map[string]any{
-		"process_reused": &p.ProcessReused, "mode": &p.Mode, "fallback": &p.Fallback,
+		"paired_reasoning": &p.PairedReasoning,
+		"process_reused":   &p.ProcessReused, "mode": &p.Mode, "fallback": &p.Fallback,
 		"decision": &p.Decision, "startup_ms": &p.StartupMS, "verify_ms": &p.VerifyMS,
 		"prepare_ms": &p.PrepareMS, "wait_ms": &p.WaitMS, "first_ms": &p.FirstMS,
 	}
@@ -69,6 +70,7 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 		}
 		delete(fields, key)
 	}
+	delete(fields, "paired_reasoning")
 	delete(fields, "fallback")
 	delete(fields, "decision")
 	if end, _ := dec.Token(); end != json.Delim('}') || dec.InputOffset() != int64(len(raw)) || len(fields) != 0 || !p.Valid() {
