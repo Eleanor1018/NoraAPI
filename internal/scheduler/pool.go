@@ -17,6 +17,8 @@ import (
 )
 
 type Seat struct {
+	round           uint64
+	lastProject     string
 	PausedProviders []string `json:"paused_providers,omitempty"`
 	ID              string   `json:"id"`
 	Capacity        int      `json:"capacity"`
@@ -77,6 +79,7 @@ type Routing struct {
 
 type ticket struct {
 	thread
+	round           uint64
 	project         string
 	sticky          thread
 	ready           chan struct{}
@@ -256,21 +259,11 @@ func (p *Pool) acquire(ctx context.Context, t *ticket) error {
 		p.mu.Unlock()
 		return t.err
 	}
-	// Reserve queue space for other authorized seats.
-	perSeat := (p.limit + len(p.seats) - 1) / len(p.seats)
-	count := 0
-	for _, q := range p.queue {
-		if q.seat == t.seat {
-			count++
-		}
-	}
-	if count >= perSeat || len(p.queue) >= p.limit {
+	if !p.enqueue(t) {
 		t.rejection = "queue_full"
 		p.mu.Unlock()
 		return turn.ErrBusy
 	}
-	t.cutoff = p.revision
-	p.queue = append(p.queue, t)
 	p.mu.Unlock()
 	timeout := time.NewTimer(p.wait)
 	defer timeout.Stop()
@@ -453,6 +446,8 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	}
 	t.worker, t.version = best, best.Version
 
+	s.lastProject = t.project
+	s.round = max(s.round, t.round)
 	best.Active++
 	best.Busy = best.Active == best.Capacity
 	s.Active++
@@ -483,7 +478,42 @@ func (w *Worker) recordAPI(err error, now time.Time) {
 	}
 }
 
-// Visit oldest first. An unrelated busy seat cannot block an idle one.
+// Assign each project its next slot in the seat's virtual service rounds.
+// The project just awarded capacity joins one round later. Within a round
+// insertion is stable. No per-project state survives when the queue drains.
+func (p *Pool) enqueue(t *ticket) bool {
+	if len(p.queue) >= p.limit {
+		return false
+	}
+	seat := p.seats[t.seat]
+	t.round = seat.round + 1
+	if seat.lastProject == t.project {
+		t.round++
+	}
+	perSeat := (p.limit + len(p.seats) - 1) / len(p.seats)
+	count := 0
+	for _, q := range p.queue {
+		if q.seat != t.seat {
+			continue
+		}
+		count++
+		if count >= perSeat {
+			return false
+		}
+		if q.project == t.project {
+			t.round = max(t.round, q.round+1)
+		}
+	}
+	t.cutoff = p.revision
+	i := slices.IndexFunc(p.queue, func(q *ticket) bool { return q.seat == t.seat && q.round > t.round })
+	if i < 0 {
+		i = len(p.queue)
+	}
+	p.queue = slices.Insert(p.queue, i, t)
+	return true
+}
+
+// Skip blocked tickets without letting one project stall another.
 func (p *Pool) dispatch() {
 	p.queue = slices.DeleteFunc(p.queue, func(t *ticket) bool {
 		if !p.try(t, true) {
