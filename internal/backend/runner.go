@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/bridge"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
@@ -33,7 +34,14 @@ func Runner(client worker.Client) Endpoint {
 				return turn.ErrLocalInvalid
 			}
 			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
-			return client.Run(ctx, req, func(event turn.Event) error {
+			var path *telemetry.RunnerPath
+			if !textOnly {
+				path = new(telemetry.RunnerPath)
+				ctx = turn.WithPath(ctx, path)
+				ms := time.Since(rec.StartedAt).Milliseconds()
+				rec.DispatchMS = &ms
+			}
+			err := client.Run(ctx, req, func(event turn.Event) error {
 				if textOnly && event.Call != nil {
 					return turn.ErrUnavailable
 				}
@@ -48,6 +56,10 @@ func Runner(client worker.Client) Endpoint {
 				}
 				return emit(event)
 			})
+			if path != nil && path.Mode != "" {
+				rec.RunnerPath = path
+			}
+			return err
 		}
 		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
 			return nativeTurn(w, r, body, rec, run, textOnly)

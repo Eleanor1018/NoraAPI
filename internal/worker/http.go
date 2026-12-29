@@ -33,6 +33,8 @@ type Runner interface {
 type frame struct {
 	Event *turn.Event `json:"event,omitempty"`
 	End   string      `json:"end,omitempty"`
+	// An incompatible diagnostic must never fail an otherwise valid turn.
+	RunnerPath json.RawMessage `json:"runner_path,omitempty"`
 }
 
 func terminal(err error) string {
@@ -72,6 +74,7 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		_ = json.NewEncoder(w).Encode(h)
 	})
 	mux.HandleFunc("POST "+identity.runPath(), func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		// A stream reset can free the gateway lease just before the old CLI
 		// finishes teardown. Allow one successor to wait without replaying it.
 		select {
@@ -109,6 +112,12 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		rc := http.NewResponseController(w)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 		defer cancel()
+		var path *telemetry.RunnerPath
+		if identity.Provider == "codex" {
+			path = new(telemetry.RunnerPath)
+			ctx = turn.WithPath(ctx, path)
+		}
+		sawContent := false
 		writeFrame := func(e turn.Event) error {
 			if err := enc.Encode(frame{Event: &e}); err != nil {
 				cancel()
@@ -123,9 +132,17 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		err := withHeartbeat(ctx, 15*time.Second, func(emit turn.Emit) error {
 			return runner.Run(ctx, req, emit)
 		}, func(e turn.Event) error {
+			if path != nil && !sawContent && (e.Delta != "" || e.Call != nil) {
+				path.FirstMS = time.Since(started).Milliseconds()
+				sawContent = true
+			}
 			return forwardEvent(e, writeFrame)
 		})
-		_ = enc.Encode(frame{End: terminal(err)})
+		last := frame{End: terminal(err)}
+		if sawContent && path.Valid() {
+			last.RunnerPath, _ = json.Marshal(path)
+		}
+		_ = enc.Encode(last)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if secret == "" || auth.From(r) != key {
@@ -230,29 +247,41 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 	}
 	defer body.Close()
 	dec := json.NewDecoder(io.LimitReader(body, 64<<20))
+	sawContent := false
 	for {
 		var f frame
 		if dec.Decode(&f) != nil {
 			return turn.ErrUnavailable
 		}
 		if f.Event != nil {
+			if f.Event.Delta != "" || f.Event.Call != nil {
+				sawContent = true
+			}
 			if err := forwardEvent(*f.Event, emit); err != nil {
 				return err
 			}
 			continue
 		}
+		var result error
 		switch f.End {
 		case "ok":
-			return nil
 		case "quota":
-			return turn.ErrQuota
+			result = turn.ErrQuota
 		case "invalid":
-			return turn.ErrInvalid
+			result = turn.ErrInvalid
 		case "busy":
-			return turn.ErrBusy
+			result = turn.ErrBusy
+		case "unavailable":
+			result = turn.ErrUnavailable
 		default:
 			return turn.ErrUnavailable
 		}
+		if dst := turn.Path(ctx); dst != nil && sawContent && (c.Provider == "codex" || c.Provider == "") {
+			if path := telemetry.DecodeRunnerPath(f.RunnerPath); path != nil {
+				*dst = *path
+			}
+		}
+		return result
 	}
 }
 
