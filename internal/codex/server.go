@@ -3,6 +3,7 @@ package codex
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -122,6 +123,12 @@ func (s *rpc) startThread(req turn.Request, c *catalog) (string, error) {
 }
 
 func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json.RawMessage, emit turn.Emit) error {
+	// Keep evidence of out-of-order events even for single-use requests.
+	// This receipt must not turn an unscoped request into a tool lease.
+	if s.receipt == nil {
+		s.receipt = &turnReceipt{visible: sha256.New(), noHandoff: true}
+		defer func() { s.receipt = nil }()
+	}
 	if err := s.call("thread/inject_items", object{"threadId": id, "items": history}, nil); err != nil {
 		return err
 	}

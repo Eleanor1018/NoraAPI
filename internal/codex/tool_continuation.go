@@ -118,6 +118,9 @@ type toolOffer struct {
 }
 
 func (r *turnReceipt) mayWait(turnID, id, alias string, args json.RawMessage, representable bool) bool {
+	if r.noHandoff {
+		return false
+	}
 	o := r.offer
 	switch {
 	case !representable:

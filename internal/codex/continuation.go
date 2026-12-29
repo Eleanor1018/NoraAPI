@@ -78,6 +78,7 @@ func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMess
 // Only a completed CLI-local reasoning item may precede the visible
 // answer or tool. Its content belongs to the ephemeral CLI thread.
 type turnReceipt struct {
+	noHandoff            bool
 	turnID, reasoningID  string
 	paired               bool
 	visible              hash.Hash

@@ -74,3 +74,33 @@ func TestFinalOnlyWaitsForSuccessAndPropagatesWriteFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestUnscopedTurnRejectsPreAckAmbiguityWithoutHoldingTools(t *testing.T) {
+	const inject = `{"id":1,"result":{}}` + "\n"
+	const ack = `{"id":2,"result":{"turn":{"id":"u"}}}` + "\n"
+	const tool = `{"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"type":"dynamicToolCall","id":"b","tool":"nora_0","arguments":{},"status":"inProgress"}}}
+{"id":12,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","callId":"b","tool":"nora_0","arguments":{}}}
+`
+	for _, tc := range []struct {
+		name, wire, answer, cause string
+		tool                      bool
+	}{
+		{"complete", inject + ack + fpair + fdone, "hello", "", false},
+		{"early message", inject + fpair + ack + fpair + fdone, "", "ambiguous", false},
+		{"early error", inject + `{"method":"error"}` + "\n" + ack + fpair + fdone, "", "ambiguous", false},
+		{"early compaction", `{"method":"thread/compacted"}` + "\n" + inject + ack + fpair + fdone, "", "ambiguous", false},
+		{"single use tool", inject + ack + tool, "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newRPC(io.Discard, strings.NewReader(tc.wire))
+			s.path = &telemetry.RunnerPath{}
+			c := &catalog{calls: map[string]turn.Call{"nora_0": {Name: "read"}}}
+			var answer string
+			var called bool
+			err := s.appendTurn("t", turn.Request{}, c, nil, func(e turn.Event) error { answer += e.Delta; called = called || e.Call != nil; return nil })
+			if err != nil || s.receipt != nil || s.pending != nil || s.path.EmptyCause != tc.cause || answer != tc.answer || called != tc.tool || s.retire != tc.tool {
+				t.Fatalf("unexpected reply or retained state: err=%v path=%+v called=%t", err, s.path, called)
+			}
+		})
+	}
+}
