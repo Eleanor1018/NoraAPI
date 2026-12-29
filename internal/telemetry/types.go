@@ -21,7 +21,8 @@ type Usage struct {
 }
 
 // RunnerPath contains only bounded Codex decisions and runner-local elapsed
-// times. FirstMS is measured from the start of the internal run request.
+// times. FirstMS runs from dispatch to the local runner after request decoding
+// to the first text or tool event.
 type RunnerPath struct {
 	ProcessReused bool   `json:"process_reused"`
 	Mode          string `json:"mode"`

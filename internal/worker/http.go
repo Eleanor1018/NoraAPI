@@ -74,7 +74,6 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		_ = json.NewEncoder(w).Encode(h)
 	})
 	mux.HandleFunc("POST "+identity.runPath(), func(w http.ResponseWriter, r *http.Request) {
-		started := time.Now()
 		// A stream reset can free the gateway lease just before the old CLI
 		// finishes teardown. Allow one successor to wait without replaying it.
 		select {
@@ -129,6 +128,8 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 			}
 			return nil
 		}
+		// Use the same post-decode boundary for compressed and plain turns.
+		started := time.Now()
 		err := withHeartbeat(ctx, 15*time.Second, func(emit turn.Emit) error {
 			return runner.Run(ctx, req, emit)
 		}, func(e turn.Event) error {
