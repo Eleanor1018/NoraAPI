@@ -30,7 +30,7 @@ func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 			if tc == "limit" {
 				p.uses = maxProcessUses - 1
 			}
-			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, _ string) error {
+			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, _ []string) error {
 				s.started++
 				if tc == "pending" {
 					s.pending = &pendingTool{scope: q.Scope, items: 1, prefix: fingerprint(q, c, q.Input),
@@ -71,8 +71,8 @@ func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 				t.Fatal(err)
 			}
 			accepted := false
-			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, output string) error {
-				accepted = s == p.rpc && output == wantOutput
+			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, output []string) error {
+				accepted = s == p.rpc && strings.Join(output, "") == wantOutput
 				s.pending = nil
 				return nil
 			})

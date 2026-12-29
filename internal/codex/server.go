@@ -70,7 +70,7 @@ func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 	if err != nil {
 		return err
 	}
-	return r.withProcess(ctx, &req, c, history, func(s *rpc, output string) error {
+	return r.withProcess(ctx, &req, c, history, func(s *rpc, output []string) error {
 		if s.path != nil {
 			s.stage = time.Now()
 			emit = s.timeFirst(emit)

@@ -21,7 +21,7 @@ func TestPendingToolRequiresExactAppend(t *testing.T) {
 	}
 	p := pendingTool{scope: q.Scope, items: len(q.Input), prefix: fingerprint(q, c, q.Input), call: toolDigest(turn.Call{Name: "read", ID: "local", Arguments: `{"path":"README"}`})}
 	q.Input = append(q.Input, raw(invocation), raw(output))
-	if text, ok := p.matches(q, c); !ok || text != "data" {
+	if text, ok := p.matches(q, c); !ok || len(text) != 1 || text[0] != "data" {
 		t.Fatal("failed to continue the outstanding call")
 	}
 	for _, scope := range []string{"", "a", strings.Repeat("z", 64)} {
@@ -172,6 +172,21 @@ func TestOtherBorrowerRetiresPendingTool(t *testing.T) {
 		}
 		if err != turn.ErrUnavailable || !closed || r.slot.proc != nil || output.Len() != 0 {
 			t.Fatalf("probe=%v err=%v closed=%v unexpected RPC=%q", probe, err, closed, output.String())
+		}
+	}
+}
+
+func TestToolOutputBlocks(t *testing.T) {
+	const valid = `[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]`
+	got, ok := toolTexts(json.RawMessage(valid))
+	if !ok || len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatal("lost output boundaries")
+	}
+	for _, bad := range []string{`[]`, `null`, `[null]`, `[{"type":"input_text","text":null}]`,
+		strings.Replace(valid, "input_text", "input_image", 1),
+		strings.Replace(valid, `"b"`, `"b","other":true`, 1)} {
+		if _, ok := toolTexts(json.RawMessage(bad)); ok {
+			t.Fatal("lossy result accepted")
 		}
 	}
 }

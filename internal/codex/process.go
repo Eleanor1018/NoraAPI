@@ -82,10 +82,10 @@ func (s *processSlot) expire() {
 }
 
 func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
-	return r.withProcess(ctx, nil, nil, nil, func(s *rpc, _ string) error { return fn(s) })
+	return r.withProcess(ctx, nil, nil, nil, func(s *rpc, _ []string) error { return fn(s) })
 }
 
-func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, history []json.RawMessage, fn func(*rpc, string) error) error {
+func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, history []json.RawMessage, fn func(*rpc, []string) error) error {
 	slot := r.slot
 	if slot == nil {
 		slot = &processSlot{}
@@ -111,7 +111,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	// An unanswered tool owns the CLI until one exact continuation.
 	// A probe or different request starts fresh before any RPC is sent.
 	path := turn.Path(ctx)
-	var output string
+	var output []string
 	if p := slot.proc; p != nil && p.pending != nil {
 		var ok bool
 		if req != nil {
