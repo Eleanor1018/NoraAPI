@@ -71,16 +71,22 @@ func TestSocketTurns(t *testing.T) {
 			t.Fatal("unauthorized handshake")
 		}
 	}
-	var key struct{ ID, Key string }
-	res := call(h, "POST", "/admin/api/keys", "ADMIN", `{"seat":"s","name":"socket"}`)
-	if res.Code != 201 || json.Unmarshal(res.Body.Bytes(), &key) != nil || key.Key == "" {
-		t.Fatal("key")
-	}
-	c := dialWS(t, s, key.Key)
+	keyID := newKey(t, h, "SOCKET", `"rpm":2`)
+	key := os.Getenv("SOCKET")
+	c := dialWS(t, s, key)
 	if g.pool.Status().Seats[0].Active != 0 {
 		t.Fatal("idle connection holds lease")
 	}
-	for _, bad := range []string{`{`, `{"type":"response.append"}`, `{"type":"response.create","model":"model","input":"test","generate":false}`, `{"type":"response.create","model":"model","input":"test","previous_response_id":"resp_1"}`, `{"type":"response.create","model":"model","input":"test","stream":false}`, `{"type":"response.create","model":"model","input":"test","Store":true}`} {
+	for _, bad := range []string{
+		`{`, `{"type":"response.append"}`,
+		`{"type":"response.create","model":"model"}`,
+		`{"type":"response.create","model":"model","input":null}`,
+		`{"type":"response.create","model":"model","input":"test","generate":false}`,
+		`{"type":"response.create","model":"model","input":"test","previous_response_id":"resp_1"}`,
+		`{"type":"response.create","model":"model","input":"test","stream":false}`,
+		`{"type":"response.create","model":"model","input":"test","Store":true}`,
+		`{"type":"response.create","model":"model","input":"test","conversation":"c"}`,
+	} {
 		wsWrite(t, c, bad)
 		wsRead(t, c, `"status":400`)
 	}
@@ -102,17 +108,47 @@ func TestSocketTurns(t *testing.T) {
 			t.Fatal("delta missing or leaked lease")
 		}
 	}
-	page := requestLog(t, h, "", key.Key, "private-thread", "private-input", "private-output")
+	page := requestLog(t, h, "", key, "private-thread", "private-input", "private-output")
 	if len(page.Items) != 2 || page.Summary.Completed != 2 || page.Summary.TotalTokens != 26 || !page.Items[0].Affinity || page.Items[1].Affinity {
 		t.Fatal("incorrect trace", page)
 	}
-	if call(h, "DELETE", "/admin/api/keys/"+key.ID, "ADMIN", "").Code != 204 {
+	wsWrite(t, c, createWS)
+	wsRead(t, c, `"status":429`)
+	if call(h, "DELETE", "/admin/api/keys/"+keyID, "ADMIN", "").Code != 204 {
 		t.Fatal("revoke")
 	}
 	wsWrite(t, c, createWS)
 	wsRead(t, c, `"status":401`)
-	if len(requestLog(t, h, "").Items) != 2 {
+	if len(requestLog(t, h, "").Items) != 3 {
 		t.Fatal("revoked key used")
+	}
+}
+
+func TestSocketRejectsForeignOriginAndBinary(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(g.Handler(nil))
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	key := os.Getenv("KEY")
+	header := http.Header{"Authorization": {"Bearer " + key}, "Origin": {"https://foreign.example"}}
+	c, resp, err := websocket.Dial(ctx, s.URL+"/v1/responses", &websocket.DialOptions{HTTPHeader: header})
+	if err == nil || c != nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatal("foreign origin not rejected")
+	}
+	c = dialWS(t, s, key)
+	if err := c.Write(ctx, websocket.MessageBinary, []byte(createWS)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusUnsupportedData {
+		t.Fatalf("binary should close, got %v", err)
+	}
+	if len(requestLog(t, s.Config.Handler, "").Items) != 0 {
+		t.Fatal("binary frame dispatched")
 	}
 }
 

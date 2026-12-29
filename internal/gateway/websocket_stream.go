@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
-
 	"net/http"
 	"strings"
 	"unicode/utf8"

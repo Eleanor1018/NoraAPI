@@ -130,22 +130,21 @@ func socketBody(frame []byte) ([]byte, string) {
 	}
 	// Never convert an explicit prewarm or background request to inference.
 	for key, v := range fields {
-		switch strings.ToLower(key) {
-		case "type", "stream", "generate", "previous_response_id", "background", "store":
-			if key != strings.ToLower(key) {
+		switch folded := strings.ToLower(key); folded {
+		case "type", "stream", "generate", "previous_response_id", "background", "store", "conversation", "prompt", "input":
+			if key != folded {
 				return nil, "invalid_request"
 			}
 		}
-		switch key {
-		case "generate", "stream":
-			if string(v) != "true" {
-				return nil, "unsupported_parameter"
-			}
-		case "background", "store":
-			if string(v) != "false" {
-				return nil, "unsupported_parameter"
-			}
+		if (key == "generate" || key == "stream") && string(v) != "true" {
+			return nil, "unsupported_parameter"
 		}
+	}
+	if !foreground(fields, backend.Responses) {
+		return nil, "unsupported_parameter"
+	}
+	if input := fields["input"]; len(input) == 0 || (input[0] != '"' && input[0] != '[') {
+		return nil, "invalid_request"
 	}
 	delete(fields, "type")
 	delete(fields, "generate")
