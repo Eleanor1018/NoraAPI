@@ -193,11 +193,21 @@ func (r *Registry) Probes() map[string]Probe {
 }
 
 // Accepts describes request formats, not a change of upstream or billing.
-// Direct APIs and text-only runners keep their native contract.
+// Only subscription Runners add native ingress to their Responses route.
 func (route Route) Accepts(protocol string) bool {
 	if route.Protocol == protocol {
 		return true
 	}
-	return route.Kind == "runner" && route.Provider == "codex" && route.Protocol == Responses &&
-		(protocol == Anthropic || protocol == Gemini)
+	if route.Kind != "runner" || route.Protocol != Responses || account.Mode(route.Provider, route.AuthMode) != account.Subscription {
+		return false
+	}
+	switch route.Provider {
+	case "codex":
+		return protocol == Anthropic || protocol == Gemini
+	case "claude":
+		return protocol == Anthropic
+	case "gemini", "antigravity":
+		return protocol == Gemini
+	}
+	return false
 }

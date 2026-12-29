@@ -2,6 +2,7 @@ package backend
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
@@ -76,19 +77,24 @@ func TestDraftPreservesBillingBoundaryAndTargetIdentity(t *testing.T) {
 }
 
 func TestNativeIngressMatrix(t *testing.T) {
-	for _, r := range []Route{
-		{Kind: "runner", Provider: "codex", Protocol: Responses},
-		{Kind: "runner", Provider: "claude", Protocol: Responses},
-		{Kind: "runner", Provider: "gemini", Protocol: Responses},
-		{Kind: "runner", Provider: "antigravity", Protocol: Responses},
-		{Kind: "api", Provider: "codex", Protocol: Responses},
-		{Kind: "api", Provider: "anthropic", Protocol: Anthropic},
-		{Kind: "api", Provider: "google", Protocol: Gemini},
+	for _, tc := range []struct {
+		route  Route
+		accept []string
+	}{
+		{Route{Kind: "runner", Provider: "codex", Protocol: Responses}, []string{Responses, Anthropic, Gemini}},
+		{Route{Kind: "runner", Provider: "claude", Protocol: Responses, AuthMode: "subscription"}, []string{Responses, Anthropic}},
+		{Route{Kind: "runner", Provider: "gemini", Protocol: Responses, AuthMode: "subscription"}, []string{Responses, Gemini}},
+		{Route{Kind: "runner", Provider: "antigravity", Protocol: Responses}, []string{Responses, Gemini}},
+		{Route{Kind: "runner", Provider: "claude", Protocol: Responses}, []string{Responses}},
+		{Route{Kind: "runner", Provider: "gemini", Protocol: Responses, AuthMode: "api_key"}, []string{Responses}},
+		{Route{Kind: "api", Provider: "codex", Protocol: Responses}, []string{Responses}},
+		{Route{Kind: "api", Provider: "anthropic", Protocol: Anthropic}, []string{Anthropic}},
+		{Route{Kind: "api", Provider: "google", Protocol: Gemini}, []string{Gemini}},
+		{Route{Kind: "api", Provider: "deepseek", Protocol: Chat}, []string{Chat}},
 	} {
 		for _, p := range []string{Anthropic, Gemini, Responses, Chat, "unknown"} {
-			want := r.Protocol == p || r.Kind == "runner" && r.Provider == "codex" && (p == Anthropic || p == Gemini)
-			if r.Accepts(p) != want {
-				t.Fatalf("%+v accepts %s = %v", r, p, !want)
+			if got := tc.route.Accepts(p); got != slices.Contains(tc.accept, p) {
+				t.Fatalf("%+v accepts %s = %v", tc.route, p, got)
 			}
 		}
 	}
