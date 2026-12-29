@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
@@ -61,5 +62,42 @@ func TestAntigravitySubscription(t *testing.T) {
 				t.Fatal("accepted conflicting configuration")
 			}
 		})
+	}
+}
+
+func TestRunnerModels(t *testing.T) {
+	t.Setenv("NORA_AUTH_MODE", "")
+	t.Setenv("NORA_MODEL", "")
+	t.Setenv("NORA_MODELS", "gemini-z, gemini-a")
+	id, err := runnerIdentity("antigravity", false)
+	if err != nil || !slices.Equal(id.Models, []string{"gemini-a", "gemini-z"}) || id.Model != "" {
+		t.Fatal(id, err)
+	}
+	a := account.Snapshot{Login: account.Verified, CheckedAt: 1, ModelListings: map[string]bool{"gemini-a": true, "gemini-z": false}}
+	if verifySubscription(a, id) == nil {
+		t.Fatal("verified only one model")
+	}
+	a.ModelListings["gemini-z"] = true
+	if err := verifySubscription(a, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runnerIdentity("gemini", false); err == nil {
+		t.Fatal("API key runner accepted multiple models")
+	}
+	t.Setenv("NORA_MODEL", "old")
+	if _, err := runnerIdentity("codex", true); err == nil {
+		t.Fatal("ambiguous model grant")
+	}
+	t.Setenv("NORA_MODELS", "")
+	id, err = runnerIdentity("codex", false)
+	if err != nil || id.Model != "old" || id.Models != nil {
+		t.Fatal(id, err)
+	}
+	t.Setenv("NORA_MODEL", "")
+	for _, raw := range []string{"", ",", "a,", "a,a", "a,*", "--option"} {
+		t.Setenv("NORA_MODELS", raw)
+		if _, err := runnerIdentity("codex", false); err == nil {
+			t.Fatal("accepted", raw)
+		}
 	}
 }

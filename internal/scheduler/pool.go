@@ -350,7 +350,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		if changed && w.replaced && w.registered > t.cutoff {
 			continue
 		}
-		if w.Kind == Runner && w.Online && !w.Healthy && !w.Draining {
+		if w.Kind == Runner && w.Online && !w.Draining && (!w.Healthy || !w.Account.CanDispatchModel(w.Provider, t.model)) {
 			blocked = true
 			continue
 		}
@@ -481,11 +481,19 @@ func (p *Pool) ObserveRunner(id string, a *account.Snapshot, online bool) {
 		a = nil
 	}
 	transition := w.Online != online || w.Account.Blocked() != a.Blocked()
+	if len(w.Models) > 1 && w.Kind == Runner && online {
+		for _, model := range w.Models {
+			if w.Account.CanDispatchModel(w.Provider, model) != a.CanDispatchModel(w.Provider, model) {
+				transition = true
+				break
+			}
+		}
+	}
 	w.Online, w.Account = online, a
 	healthy := online && a.CanDispatch(w.Provider)
 	// Only Codex has legacy subscription runners without account checks.
-	if w.AuthMode == account.Subscription && w.Provider != "codex" {
-		healthy = healthy && a != nil && a.Login == account.Verified
+	if w.AuthMode == account.Subscription && (w.Provider != "codex" || len(w.Models) > 1) {
+		healthy = healthy && a != nil && a.Login == account.Verified && a.ValidFor(w.models())
 	}
 	if online {
 		now := time.Now().UTC()

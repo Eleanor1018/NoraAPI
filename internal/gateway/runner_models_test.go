@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
@@ -46,7 +47,9 @@ func TestSubscriptionModelsRestart(t *testing.T) {
 		t.Fatal("seat")
 	}
 	id := worker.Identity{ID: "pod", Seat: "s", Models: []string{"alpha", "beta"}}
-	srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), usageRunner{}))
+	source := new(accountStub)
+	source.current.Store(&account.Snapshot{Login: account.Verified, CheckedAt: 1})
+	srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), source))
 	defer srv.Close()
 	add := `{"id":"pod","seat":"s","provider":"codex","kind":"runner","protocol":"responses","connection":"http","url":"` + srv.URL + `","secret":"` + os.Getenv("SECRET") + `",` + runnerGrant + `}`
 	if call(h, "POST", "/admin/api/backends", "ADMIN", add).Code != 201 {
