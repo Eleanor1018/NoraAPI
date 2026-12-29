@@ -92,7 +92,7 @@ flowchart LR
 
 **持久化**　用 `-config deploy/control.json -db /path/to/nora.db` 启动，或改用 `NORA_DATABASE_URL` 连接 PostgreSQL。两者均需独立、固定的 `NORA_MASTER_KEY`。管理配置加密保存，平台 Key 只留摘要。未指定数据库时使用内存，重启丢失管理端变更。只运行一个活跃网关。
 
-**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，当前接受 Responses 文本对话。Antigravity Runner 使用 Google 订阅，支持 [Responses 纯文本和可选会话复用](docs/antigravity.md)。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
+**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，Antigravity Runner 使用 [Google 订阅](docs/antigravity.md)。三者均支持 Responses 纯文本。订阅模式还开放[原生文本入口](docs/native-protocols.md)，Claude 对应 Messages，Gemini 和 Antigravity 对应 generateContent。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、客户端 WebSocket、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
 
 ## 验证
 
