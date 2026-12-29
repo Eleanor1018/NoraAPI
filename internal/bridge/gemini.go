@@ -27,20 +27,30 @@ type geminiRequest struct {
 		}
 	}
 	GenerationConfig struct {
-		CandidateCount                    *int
+		geminiTextConfig
 		Temperature, TopP                 *float64
 		Seed                              *int32
 		PresencePenalty, FrequencyPenalty *float64
 		TopK                              *int
-		MaxOutputTokens                   *int
-		ResponseMimeType                  string
-		ResponseModalities                []string
 		ThinkingConfig                    struct {
 			IncludeThoughts bool
 			ThinkingLevel   string
 			ThinkingBudget  *int
 		}
 	}
+}
+
+type geminiTextConfig struct {
+	CandidateCount, MaxOutputTokens *int
+	ResponseMimeType                string
+	ResponseModalities              []string
+}
+
+func (c geminiTextConfig) valid() bool {
+	return (c.CandidateCount == nil || *c.CandidateCount == 1) &&
+		(c.MaxOutputTokens == nil || *c.MaxOutputTokens > 0) &&
+		(c.ResponseMimeType == "" || c.ResponseMimeType == "text/plain") &&
+		(len(c.ResponseModalities) == 0 || len(c.ResponseModalities) == 1 && c.ResponseModalities[0] == "TEXT")
 }
 
 type geminiContent struct {
@@ -65,7 +75,7 @@ type geminiPart struct {
 // DecodeGemini translates the native request body. The path supplies the model.
 func DecodeGemini(body []byte, model string) (turn.Request, error) {
 	var wire geminiRequest
-	if !json.Valid(body) || !wire.decode(body) {
+	if !decodeGeminiJSON(body, &wire) {
 		return turn.Request{}, turn.ErrInvalid
 	}
 	req := turn.Request{Model: model}
@@ -139,16 +149,11 @@ func DecodeGemini(body []byte, model string) (turn.Request, error) {
 
 // ProtoJSON accepts the original snake_case field names as well as lower
 // camel case. Decode modern SDK requests directly, including their raw JSON.
-func (r *geminiRequest) decode(body []byte) bool {
-	strict := func(data []byte) bool {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		return dec.Decode(r) == nil
-	}
-	if strict(body) {
+func decodeGeminiJSON[T any](body []byte, r *T) bool {
+	if strictJSON(body, r) {
 		return true
 	}
-	if !bytes.Contains(body, []byte("_")) {
+	if !bytes.Contains(body, []byte("_")) || !json.Valid(body) {
 		return false
 	}
 	var tree map[string]any
@@ -158,8 +163,9 @@ func (r *geminiRequest) decode(body []byte) bool {
 		return false
 	}
 	data, err := json.Marshal(tree)
-	*r = geminiRequest{}
-	return err == nil && strict(data)
+	var empty T
+	*r = empty
+	return err == nil && strictJSON(data, r)
 }
 
 func geminiFieldNames(value any, depth int) bool {
@@ -224,13 +230,10 @@ func (r *geminiRequest) configure(req *turn.Request) bool {
 			return false
 		}
 	}
-	if c.CandidateCount != nil && *c.CandidateCount != 1 ||
-		c.MaxOutputTokens != nil && *c.MaxOutputTokens <= 0 ||
+	if !c.valid() ||
 		c.Temperature != nil && (*c.Temperature < 0 || *c.Temperature > 2) ||
 		c.TopP != nil && (*c.TopP < 0 || *c.TopP > 1) ||
-		c.TopK != nil && *c.TopK < 0 ||
-		c.ResponseMimeType != "" && c.ResponseMimeType != "text/plain" ||
-		len(c.ResponseModalities) > 0 && (len(c.ResponseModalities) != 1 || c.ResponseModalities[0] != "TEXT") {
+		c.TopK != nil && *c.TopK < 0 {
 		return false
 	}
 	// The CLI owns sampling and output limits. These hints and
