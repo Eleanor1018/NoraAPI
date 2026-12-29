@@ -92,11 +92,18 @@ func (m *Monitored) publish(a Snapshot, err error) {
 	if !a.ValidFor(m.models) {
 		return
 	}
-	if prev != nil && a.Allowed == nil {
-		if a.Login == Unconfirmed && (prev.Login == LoginRequired || prev.Login == Mismatch) {
+	if prev != nil && a.Login == Unconfirmed && (prev.Login == LoginRequired || prev.Login == Mismatch) {
+		// A quota reading cannot verify an account. Keep the login denial
+		// while retaining any newly observed restriction.
+		if !a.Limited || prev.Limited {
 			return
 		}
-		a.Limited = prev.Limited
+		a = *prev
+		a.Limited = true
+		a.Allowed = nil
+	}
+	if prev != nil && a.Allowed == nil {
+		a.Limited = a.Limited || prev.Limited
 		if a.Login == Verified && prev.Login == Verified && prev.Plan == a.Plan {
 			a.Primary = retainEvent(a.Primary, prev.Primary, a.CheckedAt)
 			a.Secondary = retainEvent(a.Secondary, prev.Secondary, a.CheckedAt)

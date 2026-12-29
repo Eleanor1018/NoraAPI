@@ -89,7 +89,7 @@ exit 1
 		if err := os.WriteFile(r.Binary, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.claudeProbe(t.Context(), dir, env, "sonnet")
+		_, err := r.claudeProbe(t.Context(), dir, env)
 		if err != tc.want {
 			t.Fatalf("got %v, want %v", err, tc.want)
 		}

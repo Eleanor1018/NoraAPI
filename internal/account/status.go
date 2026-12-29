@@ -40,7 +40,8 @@ func (s *Snapshot) Valid() bool {
 	return s != nil && s.CheckedAt > 0 && s.CheckedAt <= 253402300799 &&
 		(s.Login == Unconfirmed || s.Login == Verified || s.Login == LoginRequired || s.Login == Mismatch) &&
 		(!s.RestartRequired || s.Login == LoginRequired || s.Login == Mismatch) &&
-		s.Plan == Plan(s.Plan) && s.Primary.Valid() && s.Secondary.Valid() && (s.Allowed == nil || s.Limited != *s.Allowed)
+		s.Plan == Plan(s.Plan) && s.Primary.Valid() && s.Secondary.Valid() &&
+		(s.Allowed == nil || (s.Limited != *s.Allowed && (!*s.Allowed || s.Login == Verified)))
 }
 
 func (s *Snapshot) Blocked() bool {
