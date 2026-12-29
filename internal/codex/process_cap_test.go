@@ -14,14 +14,32 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
+func TestInvalidThreadLimit(t *testing.T) {
+	for _, n := range []int{-1, 0, 17} {
+		if _, err := (Runner{}).WithThreadLimit(n); err == nil {
+			t.Errorf("accepted thread limit %d", n)
+		}
+	}
+}
+
 func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 	// Disable process launch so a rejected lease cannot touch a real profile.
 	t.Setenv("CODEX_HOME", "")
-	t.Run("threads", func(t *testing.T) { testLastNewThread(t, maxThreads-1, 1) })
-	t.Run("uses", func(t *testing.T) { testLastNewThread(t, 0, rotateAfter-1) })
+	for _, tc := range []struct {
+		name                 string
+		limit, threads, uses int
+	}{
+		{"threads", 0, 7, 1}, // Default budget is eight.
+		{"minimum", 1, 0, 1},
+		{"custom", 12, 11, 1},
+		{"maximum", 16, 15, 1},
+		{"uses", 16, 0, rotateAfter - 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testLastNewThread(t, tc.limit, tc.threads, tc.uses) })
+	}
 }
 
-func testLastNewThread(t *testing.T, threads, uses int) {
+func testLastNewThread(t *testing.T, limit, threads, uses int) {
 	for _, tc := range []string{"exact", "edit", "other", "pending", "limit"} {
 		t.Run(tc, func(t *testing.T) {
 			q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64),
@@ -31,7 +49,12 @@ func testLastNewThread(t *testing.T, threads, uses int) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+			r := Runner{offlineArgs: []string{"fixture"}}
+			if limit == 0 {
+				r = r.WithReuse()
+			} else if r, err = r.WithThreadLimit(limit); err != nil {
+				t.Fatal(err)
+			}
 			defer r.Close()
 			closed := false
 			p := &process{rpc: &rpc{started: threads}, uses: uses,
