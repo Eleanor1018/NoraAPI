@@ -63,7 +63,7 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
     if (provider !== '*' && worker.provider !== provider) return false
     if (!matchesState(state, worker, seatMap.get(worker.seat))) return false
     if (!query) return true
-    return [worker.id, worker.model, worker.seat, providerName(worker.provider), worker.account?.plan]
+    return [worker.id, ...worker.models, worker.seat, providerName(worker.provider), worker.account?.plan]
       .some((field) => field?.toLowerCase().includes(query))
   }), [subscriptions, query, provider, state, seatMap])
 
@@ -120,8 +120,8 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
                 <h3 className="truncate font-mono text-sm font-semibold" title={worker.id}>{worker.id}</h3>
                 <WorkerStatusBadges worker={worker} seat={seatMap.get(worker.seat)} />
               </div>
-              <div className="truncate text-xs text-muted-foreground" title={worker.seat + ' · ' + worker.model}>
-                席位 {worker.seat} · {worker.model}
+              <div className="truncate text-xs text-muted-foreground" title={worker.seat}>
+                席位 {worker.seat} · {worker.models.length > 1 ? `${worker.models.length} 个模型` : worker.model}
               </div>
             </div>
             <RunnerAccountCard worker={worker} />

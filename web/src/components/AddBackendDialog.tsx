@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertTriangle, Check, Copy, Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Eye, EyeOff, RefreshCw, X } from 'lucide-react'
 import { ChannelModels } from '@/components/ChannelModels'
 import type { Channel, ModelMapping } from '@/lib/channels'
 import { Badge } from '@/components/ui/badge'
@@ -168,6 +168,7 @@ export function AddBackendDialog({
   const [backendId, setBackendId] = useState(channel?.id ?? '')
   const [seatId, setSeatId] = useState(channel?.seat ?? '')
   const [model, setModel] = useState('')
+  const runnerModels = model.split(/[,，]/).map(name => name.trim())
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
   const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
   const subscriptionOnly = requiresSubscription(runnerProvider)
@@ -362,7 +363,6 @@ export function AddBackendDialog({
 
     const id = backendId.trim()
     const seat = seatId.trim()
-    const modelName = model.trim()
 
     if (!IDENTIFIER_PATTERN.test(id)) {
       setSubmitError('ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
@@ -372,14 +372,22 @@ export function AddBackendDialog({
       setSubmitError('请选择席位')
       return
     }
-    if (kind === 'runner' && !IDENTIFIER_PATTERN.test(modelName)) {
-      setSubmitError('公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
-      return
-    }
 
     let payload: CreateBackendInput
 
     if (kind === 'runner') {
+      if (runnerModels.some(name => !IDENTIFIER_PATTERN.test(name))) {
+        setSubmitError('公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
+        return
+      }
+      if (runnerModels.length > 1 && runnerAuth !== 'subscription') {
+        setSubmitError('API Key 模式只支持一个公开模型')
+        return
+      }
+      if (runnerModels.length > 32 || new Set(runnerModels).size !== runnerModels.length) {
+        setSubmitError('最多添加 32 个模型，名称不能重复')
+        return
+      }
       if (secret.length < 32 || !isValidSecretChars(secret)) {
         setSubmitError('Runner Token 至少 32 位，且不能包含空白字符')
         return
@@ -397,7 +405,7 @@ export function AddBackendDialog({
       payload = {
         id,
         seat,
-        model: modelName,
+        models: runnerModels,
         kind: 'runner',
         provider: runnerProvider,
         auth_mode: runnerAuth,
@@ -858,7 +866,7 @@ export function AddBackendDialog({
                       setModel(event.target.value)
                       if (submitError) setSubmitError(null)
                     }}
-                    placeholder={runnerProvider === 'antigravity' ? '例如 gemini-4-hydrogen-low' : '例如 gpt-5.4'}
+                    placeholder={runnerAuth === 'subscription' ? '多个模型用逗号分隔' : '模型 ID'}
                     autoComplete="off"
                     autoCorrect="off"
                     autoCapitalize="off"
@@ -866,6 +874,23 @@ export function AddBackendDialog({
                     disabled={isSubmitting}
                     className="font-mono"
                   />
+                  {runnerAuth === 'subscription' && runnerModels.length > 1 && (
+                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                      {runnerModels.map((name, index) => name && (
+                        <button
+                          key={index} type="button" disabled={isSubmitting}
+                          className="inline-flex max-w-full items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary hover:bg-primary/15"
+                          aria-label={`移除模型 ${name}`}
+                          onClick={() => {
+                            setModel(runnerModels.filter((_, i) => i !== index).join(', '))
+                            setSubmitError(null)
+                          }}
+                        >
+                          <span className="break-all font-mono">{name}</span><X className="size-3.5 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-1.5">
