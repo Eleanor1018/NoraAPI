@@ -21,6 +21,9 @@ type echo struct {
 }
 
 func (e echo) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {
+	if req.Instructions == "follow-up" {
+		return emit(turn.Event{Delta: "ok"})
+	}
 	defer close(e.stopped)
 	if req.Instructions != e.want {
 		return turn.ErrInvalid
@@ -48,11 +51,13 @@ func checkReverseStream(t *testing.T, negotiated bool) {
 	id := worker.Identity{ID: "host", Model: "m", Seat: "s"}
 	c := worker.Client{Identity: id, Secret: "key", URL: "https://runner.invalid", Transport: link}
 	ready := make(chan struct{}, 1)
+	var upgrades atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/runners/host/connect" || r.Header.Get("Authorization") != "Bearer key" {
 			w.WriteHeader(401)
 			return
 		}
+		upgrades.Add(1)
 		if !negotiated {
 			// The gateway sees an old runner's offer and the runner sees
 			// an old gateway's response (no selected subprotocol).
@@ -87,6 +92,7 @@ func checkReverseStream(t *testing.T, negotiated bool) {
 	case err := <-done:
 		t.Fatal(err)
 	}
+	original := link.conn.Load()
 	call, stop := context.WithCancel(ctx)
 	defer stop()
 	client := c
@@ -124,6 +130,18 @@ func checkReverseStream(t *testing.T, negotiated bool) {
 	case <-stopped:
 	case <-ctx.Done():
 		t.Fatal("cancel not propagated")
+	}
+	// Resetting one stream must leave the shared HTTP/2 transport usable.
+	// Exercise serial turns after the overlapping probe and cancellation.
+	for i := range 10 {
+		data = ""
+		err := c.Run(ctx, turn.Request{Model: "m", Instructions: "follow-up"}, func(e turn.Event) error {
+			data += e.Delta
+			return nil
+		})
+		if err != nil || data != "ok" || link.conn.Load() != original || upgrades.Load() != 1 {
+			t.Fatalf("follow-up %d: upgrades=%d data=%q err=%v", i, upgrades.Load(), data, err)
+		}
 	}
 	cancel()
 	select {
