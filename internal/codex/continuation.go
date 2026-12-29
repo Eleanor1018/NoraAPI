@@ -176,7 +176,7 @@ func (s *rpc) continueTurn(req turn.Request, c *catalog, history []json.RawMessa
 		p.scope, p.items, p.prefix = req.Scope, len(req.Input), fingerprint(req, c, req.Input)
 		return nil
 	}
-	if !s.retire && receipt.valid() {
+	if !s.retire && !c.ambiguousReply && receipt.valid() {
 		if s.threads == nil {
 			s.threads = make(map[string]checkpoint)
 		}
