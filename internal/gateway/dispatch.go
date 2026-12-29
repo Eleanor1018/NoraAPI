@@ -87,14 +87,18 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 			return nil
 		}
-		session := a.key.session(responses.SessionHint(r.Header))
+		routing := scheduler.Routing{Seat: seat, Model: model, Project: a.key.Project,
+			Thread:   a.key.session(responses.SessionHint(r.Header)),
+			Affinity: a.key.session(responses.ReuseHint(r.Header)),
+		}
 		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity") {
-			session = runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
+			session := runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
+			routing.Thread, routing.Affinity = session, session
 			if session != "" {
 				r = backend.WithRunnerScope(r, session)
 			}
 		}
-		err = g.pool.RunChecked(r.Context(), seat, model, session, rec, check, func(string) error {
+		err = g.pool.Schedule(r.Context(), routing, rec, check, func(string) error {
 			handled = true
 			// Canonicalize duplicate model fields and bind the selected replica.
 			if protocol != backend.Gemini {

@@ -68,8 +68,17 @@ type thread struct {
 	session string
 }
 
+// Routing is supplied by the gateway after authorization. Only Thread
+// serializes requests. Affinity never grants access or blocks an idle peer.
+type Routing struct {
+	Seat, Model, Project string
+	Thread, Affinity     string
+}
+
 type ticket struct {
 	thread
+	project         string
+	sticky          thread
 	ready           chan struct{}
 	candidates      int
 	affinity        bool
@@ -160,8 +169,13 @@ func (p *Pool) RunObserved(ctx context.Context, seat, model, session string, rec
 // RunChecked validates a lease outside the pool lock. A rejected ticket
 // returns its channel budget without changing upstream health.
 func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, record *telemetry.Record, check, run func(string) error) (err error) {
+	return p.Schedule(ctx, Routing{Seat: seat, Model: model, Thread: session, Affinity: session}, record, check, run)
+}
+
+func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
-	t := &ticket{thread: thread{route{seat, model}, session}, ready: make(chan struct{})}
+	key := route{r.Seat, r.Model}
+	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, ready: make(chan struct{})}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -199,11 +213,11 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 			w.recordAPI(err, time.Now().UTC())
 		}
 		if w.AuthMode == account.Subscription && errors.Is(err, turn.ErrQuota) {
-			p.seats[seat].setPaused(w.Provider, true)
+			p.seats[r.Seat].setPaused(w.Provider, true)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
-		if started && t.session != "" {
-			p.affinity.Add(t.thread, binding{w, t.registration})
+		if started && t.sticky.session != "" {
+			p.affinity.Add(t.sticky, binding{w, t.registration})
 		}
 		// Only an independent probe changes health. A rejected turn or
 		// disconnected client is not evidence that the runner is offline.
@@ -346,7 +360,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if p.active[t.thread] {
 		return false
 	}
-	prior, _ := p.affinity.Peek(t.thread)
+	prior, _ := p.affinity.Peek(t.sticky)
 	t.miss = ""
 	if prior.worker != nil {
 		t.miss = "changed"

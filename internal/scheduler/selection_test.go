@@ -97,3 +97,39 @@ func TestPrioritySpillover(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThreadAndAffinityAreIndependent(t *testing.T) {
+	p := pool(2)
+	p.limit = 0
+	routing := Routing{Seat: "a", Model: "m", Thread: "serial", Affinity: "preferred"}
+	var first telemetry.Record
+	err := p.Schedule(t.Context(), routing, &first, nil, func(id string) error {
+		other := routing
+		other.Affinity = "another"
+		if p.Schedule(t.Context(), other, nil, nil, accept) == nil {
+			t.Fatal("changing affinity bypassed serialization")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing.Thread = "next"
+	var reuse telemetry.Record
+	if err := p.Schedule(t.Context(), routing, &reuse, nil, func(string) error {
+		other := routing
+		other.Thread = "parallel"
+		var rec telemetry.Record
+		if err := p.Schedule(t.Context(), other, &rec, nil, accept); err != nil || rec.Backend == first.Backend || rec.AffinityMiss != "busy" {
+			t.Fatal("affinity serialized independent threads", err, rec)
+		}
+		return nil
+	}); err != nil || !reuse.Affinity || reuse.Backend != first.Backend {
+		t.Fatal(err, reuse)
+	}
+	routing.Affinity = ""
+	var fresh telemetry.Record
+	if err := p.Schedule(t.Context(), routing, &fresh, nil, accept); err != nil || fresh.Affinity {
+		t.Fatal("missing affinity inherited thread")
+	}
+}
