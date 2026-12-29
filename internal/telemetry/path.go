@@ -40,7 +40,7 @@ func (p RunnerPath) Valid() bool {
 		}
 		left -= ms
 	}
-	return true
+	return p.StartAckUS >= 0 && p.StartAckUS/1000 <= p.WaitMS && (p.Mode != "tool" || p.StartAckUS == 0)
 }
 
 // DecodeRunnerPath drops an entire optional diagnostic on a schema mismatch.
@@ -51,8 +51,8 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 	}
 	var p RunnerPath
 	fields := map[string]any{
-		"paired_reasoning": &p.PairedReasoning,
-		"process_reused":   &p.ProcessReused, "mode": &p.Mode, "fallback": &p.Fallback,
+		"start_ack_us": &p.StartAckUS, "paired_reasoning": &p.PairedReasoning,
+		"process_reused": &p.ProcessReused, "mode": &p.Mode, "fallback": &p.Fallback,
 		"decision": &p.Decision, "startup_ms": &p.StartupMS, "verify_ms": &p.VerifyMS,
 		"prepare_ms": &p.PrepareMS, "wait_ms": &p.WaitMS, "first_ms": &p.FirstMS,
 	}
@@ -71,6 +71,7 @@ func DecodeRunnerPath(raw []byte) *RunnerPath {
 		}
 		delete(fields, key)
 	}
+	delete(fields, "start_ack_us")
 	delete(fields, "paired_reasoning")
 	delete(fields, "fallback")
 	delete(fields, "decision")

@@ -134,6 +134,9 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 	if err := s.call("turn/start", params, &started); err != nil {
 		return err
 	}
+	if s.path != nil {
+		s.path.StartAckUS = time.Since(s.stage).Microseconds()
+	}
 	return s.stream(id, started.Turn.ID, c, emit)
 }
 

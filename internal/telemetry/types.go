@@ -33,7 +33,9 @@ type RunnerPath struct {
 	VerifyMS        int64  `json:"verify_ms"`
 	PrepareMS       int64  `json:"prepare_ms"`
 	WaitMS          int64  `json:"wait_ms"`
-	FirstMS         int64  `json:"first_ms"`
+	// StartAckUS is nested in WaitMS. Tool replies don't start a new turn.
+	StartAckUS int64 `json:"start_ack_us,omitempty"`
+	FirstMS    int64 `json:"first_ms"`
 }
 
 type Record struct {

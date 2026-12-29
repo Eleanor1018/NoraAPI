@@ -9,7 +9,7 @@ import (
 func TestRunnerPathValidation(t *testing.T) {
 	for _, p := range []RunnerPath{
 		{Mode: "new"},
-		{Mode: "new", Fallback: "tool_mismatch", Decision: "tool_wait", StartupMS: 50, VerifyMS: 10, PrepareMS: 5, WaitMS: 27, FirstMS: 92},
+		{Mode: "new", Fallback: "tool_mismatch", Decision: "tool_wait", StartupMS: 50, VerifyMS: 10, PrepareMS: 5, WaitMS: 27, FirstMS: 92, StartAckUS: 1317},
 		{Mode: "continue", ProcessReused: true, Decision: "text", PairedReasoning: true},
 		{Mode: "tool", ProcessReused: true, Decision: "untracked"},
 	} {
@@ -36,6 +36,8 @@ func TestRunnerPathValidation(t *testing.T) {
 		strings.Replace(good, "{", `{"decision":"private",`, 1),
 		strings.Replace(good, "{", `{"fallback":"private",`, 1),
 		strings.Replace(good, "{", `{"mode":"private",`, 1),
+		strings.Replace(good, "{", `{"start_ack_us":-1,`, 1),
+		strings.Replace(good, "{", `{"start_ack_us":5000,`, 1),
 		strings.Replace(good, "{", `{"thread_id":"private",`, 1),
 	} {
 		if p := DecodeRunnerPath([]byte(bad)); p != nil {
