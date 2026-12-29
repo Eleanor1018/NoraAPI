@@ -30,6 +30,7 @@ const (
 )
 
 type Worker struct {
+	Scheduling       Policy            `json:"scheduling"`
 	Models           []string          `json:"models,omitempty"` // All public names on a shared API. Model remains the first for older clients.
 	Version          uint64            `json:"-"`
 	AuthMode         string            `json:"auth_mode"`
@@ -113,7 +114,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
 	}
 	for _, spec := range workers {
-		w := Worker{Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
+		w := Worker{Scheduling: Policy{Weight: 1}, Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
 			Kind: spec.Kind, Protocol: spec.Protocol, Connection: spec.Connection, Capacity: 1}
 		if w.Kind == API {
 			w.AuthMode = account.APIKey
