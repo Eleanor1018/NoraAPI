@@ -18,6 +18,32 @@ const TRANSPORT_LABELS: Record<string, string> = {
   rejected: '已拒绝',
 }
 
+const SELECTION_LABELS: Record<string, string> = {
+  affinity: '延续会话',
+  priority: '优先级更高',
+  weight: '加权轮询',
+  load: '负载均衡',
+  quota: '余量保护',
+  only: '唯一可用实例',
+}
+
+const AFFINITY_MISS_LABELS: Record<string, string> = {
+  busy: '原实例繁忙',
+  offline: '原实例离线或冷却中',
+  draining: '原实例排空中',
+  limited: '原实例受限流',
+  changed: '原绑定已变更',
+  blocked: '原实例账号不可用',
+}
+
+export function formatSelection(value: string): string {
+  return Object.hasOwn(SELECTION_LABELS, value) ? SELECTION_LABELS[value] : '未知'
+}
+
+export function formatAffinityMiss(value: string): string {
+  return Object.hasOwn(AFFINITY_MISS_LABELS, value) ? AFFINITY_MISS_LABELS[value] : '未知'
+}
+
 const REASON_LABELS: Record<string, string> = {
   // Metrics report the outcome itself when a record carries no reason.
   ...OUTCOME_LABELS,

@@ -36,7 +36,9 @@ export interface RequestRecord {
   first_ms: number | null
   duration_ms: number
   candidates: number
-  affinity: boolean
+  affinity?: boolean
+  selection?: string
+  affinity_miss?: string
   usage: RequestUsage
 }
 
@@ -160,7 +162,9 @@ function parseRequestRecord(raw: unknown): RequestRecord | null {
     first_ms: toNullableInt(raw.first_ms),
     duration_ms: toNonNegativeInt(raw.duration_ms),
     candidates: toNonNegativeInt(raw.candidates),
-    affinity: raw.affinity === true,
+    affinity: typeof raw.affinity === 'boolean' ? raw.affinity : undefined,
+    selection: toStringOrEmpty(raw.selection) || undefined,
+    affinity_miss: toStringOrEmpty(raw.affinity_miss) || undefined,
     usage: {
       input_tokens: toNullableInt(usage.input_tokens),
       output_tokens: toNullableInt(usage.output_tokens),

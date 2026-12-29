@@ -9,10 +9,12 @@ import {
 } from '@/components/ui/sheet'
 import { formatCount, formatExactTimestamp, formatWorkerProtocol } from '@/lib/format'
 import {
+  formatAffinityMiss,
   formatDuration,
   formatReason,
   formatRequestKey,
   formatRequestKind,
+  formatSelection,
   formatTokens,
   formatTransport,
 } from '@/lib/request-format'
@@ -37,6 +39,18 @@ function buildDetailGroups(
   if (projectName) keyRows.unshift(['项目', projectName])
   if (record.key_id && keyNames.get(record.key_id)) keyRows.push(['密钥 ID', record.key_id])
 
+  const dispatch: DetailGroup['rows'] = [
+    ['后端', record.backend || '—'],
+    ['后端类型', formatRequestKind(record.kind)],
+    ['提供方', record.provider || '—'],
+    ['候选后端', formatCount(record.candidates)],
+  ]
+  if (record.selection) dispatch.push(['选中原因', formatSelection(record.selection)])
+  if (record.affinity != null) dispatch.push(['会话亲和', record.affinity ? '是' : '否'])
+  if (!record.affinity && record.affinity_miss) {
+    dispatch.push(['亲和未命中原因', formatAffinityMiss(record.affinity_miss)])
+  }
+
   return [
     {
       title: '请求',
@@ -51,13 +65,7 @@ function buildDetailGroups(
     },
     {
       title: '调度',
-      rows: [
-        ['后端', record.backend || '—'],
-        ['后端类型', formatRequestKind(record.kind)],
-        ['提供方', record.provider || '—'],
-        ['候选后端', formatCount(record.candidates)],
-        ['会话亲和', record.affinity ? '是' : '否'],
-      ],
+      rows: dispatch,
     },
     {
       title: '结果',
