@@ -30,7 +30,7 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 | --- | --- | --- |
 | 新建席位 | `POST /admin/api/seats` | `{"id":"seat-a","capacity":2}` |
 | 新建渠道 | `POST /admin/api/channels` | [直连 API 与模型映射](#渠道与模型)，创建后待验证 |
-| 新建后端 | `POST /admin/api/backends` | Runner 和旧版单模型接入，成功返回 201 与后端 ID |
+| 新建后端 | `POST /admin/api/backends` | 订阅 Runner 可一次注册多个模型，保留单模型接入。成功返回 201 与后端 ID |
 | 新建项目 | `POST /admin/api/projects` | `{"seat":"seat-a","name":"本地工具"}`。201 返回项目及固定 ID |
 | 管理项目 | `PUT /admin/api/projects/{id}` | 提交 `name` 改名或 `paused` 暂停、恢复。成功返回 204 |
 | 签发密钥 | `POST /admin/api/keys` | `{"seat":"seat-a","name":"MacBook Pro"}`。201 响应仅此一次包含 `key` |
@@ -48,6 +48,12 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 ```
 
 Runner 的 `auth_mode` 必须与服务端的 `NORA_AUTH_MODE` 对应。Codex 和 [Antigravity CLI](antigravity.md) 仅接受 `subscription`。Claude Code 和 Gemini CLI 可显式选 `subscription`，省略时沿用 `api_key`。直连固定使用 `api_key`。同席位同公开模型的后端必须同认证方式。凭据类型冲突返回 400。接入订阅时只向网关提交 Runner Token，邮箱和官方登录目录只配置在 Runner 主机。详见[登录步骤](../deploy/README.md#接入-claude-和-gemini-订阅)。
+
+订阅使用多个模型时，在「接入订阅」的「公开模型」中用逗号分隔名称。管理请求和静态 `backends` 中将示例的 `"model":"gpt-6-sol"` 换为 `"models":[{"model":"alpha"},{"model":"beta"}]`，Runner 对应设置 `NORA_MODELS=alpha,beta` 并取消 `NORA_MODEL`。示例名需替换为实际授权的 CLI 模型 ID。单模型可继续使用 `model` 和 `NORA_MODEL`。
+
+- 每份清单接受 1 到 32 个不重复的 ID，区分大小写，不接受通配符或上游映射。多模型需两端都升级。网关与 Runner 的清单必须完全相同，顺序不限。按量 CLI 仍用单模型。
+- 直达心跳和回连握手均核对整份授权。每个请求只在平台 Key 允许的模型内选路。多个模型共用一个登录目录、一个执行名额、一条连接、同一排空状态和同一份订阅额度。网关重启后恢复注册和人工操作，重新探测后才派单。
+- [多模型离线验收](runner-models.md)列出账号、故障和双项目测试范围。
 
 旧版客户端仍可用 `POST /admin/api/backends` 创建单模型直连 API，创建后立即可调度。管理台新建 API 统一使用下方待验证流程。管理接口只接收 `secret`，禁止从浏览器指定服务端环境变量。不要在反向代理、审计系统或调试工具记录请求体或签发响应。
 
@@ -160,7 +166,7 @@ Chat Completions 试调用默认发送 `max_completion_tokens: 16`。仅支持�
 
 ### 账号与订阅
 
-在「账号与订阅」或「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。旧版 Codex Runner 未上报账号信息时仍按身份探测调度。Claude 和 Gemini 订阅只有明确核验通过方可派单。Antigravity 还要求模型清单明确包含目标模型。
+在「账号与订阅」或「工作实例 → 实例详情」查看。网关以 5 秒为周期取得已认证的缓存快照。控制面只返回当前实例的信息，断开时清空。仅单模型旧版 Codex Runner 可在未上报账号信息时按身份探测调度。多模型实例及 Claude、Gemini 订阅需通过登录核验。Antigravity 还要求模型清单明确包含目标模型。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -169,7 +175,8 @@ Chat Completions 试调用默认发送 `max_completion_tokens: 16`。仅支持�
 | `account.restart_required` | Claude 任务明确拒绝登录或组织授权后为真。本地身份缓存不能解除此限制。重新登录并重启该 Runner 后再次核验 |
 | `account.plan` | 厂商明确报告的已知套餐标识。缺失时省略，不由厂商名或模型推测 |
 | `account.checked_at` | Runner 核验时间，Unix 秒。相对最近一次成功心跳超过 5 分钟或超前 1 分钟时，页面提示数据已过期。请保持两端时钟同步 |
-| `account.listed` | 配置模型是否出现在官方模型列表。未列出只作诊断。未收到完整列表时可为空 |
+| `model` / `models` | 单模型名和多模型授权清单。多模型实例的 `model` 保留配置中的首项，供旧管理客户端展示 |
+| `account.listed` / `account.model_listings` | 单模型返回布尔值，多模型按授权名称返回布尔值，如 `{"alpha":true,"beta":false}`。缺失表示未知。Antigravity 只向明确列出的模型派单，其他 CLI 的目录仅作诊断 |
 | `account.allowed` / `limited` | 默认订阅普通用量的明确许可与本实例限制状态。未报告许可时保留原有限制。使用百分比和重置时间仅展示，不据此解禁 |
 | `account.primary` / `secondary` | 默认用量的两个可选窗口。各含 `used_percent`、可选的 `minutes` 和 `resets_at`（Unix 秒）。事件窗口用 `observed_at` 单独记录原始读数时间，登录探测不刷新读数。未知字段省略，0% 表示真实零值 |
 
