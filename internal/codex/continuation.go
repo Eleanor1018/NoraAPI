@@ -42,7 +42,7 @@ func fingerprint(req turn.Request, c *catalog, history []json.RawMessage) [sha25
 }
 
 func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMessage) bool {
-	if p.thread == "" || len(history) != p.items+2 {
+	if p.thread == "" || len(history) != p.items+2 || c.ambiguousReply {
 		return false
 	}
 	var next struct{ Type, Role string }

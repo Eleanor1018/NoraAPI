@@ -2,6 +2,7 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -27,9 +28,23 @@ type function struct {
 	Schema      json.RawMessage `json:"inputSchema"`
 }
 type catalog struct {
-	functions []function
-	aliases   map[name]string
-	calls     map[string]turn.Call
+	functions      []function
+	aliases        map[name]string
+	calls          map[string]turn.Call
+	ambiguousReply bool
+}
+
+// Shorthand messages lose envelope fields when normalized for the CLI.
+// Check those fields first, without changing the full-history fallback.
+func plainReply(raw json.RawMessage) bool {
+	var msg struct {
+		Type, ID, Role, Status, Phase string
+		Content                       json.RawMessage
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&msg) == nil && (msg.Status == "" || msg.Status == "completed") &&
+		(msg.Phase == "" || msg.Phase == "final_answer")
 }
 
 func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
@@ -62,6 +77,9 @@ func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
 			}
 			if len(item.Content) == 0 {
 				return nil, nil, turn.ErrInvalid
+			}
+			if item.Role == "assistant" && (item.Type == "" || item.Content[0] == '"') && !plainReply(raw) {
+				c.ambiguousReply = true
 			}
 			if item.Content[0] == '"' {
 				var text string
