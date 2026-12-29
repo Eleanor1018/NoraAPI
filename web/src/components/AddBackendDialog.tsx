@@ -217,6 +217,8 @@ export function AddBackendDialog({
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true
       setActiveTab(initialTab)
+      // Preselect once on open. Polling must never switch the activation target.
+      setSelectedId(pending.length === 1 ? pending[0].id : null)
       setSeatId(channel?.seat ?? seats[0]?.id ?? '')
       setSubmitError(null)
     } else if (!open && wasOpenRef.current) {
@@ -246,15 +248,14 @@ export function AddBackendDialog({
       setIsSubmitting(false)
       setSubmitError(null)
     }
-  }, [open, initialTab, seats, channel])
+  }, [open, initialTab, seats, channel, pending])
 
   useEffect(() => {
     if (!open || seats.length === 0) return
     setSeatId((current) => (current && seats.some((s) => s.id === current) ? current : seats[0].id))
   }, [open, seats])
 
-  const selectedWorker =
-    pending.find((w) => w.id === selectedId) ?? (pending.length === 1 ? pending[0] : null)
+  const selectedWorker = pending.find((w) => w.id === selectedId) ?? null
   const showTabs = pending.length > 0 || activeTab === 'pending'
   const suggestedBaseUrl = BASE_URL_SUGGESTIONS[apiProtocol]
 

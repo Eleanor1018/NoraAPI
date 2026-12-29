@@ -175,3 +175,26 @@ test('sorted columns say so', async ({ page }) => {
   await expect(head('实例 / 席位')).toHaveAttribute('aria-sort', 'ascending')
   await expect(head('最近活动')).toHaveAttribute('aria-sort', 'none')
 })
+
+for (const initial of ['single', 'multiple']) {
+  test(`pending backend refresh never switches the ${initial} selection`, async ({ page }) => {
+    let pending = initial === 'single' ? base.pending.slice(0, 1) : base.pending
+    await open(page, 'workers', () => ({ ...base, pending }))
+    await page.getByRole('button', { name: /^添加后端/ }).click()
+    const dialog = page.getByRole('dialog')
+    const first = dialog.getByRole('radio', { name: 'spare-1' })
+    const second = dialog.getByRole('radio', { name: 'spare-2' })
+    const confirm = button(page, '确认添加')
+    if (initial === 'multiple') await first.click()
+    await expect(first).toBeChecked()
+    await expect(confirm).toBeEnabled()
+
+    pending = base.pending.slice(1)
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(first).toHaveCount(0)
+    await expect(second).not.toBeChecked()
+    await expect(confirm).toBeDisabled()
+    await second.click()
+    await expect(confirm).toBeEnabled()
+  })
+}
