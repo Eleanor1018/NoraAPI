@@ -84,16 +84,17 @@ func runnerWithFrames(t *testing.T, provider, frames string) Endpoint {
 }
 
 func TestRunnerEmptyOutput(t *testing.T) {
-	const ok = `{"end":"ok"}`
+	const ok = `{"end":"ok","empty_cause":"no_message"}`
 	const tool = `{"event":{"call":{"call_id":"c1","name":"read","arguments":"{}"}}}`
 	for _, tc := range []struct {
 		name, provider, frames, reason string
 		wantErr                        error
 		content                        bool
 	}{
-		{"legacy", "", ok, "empty_output", nil, false},
+		{"legacy", "", `{"end":"ok"}`, "empty_output", nil, false},
+		{"invalid cause", "codex", `{"end":"ok","empty_cause":"private"}`, "empty_output", nil, false},
 		{"tool only", "codex", tool + ok, "", nil, true},
-		{"failed", "codex", `{"end":"unavailable"}`, "", turn.ErrUnavailable, false},
+		{"failed", "codex", `{"end":"unavailable","empty_cause":"no_message"}`, "", turn.ErrUnavailable, false},
 		{"other provider", "claude", ok, "", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,7 +103,7 @@ func TestRunnerEmptyOutput(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			err := runner.Execute(w, r, []byte(`{"model":"m","input":"hi"}`), &rec)
-			if err != tc.wantErr || rec.Reason != tc.reason || (rec.FirstMS != nil) != tc.content || rec.RunnerPath != nil {
+			if err != tc.wantErr || rec.Reason != tc.reason || rec.EmptyCause != "" || (rec.FirstMS != nil) != tc.content || rec.RunnerPath != nil {
 				t.Fatalf("err %v, record %+v", err, rec)
 			}
 			if rec.Usage.Input == nil || *rec.Usage.Input != 7 || rec.Usage.Cached == nil || *rec.Usage.Cached != 4 {
@@ -127,7 +128,7 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 		{Gemini, "sse", "/v1beta/models/m:streamGenerateContent", contents, `"status":"UNAVAILABLE"`},
 	} {
 		t.Run(tc.protocol+"/"+tc.format, func(t *testing.T) {
-			runner := runnerWithFrames(t, "codex", usageFrames+`{"end":"ok"}`)
+			runner := runnerWithFrames(t, "codex", usageFrames+`{"end":"ok","empty_cause":"final_without_delta"}`)
 			rec := telemetry.Record{StartedAt: time.Now(), Protocol: tc.protocol, Model: "m"}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
@@ -135,7 +136,7 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 				r.SetPathValue("operation", strings.TrimPrefix(tc.path, "/v1beta/models/"))
 			}
 			err := runner.Execute(w, r, []byte(tc.body), &rec)
-			if rec.Reason != "empty_output" || rec.FirstMS != nil || rec.RunnerPath != nil || rec.Usage.Cached == nil || *rec.Usage.Cached != 4 {
+			if rec.Reason != "empty_output" || rec.EmptyCause != "final_without_delta" || rec.FirstMS != nil || rec.RunnerPath != nil || rec.Usage.Cached == nil || *rec.Usage.Cached != 4 {
 				t.Fatalf("unexpected telemetry %+v", rec)
 			}
 			// Native bridges reject empty completions even after a successful Runner end frame.
@@ -148,7 +149,8 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 			}
 			out := w.Body.String()
 			if w.Flushed != (tc.format == "sse") || (tc.marker == "" && out != "") ||
-				!strings.Contains(out, tc.marker) || strings.Contains(out, "empty_output") {
+				!strings.Contains(out, tc.marker) || strings.Contains(out, "empty_output") ||
+				strings.Contains(out, "empty_cause") || strings.Contains(out, rec.EmptyCause) {
 				t.Fatalf("unexpected public response %q", out)
 			}
 		})

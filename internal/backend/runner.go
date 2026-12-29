@@ -59,8 +59,9 @@ func Runner(client worker.Client) Endpoint {
 			if path != nil && path.Mode != "" {
 				rec.RunnerPath = path
 			}
-			if !textOnly && err == nil && rec.FirstMS == nil {
+			if path != nil && err == nil && rec.FirstMS == nil {
 				rec.Reason = "empty_output"
+				rec.EmptyCause = path.EmptyCause
 			}
 			return err
 		}
