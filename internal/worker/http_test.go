@@ -79,8 +79,8 @@ func TestRejectTruncatedStream(t *testing.T) {
 		_, _ = w.Write([]byte(`{"event":{"delta":"a"}}`))
 	}))
 	defer s.Close()
-	c := Client{URL: s.URL}
-	if err := c.Run(t.Context(), turn.Request{}, func(turn.Event) error { return nil }); err != turn.ErrUnavailable {
+	c := Client{Identity: Identity{ID: "pod", Seat: "seat", Model: "m"}, URL: s.URL}
+	if err := c.Run(t.Context(), turn.Request{Model: "m"}, func(turn.Event) error { return nil }); err != turn.ErrUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -248,9 +248,9 @@ func TestUsageForwarding(t *testing.T) {
 			))
 		}))
 		defer s.Close()
-		c := Client{URL: s.URL}
+		c := Client{Identity: Identity{ID: "pod", Seat: "seat", Model: "m"}, URL: s.URL}
 		var events []turn.Event
-		if err := c.Run(t.Context(), turn.Request{}, func(e turn.Event) error {
+		if err := c.Run(t.Context(), turn.Request{Model: "m"}, func(e turn.Event) error {
 			events = append(events, e)
 			return nil
 		}); err != nil {
@@ -270,9 +270,9 @@ func TestUsageForwarding(t *testing.T) {
 			_, _ = w.Write([]byte(`{"event":{"usage":{"input_tokens":10}}}` + "\n"))
 		}))
 		defer s.Close()
-		c := Client{URL: s.URL}
+		c := Client{Identity: Identity{ID: "pod", Seat: "seat", Model: "m"}, URL: s.URL}
 		var got *telemetry.Usage
-		err := c.Run(t.Context(), turn.Request{}, func(e turn.Event) error {
+		err := c.Run(t.Context(), turn.Request{Model: "m"}, func(e turn.Event) error {
 			got = e.Usage
 			return nil
 		})
@@ -410,5 +410,46 @@ func TestAntigravitySubscriptionPath(t *testing.T) {
 	c.Provider, c.AuthMode = id.Provider, account.APIKey
 	if c.runPath() != "" || c.Healthy(t.Context()) || c.Run(t.Context(), req, nil) != turn.ErrUnavailable {
 		t.Fatal("unsupported billing mode fell back to a legacy endpoint")
+	}
+}
+
+func TestSubscriptionGrantPinsProbeAndRun(t *testing.T) {
+	id := Identity{ID: "pod", Seat: "s", Provider: "codex", Models: []string{"b", "a"}}
+	srv := httptest.NewServer(Handler(id, "key", runFunc(func(_ context.Context, req turn.Request, emit turn.Emit) error {
+		return emit(turn.Event{Delta: req.Model})
+	})))
+	defer srv.Close()
+	c := Client{Identity: id, Secret: "key", URL: srv.URL}
+	c.Models = []string{"a", "b"}
+	if !c.Healthy(t.Context()) {
+		t.Fatal("same grant in different order")
+	}
+	for _, model := range []string{"a", "b"} {
+		var got string
+		err := c.Run(t.Context(), turn.Request{Model: model}, func(e turn.Event) error { got = e.Delta; return nil })
+		if err != nil || got != model {
+			t.Fatal(model, got, err)
+		}
+	}
+	if c.Run(t.Context(), turn.Request{Model: "other"}, nil) != turn.ErrInvalid {
+		t.Fatal("client accepted an unregistered model")
+	}
+	for _, models := range [][]string{{"a"}, {"a", "b", "extra"}, {"a", "c"}, {"a", "a"}, {"a", "*"}, {}} {
+		c.Models = models
+		if c.Healthy(t.Context()) || c.Run(t.Context(), turn.Request{Model: "a"}, nil) == nil {
+			t.Fatalf("accepted different or invalid grant %v", models)
+		}
+	}
+	c.Models, c.Model = id.Models, "a"
+	if c.Healthy(t.Context()) || c.runPath() != "" {
+		t.Fatal("ambiguous grant")
+	}
+	c.Model, c.Provider = "", "claude"
+	if c.runPath() != "" {
+		t.Fatal("multiple models on API key runner")
+	}
+	c.Identity = Identity{ID: "pod", Seat: "s", Models: []string{"a"}}
+	if c.runPath() != "/internal/run" {
+		t.Fatal("lost legacy endpoint")
 	}
 }

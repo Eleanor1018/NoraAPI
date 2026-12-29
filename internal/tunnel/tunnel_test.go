@@ -98,6 +98,12 @@ func TestRejectInsecureOrigin(t *testing.T) {
 }
 
 func TestReconnectAndRejectMismatchedIdentity(t *testing.T) {
+	for _, mismatch := range []string{"seat", "models"} {
+		t.Run(mismatch, func(t *testing.T) { checkReconnect(t, mismatch) })
+	}
+}
+
+func checkReconnect(t *testing.T, mismatch string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	id := worker.Identity{ID: "home", Seat: "s", Model: "m"}
@@ -117,7 +123,12 @@ func TestReconnectAndRejectMismatchedIdentity(t *testing.T) {
 	}))
 	defer server.Close()
 	wrong := id
-	wrong.Seat = "other"
+	if mismatch == "models" {
+		id.Model, wrong.Model = "", ""
+		id.Models, wrong.Models = []string{"m", "n"}, []string{"m", "n", "extra"}
+	} else {
+		wrong.Seat = "other"
+	}
 	var attempts atomic.Int32
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity := id
