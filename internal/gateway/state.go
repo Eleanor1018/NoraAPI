@@ -175,7 +175,7 @@ func (s overlay) encode() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(s.Projects) > 0 || slices.ContainsFunc(s.Backends, func(b binding) bool { return b.Version != 0 }) ||
+	if len(s.Projects) > 0 || slices.ContainsFunc(s.Backends, func(b binding) bool { return b.Version != 0 || len(b.Models) != 0 }) ||
 		slices.ContainsFunc(s.Keys, func(k issuedKey) bool {
 			return k.Project != "" || k.Models != nil || k.ExpiresAt != nil || k.MaxConcurrency != 0 || k.RPM != 0
 		}) {

@@ -30,7 +30,7 @@ const (
 )
 
 type Worker struct {
-	Models           []string          `json:"models,omitempty"` // All public names on a shared API. Model remains the first for older clients.
+	Models           []string          `json:"models,omitempty"` // All public names sharing one backend. Model remains the first for older clients.
 	Version          uint64            `json:"-"`
 	AuthMode         string            `json:"auth_mode"`
 	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
@@ -121,6 +121,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
+			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {
 				w.Provider = "codex"
 			}

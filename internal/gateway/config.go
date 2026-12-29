@@ -132,7 +132,7 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 	}
 	// v0.3 workers were exclusively Codex HTTP runners.
 	for _, w := range cfg.Workers {
-		if (w.Provider != "" && w.Provider != "codex") || account.Mode("codex", w.AuthMode) != account.Subscription {
+		if w.Models != nil || (w.Provider != "" && w.Provider != "codex") || account.Mode("codex", w.AuthMode) != account.Subscription {
 			return nil, errors.New("legacy workers require Codex subscriptions")
 		}
 		cfg.Backends = append(cfg.Backends, BackendConfig{ID: w.ID, Seat: w.Seat, Model: w.Model, Kind: scheduler.Runner, Provider: "codex", Protocol: backend.Responses, Connection: "http", URL: w.URL, SecretEnv: w.SecretEnv})
@@ -221,9 +221,6 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 		spec.Model = spec.Models[0]
 		return spec, g.backends.RegisterModels(b.ID, b.Seat, targets, entry.Version != 0 && b.Pending)
 	case scheduler.Runner:
-		if !identifier.MatchString(b.Model) || len(b.Models) != 0 {
-			return spec, errors.New("runner requires a single public model")
-		}
 		if b.BaseURL != "" || b.UpstreamModel != "" || b.RPM != 0 || b.Capacity < 0 || b.Capacity > 1 {
 			return spec, errors.New("unexpected API fields on a runner")
 		}
@@ -235,7 +232,22 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 		if b.Protocol != backend.Responses {
 			return spec, errors.New("unsupported runner protocol")
 		}
-		c := worker.Client{Identity: worker.Identity{AuthMode: spec.AuthMode, Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}, Secret: token, URL: b.URL}
+		id := worker.Identity{AuthMode: spec.AuthMode, Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}
+		if b.Models != nil {
+			id.Models = make([]string, len(b.Models))
+			for i, mapping := range b.Models {
+				if mapping.UpstreamModel != "" {
+					return spec, errors.New("runner models cannot be remapped")
+				}
+				id.Models[i] = mapping.Model
+			}
+		}
+		identity, err := id.Canonical()
+		if err != nil {
+			return spec, err
+		}
+		spec.Model, spec.Models = id.ModelIDs()[0], id.Models
+		c := worker.Client{Identity: identity, Secret: token, URL: b.URL}
 		switch b.Connection {
 		case "http":
 			u, err := url.Parse(b.URL)
@@ -262,7 +274,13 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 	default:
 		return spec, errors.New("unknown backend kind")
 	}
-	return spec, g.backends.Register(b.ID, b.Seat, b.Model, route, ep)
+	// Every authorized route points at the same transport and scheduler slot.
+	targets := make(map[string]backend.Target)
+	for _, mapping := range b.mappings() {
+		route.UpstreamModel = mapping.Model
+		targets[mapping.Model] = backend.Target{Route: route, Endpoint: ep}
+	}
+	return spec, g.backends.RegisterModels(b.ID, b.Seat, targets, false)
 }
 
 func (b BackendConfig) mappings() []ModelMapping {
