@@ -85,6 +85,11 @@ esac`)
 	if err != nil || !a.Valid() || !early.Valid() || early.Login != account.Verified || early.Listed == nil || !*early.Listed || early.Primary != nil || a.Primary == nil || *a.Primary.Used != 27 || a.Blocked() {
 		t.Fatal("failed probe", err, a, early)
 	}
+	models := []string{"gemini-t", "gemini-test"}
+	a, err = r.ProbeModels(t.Context(), models, nil)
+	if err != nil || !a.ValidFor(models) || a.Listed != nil || !a.CanDispatchModel(r.Provider, "gemini-test") || a.CanDispatchModel(r.Provider, "gemini-t") || a.Primary == nil {
+		t.Fatal("incorrect model or quota scope", a, err)
+	}
 	a, err = r.Probe(t.Context(), "gemini-t", nil)
 	if err != nil || a.Listed == nil || *a.Listed || a.Primary != nil {
 		t.Fatal("accepted prefix")

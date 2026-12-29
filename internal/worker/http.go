@@ -64,6 +64,10 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		h := heartbeat{Identity: identity}
 		if source, ok := runner.(interface{ AccountStatus() *account.Snapshot }); ok && account.Mode(identity.Provider, identity.AuthMode) == account.Subscription {
 			h.Account = source.AccountStatus()
+			if h.Account != nil && !h.Account.ValidFor(identity.ModelIDs()) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		_ = json.NewEncoder(w).Encode(h)
 	})
@@ -200,7 +204,7 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	want, expectedErr := c.Identity.Canonical()
 	if err != nil || expectedErr != nil || got.ID != want.ID || got.Seat != want.Seat ||
 		got.Provider != want.Provider || got.AuthMode != want.AuthMode || !slices.Equal(got.ModelIDs(), want.ModelIDs()) ||
-		(h.Account != nil && (want.AuthMode != account.Subscription || !h.Account.Valid())) {
+		(h.Account != nil && (want.AuthMode != account.Subscription || !h.Account.ValidFor(want.ModelIDs()))) {
 		return nil, false
 	}
 	return h.Account, true

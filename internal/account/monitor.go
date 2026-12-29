@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,14 +16,15 @@ const RefreshInterval = 2 * time.Minute
 // Provider reports only structured observations. Both methods are serialized,
 // and must finish using the callback before returning.
 type Provider interface {
-	Probe(context.Context, string, func(Snapshot)) (Snapshot, error)
-	RunObserved(context.Context, turn.Request, turn.Emit, func(Snapshot)) error
+	ProbeModels(context.Context, []string, func(Snapshot)) (Snapshot, error)
+	RunObserved(context.Context, turn.Request, turn.Emit, []string, func(Snapshot)) error
 }
 
 // Monitored serializes use of the dedicated CLI home. A turn preempts an
 // idle refresh and waits until the probe has released the provider.
 type Monitored struct {
 	runner   Provider
+	models   []string
 	provider string
 	stop     context.CancelFunc
 	stopped  chan struct{}
@@ -34,10 +36,14 @@ type Monitored struct {
 }
 
 func Monitor(parent context.Context, r Provider, provider, model string, interval time.Duration) *Monitored {
+	return MonitorModels(parent, r, provider, []string{model}, interval)
+}
+
+func MonitorModels(parent context.Context, r Provider, provider string, models []string, interval time.Duration) *Monitored {
 	ctx, stopMonitor := context.WithCancel(parent)
-	m := &Monitored{runner: r, provider: provider, stop: stopMonitor, stopped: make(chan struct{})}
+	m := &Monitored{runner: r, provider: provider, models: slices.Clone(models), stop: stopMonitor, stopped: make(chan struct{})}
 	check := func(ctx context.Context) (Snapshot, error) {
-		return r.Probe(ctx, model, m.Observe)
+		return r.ProbeModels(ctx, m.models, m.Observe)
 	}
 	m.refresh(ctx, check)
 	go func() {
@@ -83,7 +89,7 @@ func (m *Monitored) publish(a Snapshot, err error) {
 	if errors.Is(err, ErrRestartRequired) {
 		a.RestartRequired = true
 	}
-	if !a.Valid() {
+	if !a.ValidFor(m.models) {
 		return
 	}
 	if prev != nil && a.Allowed == nil {
@@ -161,10 +167,12 @@ func (m *Monitored) Run(ctx context.Context, req turn.Request, emit turn.Emit) e
 		}
 	}
 	// A negative observation can arrive before the next gateway heartbeat.
-	if !m.latest.Load().CanDispatch(m.provider) {
+	a := m.latest.Load()
+	if (len(m.models) > 0 && !slices.Contains(m.models, req.Model)) ||
+		(len(m.models) > 1 && (a == nil || a.Login != Verified)) || !a.CanDispatchModel(m.provider, req.Model) {
 		return turn.ErrUnavailable
 	}
-	err := m.runner.RunObserved(ctx, req, emit, m.Observe)
+	err := m.runner.RunObserved(ctx, req, emit, m.models, m.Observe)
 	if errors.Is(err, ErrLogin) || errors.Is(err, ErrMismatch) {
 		m.publish(Snapshot{}, err)
 		return turn.ErrUnavailable

@@ -453,3 +453,17 @@ func TestSubscriptionGrantPinsProbeAndRun(t *testing.T) {
 		t.Fatal("lost legacy endpoint")
 	}
 }
+
+func TestRejectUnboundListing(t *testing.T) {
+	id := Identity{ID: "r", Seat: "s", Models: []string{"m", "n"}}
+	for _, field := range []string{`"listed":true`, `"model_listings":{"m":true}`, `"model_listings":{"m":false,"secret":true}`} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"id":"r","seat":"s","models":["n","m"],"account":{"login":"verified","checked_at":1,` + field + `}}`))
+		}))
+		c := Client{Identity: id, URL: s.URL}
+		if c.Healthy(t.Context()) {
+			t.Fatal("accepted mismatched catalog", field)
+		}
+		s.Close()
+	}
+}

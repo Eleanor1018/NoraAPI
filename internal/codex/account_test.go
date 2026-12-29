@@ -22,7 +22,7 @@ func TestAccountSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := s.limits()
-	a.Listed = s.listed("target")
+	s.listModels(&a, []string{"target"})
 	if a.Plan != "plus" || !a.Valid() || !a.Blocked() || a.Listed == nil || !*a.Listed || *a.Primary.Used != 0 || a.Primary.Minutes != 300 || a.Primary.Reset != 1900000000 || *a.Secondary.Used != 86 {
 		t.Fatal(a)
 	}
@@ -45,7 +45,7 @@ func TestAccountUnknownAndDenied(t *testing.T) {
 	for _, input := range []string{`{"id":1,"error":{}}`, `{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":-1},"secondary":{"usedPercent":110}}}}`} {
 		s := newRPC(&bytes.Buffer{}, strings.NewReader(input+"\n"+`{"id":2,"result":{"data":[]}}`))
 		a := s.limits()
-		a.Listed = s.listed("target")
+		s.listModels(&a, []string{"target"})
 		if a.Blocked() || a.Primary != nil || a.Secondary != nil || a.Allowed != nil || a.Listed == nil || *a.Listed {
 			t.Fatal(a)
 		}
@@ -138,6 +138,27 @@ func TestPinnedPlanBeforeTurn(t *testing.T) {
 		err := newRPC(&bytes.Buffer{}, strings.NewReader(msg)).verifyAccount("expected", "free")
 		if (plan == "free" && err != nil) || (plan != "free" && err != errMismatch) {
 			t.Fatalf("plan %q: %v", plan, err)
+		}
+	}
+}
+
+func TestCatalogProjectsOnlyGrantedModels(t *testing.T) {
+	for _, last := range []string{`{"id":2,"result":{"data":[{"model":"second"}]}}`, `{"id":2,"error":{}}`} {
+		var calls bytes.Buffer
+		s := newRPC(&calls, strings.NewReader(`{"id":1,"result":{"data":[{"id":"first"},{"id":"hidden"}],"nextCursor":"more"}}
+`+last))
+		a := account.Snapshot{Login: account.Verified, CheckedAt: 1}
+		models := []string{"first", "second", "missing"}
+		s.listModels(&a, models)
+		if strings.Contains(last, "error") {
+			if a.ModelListings != nil {
+				t.Fatal("partial catalog published")
+			}
+			continue
+		}
+		if !a.ValidFor(models) || a.Listed != nil || !a.ModelListings["first"] || !a.ModelListings["second"] || a.ModelListings["missing"] ||
+			!a.CanDispatchModel("codex", "missing") || strings.Count(calls.String(), "model/list") != 2 {
+			t.Fatal("bad catalog projection", a, calls.String())
 		}
 	}
 }
