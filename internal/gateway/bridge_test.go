@@ -119,11 +119,17 @@ func TestCodexNativeIngress(t *testing.T) {
 // Cancel after the first visible content, while the Runner is still waiting.
 // A buffered bridge would stall and a fake success would obscure cancellation.
 func TestNativeStreamCancellation(t *testing.T) {
-	for _, tc := range []struct{ path, body string }{
-		{"/v1/messages", `{"model":"model","stream":true,"messages":[{"role":"user","content":"hello"}]}`},
-		{"/v1beta/models/model:streamGenerateContent?alt=sse", `{"contents":[{"parts":[{"text":"hello"}]}]}`},
+	const messages = `{"model":"model","stream":true,"messages":[{"role":"user","content":"hello"}]}`
+	const contents = `{"contents":[{"parts":[{"text":"hello"}]}]}`
+	const geminiPath = "/v1beta/models/model:streamGenerateContent?alt=sse"
+	for _, tc := range []struct{ provider, path, body string }{
+		{"codex", "/v1/messages", messages},
+		{"codex", geminiPath, contents},
+		{"claude", "/v1/messages", messages},
+		{"gemini", geminiPath, contents},
+		{"antigravity", geminiPath, contents},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
+		t.Run(tc.provider+tc.path, func(t *testing.T) {
 			tokens(t)
 			stopped := make(chan struct{})
 			pod := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,11 +144,7 @@ func TestNativeStreamCancellation(t *testing.T) {
 				}
 			}))
 			defer pod.Close()
-			g, err := Load(strings.NewReader(strings.Replace(config, "http://localhost:9000", pod.URL, 1)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			g.pool.Observe("pod", true)
+			g := nativeSubscription(t, tc.provider, pod.URL)
 			h := g.Handler(nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
