@@ -53,3 +53,20 @@ Runner 更新到 `c0f6684` 后，官方 Codex CLI 又跑了两轮独立对话。
 | 输出 TPS | 61.54 Token/s | 9 |
 
 P95 在 10 条样本中为最大值。工具链路的两次首字分别为 3,302 和 4,484 毫秒，拉高了尾部延迟。正式 Key 的流量未计入本组。
+
+## 客户端工具回填的离线对照
+
+上面的 `0 / 9,452` 是旧版本每次回填都新建线程时的线上观测。新版在 `NORA_CODEX_REUSE=1` 下允许一次客户端函数调用沿用正在等待工具结果的 CLI 线程。用 Codex CLI 0.179.0 和回环模拟上游验证了以下行为。
+
+- 两端分别运行官方 CLI。客户端在自己的只读沙箱读取测试文件，Runner 仅转发工具请求。第二次上游请求与第一次的 `prompt_cache_key` 相同，原始提示、函数调用和客户端结果各出现一次，调用 ID 一致。
+- 仅当 CLI 先报告单个动态函数调用、尚未输出正文、推理或压缩记录时，Runner 才保留待答的 `item/tool/call`。首个 HTTP 请求结束即释放执行租约，CLI 最多空闲等待 15 秒。
+- 回填请求必须重新通过网关授权和 Runner 账号核验。会话作用域、模型、指令、推理强度、工具定义、选择方式与原始输入历史必须一致。只接受原历史精确追加同名、同命名空间、同 ID、同参数的函数调用及对应的单条文本结果。Runner 只向 CLI 答复一次，使用 CLI 发出的 RPC ID。不会再次启动该轮或注入历史。
+- 新请求不匹配、账号探测插队或空闲超时都会回收等待进程。后续有效请求可用完整历史重建。账号变化、失效回调或传输错误会结束本次请求，不会自动重试。自定义工具、第二次工具交接及回填结束后的下一轮对话仍走完整历史路径。
+
+在 macOS 上将 `codex` 放入 `PATH` 后，从仓库根目录运行[离线测试](../internal/codex/offline_test.go)。测试使用临时目录和模拟凭据，无需真实订阅。
+
+```sh
+NORA_OFFLINE_TEST=1 go test -race -count=1 -run '^Test(OfflineCLI|OnlySingleDynamicCallMayWait|PendingTool.*|OtherBorrowerRetiresPendingTool|WaitingToolReleasesProfile)$' ./internal/codex
+```
+
+离线验证只覆盖缓存键、回填内容及隔离边界。真实 Luna 的工具缓存命中率、首字时间与输出速率仍待线上对照。
