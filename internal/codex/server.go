@@ -212,9 +212,9 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			return err
 		}
 		var p struct {
-			ThreadID, TurnID, Delta, CallID, Tool string
-			Arguments                             json.RawMessage
-			Turn                                  struct {
+			ThreadID, TurnID, Delta, CallID, Tool, Namespace string
+			Arguments                                        json.RawMessage
+			Turn                                             struct {
 				Status string
 				Error  struct{ CodexErrorInfo json.RawMessage }
 			}
@@ -283,7 +283,7 @@ func (s *rpc) stream(thread string, c *catalog, emit turn.Emit) error {
 			if err != nil {
 				return err
 			}
-			if s.receipt != nil && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments) && !event.Call.Custom {
+			if s.receipt != nil && p.Namespace == "" && s.receipt.mayWait(p.TurnID, p.CallID, p.Tool, p.Arguments) && !event.Call.Custom {
 				var id *int64
 				if json.Unmarshal(m.ID, &id) == nil && id != nil && *id >= 0 {
 					s.pending = &pendingTool{rpcID: *id, thread: thread, call: toolDigest(*event.Call)}

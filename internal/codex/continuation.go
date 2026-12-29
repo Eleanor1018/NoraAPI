@@ -64,10 +64,10 @@ func (p checkpoint) matches(req turn.Request, c *catalog, history []json.RawMess
 // The CLI may keep reasoning, compaction or intermediate assistant messages
 // the client never received. Continue only after one verified text reply.
 type turnReceipt struct {
-	visible      hash.Hash
-	final        [sha256.Size]byte
-	seen, unsafe bool
-	offer        *toolOffer
+	visible                      hash.Hash
+	final                        [sha256.Size]byte
+	seen, unsafe, messageStarted bool
+	offer                        *toolOffer
 }
 
 func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool) {
@@ -82,7 +82,7 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		r.unsafe = true
 		return
 	}
-	if item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
+	if !r.messageStarted && item.Item.Type == "dynamicToolCall" && !completed && item.Item.Status == "inProgress" && item.Item.Namespace == "" {
 		r.offer = &toolOffer{turn: item.TurnID, id: item.Item.ID, alias: item.Item.Tool, args: sha256.Sum256(item.Item.Arguments)}
 		return
 	}
@@ -91,6 +91,7 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 		r.unsafe = true
 		return
 	}
+	r.messageStarted = true
 	if completed {
 		if r.seen || item.Item.Text == "" {
 			r.unsafe = true

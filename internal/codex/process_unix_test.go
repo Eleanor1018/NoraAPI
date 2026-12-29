@@ -143,3 +143,23 @@ func TestIdleCleanupIsNotAnActiveRequest(t *testing.T) {
 		t.Fatalf("idle cleanup rejected request: %v", err)
 	}
 }
+
+func TestWaitingToolReleasesProfile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var closed atomic.Bool
+		r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+		defer r.Close()
+		r.slot.proc = &process{rpc: &rpc{}, uses: 1, cancel: func() {}, close: func() { closed.Store(true) }}
+		if err := r.withServer(t.Context(), func(s *rpc) error { s.pending = &pendingTool{}; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if closed.Load() {
+			t.Fatal("premature cleanup")
+		}
+		time.Sleep(toolIdleLimit + time.Millisecond)
+		synctest.Wait()
+		if !closed.Load() || r.slot.proc != nil {
+			t.Fatal("unresolved tool retained")
+		}
+	})
+}

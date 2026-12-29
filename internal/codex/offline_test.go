@@ -74,17 +74,34 @@ func TestOfflineCLI(t *testing.T) {
 			}
 			t.Error("client exec tool missing from upstream catalog")
 		case 2:
+			var prompts, calls, results int
 			for _, raw := range q.Input {
+				prompts += strings.Count(string(raw), "Check the offline local tool fixture.")
 				var output struct {
-					ID     string `json:"call_id"`
-					Type   string
-					Output json.RawMessage
+					ID                    string `json:"call_id"`
+					Type, Name, Arguments string
+					Output                json.RawMessage
 				}
-				if json.Unmarshal(raw, &output) == nil && output.Type == "function_call_output" && output.ID == "call_test" && strings.Contains(string(output.Output), marker) {
-					return emit(turn.Event{Delta: "NORA_E2E_OK"})
+				if json.Unmarshal(raw, &output) != nil || output.ID != "call_test" {
+					continue
+				}
+				switch output.Type {
+				case "function_call":
+					if !strings.HasPrefix(output.Name, "nora_") || output.Arguments != `{"cmd":"cat README.md"}` {
+						t.Error("lost original dynamic call")
+					}
+					calls++
+				case "function_call_output":
+					if !strings.Contains(string(output.Output), marker) || calls != 1 {
+						t.Error("lost or reordered client result")
+					}
+					results++
 				}
 			}
-			t.Error("local tool result or call ID lost")
+			if prompts == 1 && calls == 1 && results == 1 {
+				return emit(turn.Event{Delta: "NORA_E2E_OK"})
+			}
+			t.Errorf("unexpected upstream transcript: prompts=%d calls=%d results=%d", prompts, calls, results)
 
 			return emit(turn.Event{Delta: "missing"})
 		case 3, 4, 5, 6:

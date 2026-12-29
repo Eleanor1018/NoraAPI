@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -50,6 +52,95 @@ func TestPendingToolRequiresExactAppend(t *testing.T) {
 			mutate(&other)
 			if _, ok := p.matches(other, c); ok {
 				t.Fatal("unsafe tool continuation")
+			}
+		})
+	}
+}
+
+func TestOnlySingleDynamicCallMayWait(t *testing.T) {
+	const start = `{"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"type":"dynamicToolCall","id":"call","status":"inProgress","tool":"nora_0","arguments":{"x":1}}}}` + "\n"
+	const call = `{"id":0,"method":"item/tool/call","params":{"threadId":"t","turnId":"u","tool":"nora_0","callId":"call","arguments":{"x":1}}}` + "\n"
+	const text = `{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"partial"}}` + "\n"
+	const compact = `{"method":"thread/compacted","params":{"threadId":"t"}}` + "\n"
+	for _, tc := range []struct {
+		name, input string
+		wait        bool
+	}{
+		{"single", start + call, true},
+		{"no start", call, false},
+		{"duplicated", start + start + call, false},
+		{"text", text + start + call, false},
+		{"partial", strings.Replace(start, "dynamicToolCall", "agentMessage", 1) + start + call, false},
+		{"namespace", start + strings.Replace(call, `"tool":`, `"namespace":"foo","tool":`, 1), false},
+		{"compaction", compact + start + call, false},
+		{"reasoning", strings.Replace(start, "dynamicToolCall", "reasoning", 1) + start + call, false},
+		{"different turn", strings.Replace(start, `"u"`, `"v"`, 1) + call, false},
+		{"different id", strings.Replace(start, `"call"`, `"other"`, 1) + call, false},
+		{"different args", strings.Replace(start, `"x":1`, `"x":2`, 1) + call, false},
+		{"invalid rpc id", start + strings.Replace(call, `"id":0`, `"id":null`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output strings.Builder
+			s := newRPC(&output, strings.NewReader(tc.input))
+			s.receipt = &turnReceipt{visible: sha256.New()}
+			c := &catalog{calls: map[string]turn.Call{"nora_0": {Name: "read"}}}
+			calls := 0
+			if err := s.stream("t", c, func(e turn.Event) error {
+				if e.Call != nil {
+					calls++
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 || (s.pending != nil) != tc.wait || s.retire == tc.wait || strings.Contains(output.String(), "turn/interrupt") == tc.wait {
+				t.Fatal("unexpected tool handoff", s.pending, s.retire)
+			}
+		})
+	}
+}
+
+func TestPendingToolLease(t *testing.T) {
+	q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64), Tools: []json.RawMessage{json.RawMessage(`{"type":"function","name":"read"}`)}, Input: []json.RawMessage{turn.TextMessage("user", "test"),
+		json.RawMessage(`{"type":"function_call","call_id":"call","name":"read","arguments":"{}"}`),
+		json.RawMessage(`{"type":"function_call_output","call_id":"call","output":"client reply"}`)}}
+	c, _, err := prepare(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := pendingTool{scope: q.Scope, items: 1, thread: "t", rpcID: 81, prefix: fingerprint(q, c, q.Input[:1]), call: toolDigest(turn.Call{ID: "call", Name: "read", Arguments: "{}"})}
+	const ok = `{"id":1,"result":{"account":{"type":"chatgpt","email":"test@example.org"}}}` + "\n"
+	const done = `{"method":"turn/completed","params":{"threadId":"t","turn":{"status":"completed"}}}` + "\n"
+	const delta = `{"method":"item/agentMessage/delta","params":{"threadId":"t","delta":"done"}}` + "\n"
+	for _, tc := range []struct {
+		name, input string
+		reply       bool
+		want        error
+	}{
+		{"match", ok + delta + done, true, nil},
+		{"switched", strings.Replace(ok, "test@example", "other@example", 1), false, errMismatch},
+		{"stale", done + ok + delta + done, false, turn.ErrUnavailable},
+		{"rejected", ok + delta, true, turn.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output strings.Builder
+			s := newRPC(&output, strings.NewReader(tc.input))
+			s.pending = &pending
+			closed := false
+			r := Runner{Account: "test@example.org"}.WithReuse()
+			defer r.Close()
+			r.slot.proc = &process{rpc: s, uses: 1, cancel: func() {}, close: func() { closed = true }}
+			err := r.Run(t.Context(), q, func(turn.Event) error { return nil })
+			if !errors.Is(err, tc.want) || closed != (tc.want != nil) {
+				t.Fatalf("err=%v, closed=%v", err, closed)
+			}
+			wire := output.String()
+			count := 0
+			if tc.reply {
+				count = 1
+			}
+			if !strings.Contains(wire, "account/read") || strings.Contains(wire, "turn/start") || strings.Contains(wire, "inject_items") || strings.Count(wire, "client reply") != count || strings.Contains(wire, `"id":81`) != tc.reply {
+				t.Fatalf("unexpected RPCs %s", wire)
 			}
 		})
 	}
