@@ -86,6 +86,7 @@ const REASON_LABELS: Record<string, string> = {
   queue_timeout: '排队超时',
   rate_limited: '网关限流',
   upstream_rate_limited: '上游限流',
+  empty_output: '无正文或工具调用',
   upstream_error: '上游错误',
   account_unavailable: '账号不可用',
   seat_paused: '席位已暂停',
