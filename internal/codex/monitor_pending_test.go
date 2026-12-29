@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -58,4 +60,77 @@ func TestMonitorDefersRefreshForOutstandingTool(t *testing.T) {
 			t.Fatal("probe extended tool lifetime")
 		}
 	})
+}
+
+type refreshWrites struct{ n atomic.Int32 }
+
+func (w *refreshWrites) Write(b []byte) (int, error) {
+	w.n.Add(1)
+	return len(b), nil
+}
+
+// Start a periodic check one second after a foreground turn. A client
+// arriving half a second later should not have to destroy the warm CLI.
+func TestPeriodicProbeDoesNotConsumeRecentTurn(t *testing.T) {
+	for _, preempt := range []bool{true, false} {
+		name := "quiet"
+		if preempt {
+			name = "foreground"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const first = `{"id":1,"result":{"rateLimits":{},"ordinaryUsageAllowed":true}}
+{"id":2,"result":{"data":[{"id":"m"}]}}
+`
+				const second = `{"id":3,"result":{"rateLimits":{},"ordinaryUsageAllowed":true}}
+{"id":4,"result":{"data":[{"id":"m"}]}}
+`
+				reader, writer := io.Pipe()
+				defer writer.Close()
+				defer reader.Close()
+				var wire refreshWrites
+				r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+				defer r.Close()
+				p := &process{rpc: newRPC(&wire, io.MultiReader(strings.NewReader(first), reader)), uses: 1, cancel: func() { reader.Close() }, close: func() {}}
+				r.slot.proc = p
+				m := account.Monitor(t.Context(), r, "codex", "m", 5*time.Second)
+				defer m.Close()
+				time.Sleep(4 * time.Second)
+				if err := r.withProcess(t.Context(), &turn.Request{}, nil, nil, func(s *rpc, _ []string) error { s.started++; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				initial, deadline := wire.n.Load(), r.slot.idleUntil
+				time.Sleep(1500 * time.Millisecond)
+				synctest.Wait()
+				if preempt {
+					// An inadmissible model cancels the check without issuing a new RPC.
+					if err := m.Run(t.Context(), turn.Request{Model: "other"}, nil); err != turn.ErrUnavailable {
+						t.Fatalf("unexpected turn result %v", err)
+					}
+					if r.slot.proc != p || wire.n.Load() != initial || p.uses != 3 {
+						t.Fatal("periodic check borrowed or killed the recently used CLI")
+					}
+				} else {
+					if wire.n.Load() != initial {
+						t.Fatal("probe began before the quiet interval")
+					}
+					time.Sleep(500 * time.Millisecond)
+					synctest.Wait()
+					if wire.n.Load() == initial {
+						t.Fatal("idle probe never ran")
+					}
+					if _, err := io.WriteString(writer, second); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					if r.slot.proc != p || p.uses != 4 {
+						t.Fatal("idle probe did not complete")
+					}
+				}
+				if !r.slot.idleUntil.Equal(deadline) {
+					t.Fatal("foreground deadline moved")
+				}
+			})
+		})
+	}
 }

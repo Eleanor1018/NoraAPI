@@ -12,15 +12,34 @@ func (r Runner) Monitor(ctx context.Context, model string) *account.Monitored {
 	return account.Monitor(ctx, r, "codex", model, account.RefreshInterval)
 }
 
-// DeferRefresh prevents a periodic probe from consuming or discarding an
-// unanswered tool. The original timer and per-request account check still apply.
-func (r Runner) DeferRefresh() bool {
+// BeforeRefresh runs only for periodic probes. A foreground turn cancels
+// this wait immediately, before its cancellation can kill a busy app-server.
+func (r Runner) BeforeRefresh(ctx context.Context) error {
 	if r.slot == nil {
-		return false
+		return nil
 	}
+	const quiet = 2 * time.Second
 	r.slot.mu.Lock()
-	defer r.slot.mu.Unlock()
-	return r.slot.proc != nil && r.slot.proc.pending != nil
+	p := r.slot.proc
+	var delay time.Duration
+	if p != nil && p.served && r.slot.idle != nil {
+		// Only foreground leases set the deadline on a used CLI.
+		delay = time.Until(r.slot.idleUntil.Add(quiet - idleLimit))
+	}
+	pending := p != nil && p.pending != nil
+	r.slot.mu.Unlock()
+	if pending {
+		return turn.ErrBusy
+	}
+	if delay <= 0 {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(delay):
+		return nil
+	}
 }
 
 func (r Runner) RunObserved(ctx context.Context, req turn.Request, emit turn.Emit, _ []string, _ func(account.Snapshot)) error {

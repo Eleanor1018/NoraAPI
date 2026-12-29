@@ -49,8 +49,10 @@ func MonitorModels(parent context.Context, r Provider, provider string, models [
 	// Only periodic checks may yield to a pending client handoff. Evaluate
 	// the guard inside refresh, while foreground turns are excluded.
 	periodic := func(ctx context.Context) (Snapshot, error) {
-		if guard, ok := r.(interface{ DeferRefresh() bool }); ok && guard.DeferRefresh() {
-			return Snapshot{}, turn.ErrBusy
+		if guard, ok := r.(interface{ BeforeRefresh(context.Context) error }); ok {
+			if err := guard.BeforeRefresh(ctx); err != nil {
+				return Snapshot{}, err
+			}
 		}
 		return check(ctx)
 	}
