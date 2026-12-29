@@ -14,7 +14,14 @@ export type StorageMode = 'sqlite' | 'postgres' | 'memory'
 export type RunnerProvider = 'codex' | 'claude' | 'gemini' | 'antigravity'
 export type ApiProtocol = 'responses' | 'chat_completions' | 'anthropic' | 'gemini'
 
+export interface WorkerScheduling {
+  priority: number
+  weight: number
+  reserve_percent: number
+}
+
 export interface WorkerStatus {
+  scheduling: WorkerScheduling
   id: string
   kind: WorkerKind
   auth_mode: RunnerAuthMode
@@ -201,6 +208,15 @@ function parseConnection(value: unknown, kind: WorkerKind): WorkerConnection {
   return kind === 'api' ? 'direct' : 'http'
 }
 
+function parseScheduling(raw: unknown, subscription: boolean): WorkerScheduling {
+  const policy = isRecord(raw) ? raw : {}
+  return {
+    priority: toNonNegativeInt(policy.priority),
+    weight: toNonNegativeInt(policy.weight) || 1,
+    reserve_percent: subscription ? toNonNegativeInt(policy.reserve_percent) : 0,
+  }
+}
+
 function parseWorker(raw: unknown): WorkerStatus | null {
   if (!isRecord(raw)) return null
   const id = toStringOrEmpty(raw.id).trim()
@@ -245,6 +261,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     healthy: Boolean(raw.healthy),
     online: Boolean(raw.online ?? raw.healthy),
     account: subscription ? parseAccount(raw.account) : undefined,
+    scheduling: parseScheduling(raw.scheduling, subscription),
     draining: Boolean(raw.draining),
     busy,
     active,
@@ -535,6 +552,16 @@ function discardBody(response: Response) {
 
 export function fetchAdminJson(token: string, url: string, signal?: AbortSignal): Promise<unknown> {
   return adminRequest(token, url, { method: 'GET', signal }, (response) => response.json())
+}
+
+export function setWorkerScheduling(
+  token: string,
+  workerId: string,
+  body: WorkerScheduling,
+  signal: AbortSignal,
+): Promise<void> {
+  const url = `/admin/api/workers/${encodeURIComponent(workerId)}/scheduling`
+  return adminRequest(token, url, { method: 'PUT', body, signal }, discardBody)
 }
 
 export function setWorkerDrain(

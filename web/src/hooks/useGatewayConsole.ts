@@ -15,6 +15,8 @@ import {
   resumeSeat,
   revokeApiKey as revokeApiKeyRequest,
   setWorkerDrain,
+  setWorkerScheduling,
+  type WorkerScheduling,
   saveProject as saveProjectRequest,
   updateKeyPolicy as updateKeyPolicyRequest,
   type KeyPolicyInput,
@@ -47,6 +49,7 @@ export interface GatewayConsoleState {
   clearSignInError: () => void
   refresh: () => Promise<void>
   resume: (id: string, provider?: string) => Promise<void>
+  updateWorkerScheduling: (workerId: string, policy: WorkerScheduling) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
   createSeat: (input: CreateSeatInput) => Promise<void>
@@ -279,6 +282,12 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const updateWorkerScheduling = useCallback(
+    (id: string, policy: WorkerScheduling) =>
+      change((key, signal) => setWorkerScheduling(key, id, policy, signal)),
+    [change],
+  )
+
   const activateWorker = useCallback(
     (id: string) => change((key, signal) => activateWorkerRequest(key, id, signal)),
     [change],
@@ -375,6 +384,7 @@ export function useGatewayConsole(): GatewayConsoleState {
     clearSignInError,
     refresh,
     updateWorkerDrain,
+    updateWorkerScheduling,
     activateWorker,
     createSeat,
     saveProject,
