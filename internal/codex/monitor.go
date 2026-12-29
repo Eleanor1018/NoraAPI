@@ -12,6 +12,17 @@ func (r Runner) Monitor(ctx context.Context, model string) *account.Monitored {
 	return account.Monitor(ctx, r, "codex", model, account.RefreshInterval)
 }
 
+// DeferRefresh prevents a periodic probe from consuming or discarding an
+// unanswered tool. The original timer and per-request account check still apply.
+func (r Runner) DeferRefresh() bool {
+	if r.slot == nil {
+		return false
+	}
+	r.slot.mu.Lock()
+	defer r.slot.mu.Unlock()
+	return r.slot.proc != nil && r.slot.proc.pending != nil
+}
+
 func (r Runner) RunObserved(ctx context.Context, req turn.Request, emit turn.Emit, _ []string, _ func(account.Snapshot)) error {
 	return r.Run(ctx, req, emit)
 }

@@ -46,6 +46,14 @@ func MonitorModels(parent context.Context, r Provider, provider string, models [
 		return r.ProbeModels(ctx, m.models, m.Observe)
 	}
 	m.refresh(ctx, check)
+	// Only periodic checks may yield to a pending client handoff. Evaluate
+	// the guard inside refresh, while foreground turns are excluded.
+	periodic := func(ctx context.Context) (Snapshot, error) {
+		if guard, ok := r.(interface{ DeferRefresh() bool }); ok && guard.DeferRefresh() {
+			return Snapshot{}, turn.ErrBusy
+		}
+		return check(ctx)
+	}
 	go func() {
 		defer close(m.stopped)
 		ticker := time.NewTicker(interval)
@@ -55,7 +63,7 @@ func MonitorModels(parent context.Context, r Provider, provider string, models [
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				m.refresh(ctx, check)
+				m.refresh(ctx, periodic)
 			}
 		}
 	}()
