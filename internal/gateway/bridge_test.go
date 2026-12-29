@@ -144,7 +144,7 @@ func TestNativeStreamCancellation(t *testing.T) {
 				}
 			}))
 			defer pod.Close()
-			g := nativeSubscription(t, tc.provider, pod.URL)
+			g := nativeSubscription(t, tc.provider, "model", pod.URL)
 			h := g.Handler(nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
