@@ -127,3 +127,82 @@ func TestClientAcceptsOnlyBoundedTerminalPath(t *testing.T) {
 		})
 	}
 }
+
+func TestHandlerLimitsEmptyCauseToCleanTerminalFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name, cause, want string
+		event             turn.Event
+		err               error
+	}{
+		{"empty", "empty_message", `"empty_message"`, turn.Event{KeepAlive: true}, nil},
+		{"usage", "final_without_delta", `"final_without_delta"`, turn.Event{Usage: &telemetry.Usage{Input: i64(1)}}, nil},
+		{"sensitive", "private", "", turn.Event{}, nil},
+		{"failed", "no_message", "", turn.Event{}, turn.ErrQuota},
+		{"text", "ambiguous", "", turn.Event{Delta: "ok"}, nil},
+		{"tool", "no_message", "", turn.Event{Call: &turn.Call{ID: "c", Name: "f"}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := Identity{Provider: "codex", Model: "m"}
+			h := Handler(id, "key", runFunc(func(ctx context.Context, _ turn.Request, emit turn.Emit) error {
+				p := turn.Path(ctx)
+				p.Mode, p.EmptyCause = "new", tc.cause
+				if err := emit(tc.event); err != nil {
+					return err
+				}
+				return tc.err
+			}))
+			r := httptest.NewRequest(http.MethodPost, id.runPath(), strings.NewReader(`{"model":"m"}`))
+			r.Header.Set("Authorization", "Bearer key")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			dec := json.NewDecoder(w.Body)
+			for {
+				var f frame
+				if err := dec.Decode(&f); err != nil {
+					t.Fatal(err)
+				}
+				if f.Event != nil {
+					if f.EmptyCause != nil {
+						t.Fatal("leaked empty cause before terminal frame")
+					}
+					continue
+				}
+				if f.End != terminal(tc.err) || string(f.EmptyCause) != tc.want || (tc.want != "" && f.RunnerPath != nil) {
+					t.Fatalf("unexpected terminal frame: %+v", f)
+				}
+				break
+			}
+		})
+	}
+}
+
+func TestClientValidatesEmptyCause(t *testing.T) {
+	const ok = `{"end":"ok","empty_cause":"no_message"}`
+	for _, tc := range []struct {
+		name, provider, wire, want string
+		err                        error
+	}{
+		{"legacy runner", "codex", `{"end":"ok"}`, "", nil},
+		{"legacy codex", "", ok, "no_message", nil},
+		{"ambiguous", "codex", `{"end":"ok","empty_cause":"ambiguous"}`, "ambiguous", nil},
+		{"provider", "claude", ok, "", nil},
+		{"unknown", "codex", `{"end":"ok","empty_cause":"private"}`, "", nil},
+		{"bad shape", "codex", `{"end":"ok","empty_cause":{"message":"private"}}`, "", nil},
+		{"mixed", "codex", `{"end":"ok","runner_path":{},"empty_cause":"no_message"}`, "", nil},
+		{"text", "codex", `{"event":{"delta":"ok"}}` + ok, "", nil},
+		{"tool", "codex", `{"event":{"call":{"name":"read"}}}` + ok, "", nil},
+		{"early", "codex", `{"event":{"keep_alive":true},"empty_cause":"no_message"}{"end":"ok"}`, "", nil},
+		{"failed", "codex", `{"end":"quota","empty_cause":"no_message"}`, "", turn.ErrQuota},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, tc.wire) }))
+			defer s.Close()
+			c := Client{Identity: Identity{Provider: tc.provider, Model: "m"}, URL: s.URL}
+			var p telemetry.RunnerPath
+			err := c.Run(turn.WithPath(t.Context(), &p), turn.Request{Model: "m"}, nil)
+			if err != tc.err || p != (telemetry.RunnerPath{EmptyCause: tc.want}) {
+				t.Fatalf("unexpected diagnostics %+v, err %v", p, err)
+			}
+		})
+	}
+}

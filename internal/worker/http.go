@@ -35,6 +35,19 @@ type frame struct {
 	End   string      `json:"end,omitempty"`
 	// An incompatible diagnostic must never fail an otherwise valid turn.
 	RunnerPath json.RawMessage `json:"runner_path,omitempty"`
+	EmptyCause json.RawMessage `json:"empty_cause,omitempty"`
+}
+
+// Empty completions cannot also have a first-content timing.
+func (f frame) emptyCause() string {
+	if len(f.RunnerPath) != 0 || len(f.EmptyCause) == 0 || len(f.EmptyCause) > 64 {
+		return ""
+	}
+	var cause string
+	if json.Unmarshal(f.EmptyCause, &cause) != nil || !telemetry.ValidEmptyCause(cause) {
+		return ""
+	}
+	return cause
 }
 
 func terminal(err error) string {
@@ -142,6 +155,8 @@ func Handler(identity Identity, secret string, runner Runner) http.Handler {
 		last := frame{End: terminal(err)}
 		if sawContent && path.Valid() {
 			last.RunnerPath, _ = json.Marshal(path)
+		} else if !sawContent && err == nil && ctx.Err() == nil && path != nil && telemetry.ValidEmptyCause(path.EmptyCause) {
+			last.EmptyCause, _ = json.Marshal(path.EmptyCause)
 		}
 		_ = enc.Encode(last)
 	})
@@ -277,9 +292,13 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		default:
 			return turn.ErrUnavailable
 		}
-		if dst := turn.Path(ctx); dst != nil && sawContent && (c.Provider == "codex" || c.Provider == "") {
-			if path := telemetry.DecodeRunnerPath(f.RunnerPath); path != nil {
-				*dst = *path
+		if dst := turn.Path(ctx); dst != nil && (c.Provider == "codex" || c.Provider == "") {
+			if sawContent {
+				if path := telemetry.DecodeRunnerPath(f.RunnerPath); path != nil {
+					*dst = *path
+				}
+			} else if result == nil && ctx.Err() == nil {
+				dst.EmptyCause = f.emptyCause()
 			}
 		}
 		return result
