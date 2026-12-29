@@ -1,3 +1,8 @@
+# At http scope, keep ordinary POSTs on the existing HTTP path.
+map $http_upgrade $nora_responses_connection {
+    default close;
+    websocket upgrade;
+}
 # Dedicated IP or port. Use your existing default server on a shared listener.
 server {
     listen 80 default_server;
@@ -38,6 +43,9 @@ server {
         proxy_pass http://127.0.0.1:18081/v1/models;
     }
     location = /v1/responses {
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $nora_responses_connection;
         proxy_pass http://127.0.0.1:18081/v1/responses;
     }
     location = /v1/messages {
