@@ -143,18 +143,19 @@ func (s *rpc) appendTurn(id string, req turn.Request, c *catalog, history []json
 // This is the App Server stdio dialect: one JSON object per line, no
 // jsonrpc field. Only one client request is outstanding at a time.
 type rpc struct {
-	path      *telemetry.RunnerPath // only attached for the current lease
-	stage     time.Time
-	started   int
-	threads   map[string]checkpoint
-	receipt   *turnReceipt
-	pending   *pendingTool
-	retire    bool // Do not reuse after interrupted tools or incomplete probes.
-	plan      string
-	accountID string // Local comparison only. Never leave the Runner.
-	write     *json.Encoder
-	scan      *bufio.Scanner
-	seq       int
+	path       *telemetry.RunnerPath // only attached for the current lease
+	stage      time.Time
+	started    int
+	threads    map[string]checkpoint
+	receipt    *turnReceipt
+	pending    *pendingTool
+	probeReady bool // Current lease verified availability without running a model.
+	retire     bool // Do not reuse after interrupted tools or incomplete probes.
+	plan       string
+	accountID  string // Local comparison only. Never leave the Runner.
+	write      *json.Encoder
+	scan       *bufio.Scanner
+	seq        int
 }
 type message struct {
 	ID     json.RawMessage

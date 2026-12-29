@@ -47,6 +47,9 @@ func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(a
 		}
 		if a.Login != account.Verified || a.Blocked() || (a.Listed == nil && a.ModelListings == nil) {
 			s.retire = true
+		} else {
+			// Only a complete, affirmative observation can extend a blank lease.
+			s.probeReady = a.Allowed != nil && *a.Allowed && a.ValidFor(models)
 		}
 		return nil
 	})

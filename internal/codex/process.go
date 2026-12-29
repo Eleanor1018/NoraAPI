@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -29,10 +30,12 @@ type process struct {
 	cancel context.CancelFunc
 	close  func()
 	uses   int
+	served bool // A foreground lease permanently disables probe-based renewal.
 }
 
 const (
 	idleLimit      = 90 * time.Second
+	probeIdleLimit = account.RefreshInterval + 15*time.Second
 	toolIdleLimit  = 15 * time.Second
 	rotateAfter    = 32
 	maxProcessUses = 128
@@ -77,11 +80,20 @@ func (s *processSlot) discard() {
 	}
 }
 
+func (p *process) warmIdle() bool {
+	return p.probeReady && !p.served && p.started == 0 && p.pending == nil
+}
+
 func (s *processSlot) expire() {
+	if s.idle != nil {
+		s.idle.Stop()
+	}
 	var timer *time.Timer
 	limit := idleLimit
 	if s.proc.pending != nil {
 		limit = toolIdleLimit
+	} else if s.proc.warmIdle() {
+		limit = probeIdleLimit
 	}
 	s.idleUntil = time.Now().Add(limit)
 	timer = time.AfterFunc(limit, func() {
@@ -120,7 +132,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		return ctx.Err()
 	}
 	// Timer delivery may lag. Never let a late borrower, including an exact
-	// tool reply, resurrect an expired process. Probes keep the old deadline.
+	// tool reply, resurrect an expired process. Probes never extend a user deadline.
 	if slot.idle != nil {
 		if !time.Now().Before(slot.idleUntil) {
 			slot.discard()
@@ -166,6 +178,8 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		slot.proc = p
 	}
 	p := slot.proc
+	p.served = p.served || req != nil
+	p.probeReady = false
 	p.path = path
 	defer func() { p.path = nil }()
 	// A request owns cancellation only for its lease. A late cancellation
@@ -179,7 +193,7 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 		}
 		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || exhausted {
 			slot.discard()
-		} else if slot.idle == nil {
+		} else if slot.idle == nil || p.warmIdle() {
 			slot.expire()
 		}
 	}()

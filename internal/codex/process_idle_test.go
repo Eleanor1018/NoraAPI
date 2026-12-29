@@ -1,13 +1,17 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -78,4 +82,76 @@ func TestExpiredToolCannotWinDelayedTimerRace(t *testing.T) {
 			t.Fatalf("closed=%v err=%v", closed, err)
 		}
 	})
+}
+
+// Exercise the real probe path, including the usage and model list responses.
+// Verify alone, incomplete checks and user leases must not earn a longer TTL.
+func TestIdleRenewalRequiresHealthyBlankCLI(t *testing.T) {
+	for _, tc := range []string{"verify", "refresh", "no_allowance", "limited", "incomplete", "served"} {
+		t.Run(tc, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var wire bytes.Buffer
+				allow := "true"
+				models := `{"data":[{"id":"m"}]}`
+				switch tc {
+				case "no_allowance":
+					allow = "null"
+				case "limited":
+					allow = "false"
+				case "incomplete":
+					models = "{}"
+				}
+				for i := 1; i <= 5; i += 2 {
+					fmt.Fprintf(&wire, "{\"id\":%d,\"result\":{\"rateLimits\":{},\"ordinaryUsageAllowed\":%s}}\n", i, allow)
+					fmt.Fprintf(&wire, "{\"id\":%d,\"result\":%s}\n", i+1, models)
+				}
+				r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
+				defer r.Close()
+				p := &process{rpc: newRPC(io.Discard, &wire), uses: 1, cancel: func() {}, close: func() {}}
+				r.slot.proc = p
+				// Initial Verify has a normal deadline.
+				if err := r.withServer(t.Context(), func(*rpc) error { return nil }); err != nil {
+					t.Fatal(err)
+				}
+				probe := func() {
+					t.Helper()
+					if _, err := r.Probe(t.Context(), "m", nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc != "verify" {
+					probe()
+				}
+				after := func(d time.Duration, alive bool) {
+					t.Helper()
+					time.Sleep(d)
+					synctest.Wait()
+					r.slot.mu.Lock()
+					defer r.slot.mu.Unlock()
+					if (r.slot.proc == p) != alive {
+						t.Fatalf("after %s: want process alive=%v", d, alive)
+					}
+				}
+				switch tc {
+				case "limited", "incomplete":
+					after(0, false)
+				case "verify", "no_allowance":
+					after(idleLimit, false)
+				case "refresh":
+					after(account.RefreshInterval, true)
+					probe()
+					after(probeIdleLimit-time.Second, true)
+					after(time.Second, false)
+				case "served":
+					after(idleLimit+time.Second, true)
+					if err := r.withProcess(t.Context(), &turn.Request{}, nil, nil, func(*rpc, []string) error { return nil }); err != nil {
+						t.Fatal(err)
+					}
+					after(idleLimit-time.Second, true)
+					probe()
+					after(time.Second, false)
+				}
+			})
+		})
+	}
 }
