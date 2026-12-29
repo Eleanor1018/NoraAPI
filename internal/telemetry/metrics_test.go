@@ -344,3 +344,20 @@ func TestMetricsLastMinuteCrossesWindowAndCutoffs(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyCompletionCountsUsageWithoutFirstContentOrFailure(t *testing.T) {
+	end := time.Now()
+	h := NewHistory(2)
+	h.Add(Record{
+		StartedAt: end.Add(-time.Second), Provider: "codex", Stream: true,
+		Outcome: Completed, Transport: "complete", Reason: "empty_output", DurationMS: 200,
+		Usage: Usage{Input: i64(10), Cached: i64(8), Output: i64(3), Total: i64(13)},
+	})
+	m := h.Metrics(end, time.Hour)
+	if m.Summary.Completed != 1 || m.Summary.KnownUsage != 1 || len(m.Reasons) != 0 {
+		t.Fatalf("empty completion counted as failure or lost usage: %+v", m.Summary)
+	}
+	if m.First.Samples != 0 || m.Summary.TPSSamples != 0 || m.First.P95MS != nil {
+		t.Fatal("empty response must not supply a latency or output rate")
+	}
+}
