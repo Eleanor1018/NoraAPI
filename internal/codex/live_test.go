@@ -149,16 +149,33 @@ func exerciseLocalTool(t *testing.T, ctx context.Context, origin, key, model str
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + key}
 	cmd.Dir = dir
 	out, err := cmd.Output()
+	var commands, markerReads int
 	var found bool
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var e struct {
 			Type string
-			Item struct{ Type, Text string }
+			Item struct {
+				Type, Text string
+				Output     string `json:"aggregated_output"`
+				Exit       *int   `json:"exit_code"`
+			}
 		}
-		if json.Unmarshal(line, &e) == nil && e.Type == "item.completed" && e.Item.Type == "agent_message" {
+		if json.Unmarshal(line, &e) != nil || e.Type != "item.completed" {
+			continue
+		}
+		switch e.Item.Type {
+		case "command_execution":
+			commands++
+			if e.Item.Exit != nil && *e.Item.Exit == 0 && strings.TrimSpace(e.Item.Output) == marker {
+				markerReads++
+			}
+		case "agent_message":
 			found = strings.TrimSpace(e.Item.Text) == marker
 		}
 	}
+	// Distinguish local tool execution from the model's final answer. The
+	// command, marker and tool output must not appear in the test logs.
+	t.Logf("client commands=%d marker_reads=%d reply_match=%t", commands, markerReads, found)
 	if err != nil || !found {
 		t.Fatalf("Codex did not complete the local tool round trip (process error %v, %d output bytes)", err, len(out))
 	}
