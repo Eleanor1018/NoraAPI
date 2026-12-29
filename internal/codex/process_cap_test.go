@@ -12,6 +12,11 @@ import (
 func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 	// Disable process launch so a rejected lease cannot touch a real profile.
 	t.Setenv("CODEX_HOME", "")
+	t.Run("threads", func(t *testing.T) { testLastNewThread(t, maxThreads-1, 1) })
+	t.Run("uses", func(t *testing.T) { testLastNewThread(t, 0, rotateAfter-1) })
+}
+
+func testLastNewThread(t *testing.T, threads, uses int) {
 	for _, tc := range []string{"exact", "edit", "other", "pending", "limit"} {
 		t.Run(tc, func(t *testing.T) {
 			q := turn.Request{Model: "m", Scope: strings.Repeat("a", 64),
@@ -24,12 +29,9 @@ func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 			r := Runner{offlineArgs: []string{"fixture"}}.WithReuse()
 			defer r.Close()
 			closed := false
-			p := &process{rpc: &rpc{started: maxThreads - 1}, uses: maxProcessUses - 3,
+			p := &process{rpc: &rpc{started: threads}, uses: uses,
 				cancel: func() {}, close: func() { closed = true }}
 			r.slot.proc = p
-			if tc == "limit" {
-				p.uses = maxProcessUses - 1
-			}
 			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, _ []string) error {
 				s.started++
 				if tc == "pending" {
@@ -41,11 +43,8 @@ func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 				}
 				return nil
 			})
-			if err != nil || closed != (tc == "limit") {
-				t.Fatalf("eighth thread closed=%v, err=%v", closed, err)
-			}
-			if tc == "limit" {
-				return
+			if err != nil || closed {
+				t.Fatalf("last new thread closed=%v, err=%v", closed, err)
 			}
 
 			wantOutput := ""
@@ -70,13 +69,19 @@ func TestFullProcessOnlyBorrowsExistingThreads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tc == "limit" {
+				p.uses = maxProcessUses - 1
+			}
 			accepted := false
 			err = r.withProcess(t.Context(), &q, c, h, func(s *rpc, output []string) error {
 				accepted = s == p.rpc && strings.Join(output, "") == wantOutput
 				s.pending = nil
+				if tc != "limit" {
+					delete(s.threads, q.Scope)
+				}
 				return nil
 			})
-			want := tc == "exact" || tc == "pending"
+			want := tc == "exact" || tc == "pending" || tc == "limit"
 			if accepted != want || !closed || (want && err != nil) || (!want && err != turn.ErrUnavailable) {
 				t.Fatalf("accepted=%v, closed=%v, err=%v", accepted, closed, err)
 			}
