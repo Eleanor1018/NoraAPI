@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"sync"
@@ -81,10 +82,10 @@ func (s *processSlot) expire() {
 }
 
 func (r Runner) withServer(ctx context.Context, fn func(*rpc) error) error {
-	return r.withProcess(ctx, nil, nil, func(s *rpc, _ string) error { return fn(s) })
+	return r.withProcess(ctx, nil, nil, nil, func(s *rpc, _ string) error { return fn(s) })
 }
 
-func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, fn func(*rpc, string) error) error {
+func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, history []json.RawMessage, fn func(*rpc, string) error) error {
 	slot := r.slot
 	if slot == nil {
 		slot = &processSlot{}
@@ -111,14 +112,24 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	// A probe or different request starts fresh before any RPC is sent.
 	path := turn.Path(ctx)
 	var output string
-	if slot.proc != nil && slot.proc.pending != nil {
+	if p := slot.proc; p != nil && p.pending != nil {
 		var ok bool
 		if req != nil {
-			output, ok = slot.proc.pending.matches(*req, c)
+			output, ok = p.pending.matches(*req, c)
 		}
 		if !ok {
 			if path != nil {
 				path.Fallback = "tool_mismatch"
+			}
+			slot.discard()
+		}
+	} else if p != nil && p.started >= maxThreads && req != nil {
+		// A full process can still serve probes and exact continuations.
+		// Rotate before any request that would create another thread.
+		previous := p.threads[req.Scope]
+		if !validScope(req.Scope) || !previous.matches(*req, c, history) {
+			if path != nil && previous.thread != "" {
+				path.Fallback = "history"
 			}
 			slot.discard()
 		}
@@ -142,10 +153,11 @@ func (r Runner) withProcess(ctx context.Context, req *turn.Request, c *catalog, 
 	stop := context.AfterFunc(ctx, p.cancel)
 	keep := false
 	defer func() {
-		if path != nil && (path.Decision == "text" || path.Decision == "tool_wait") && (p.uses >= maxProcessUses || p.started >= maxThreads) {
+		exhausted := p.uses >= maxProcessUses || (p.started >= maxThreads && p.pending == nil && len(p.threads) == 0)
+		if exhausted && path != nil && (path.Decision == "text" || path.Decision == "tool_wait") {
 			path.Decision = "process_limit"
 		}
-		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || p.uses >= maxProcessUses || p.started >= maxThreads {
+		if !stop() || !keep || ctx.Err() != nil || p.retire || r.slot == nil || exhausted {
 			slot.discard()
 		} else {
 			slot.expire()
