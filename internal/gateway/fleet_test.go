@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -290,4 +291,85 @@ func TestReverseFleetInterruption(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Two long turns occupy both replicas. Transfer the queued work to one
+// replica while it is busy, and reconcile the dashboard with request detail.
+// Cache counts are synthetic and deliberately absent for one in three turns.
+func TestReverseFleetMixedLoad(t *testing.T) {
+	const turns = 24
+	release := make(chan struct{})
+	var calls atomic.Int32
+	f := newFleet(t, func(id string) fleetRunner {
+		return func(ctx context.Context, r turn.Request, emit turn.Emit) error {
+			n := calls.Add(1)
+			if n <= 2 {
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			if n%3 != 0 {
+				in, cached := int64(10), int64(4)
+				if err := emit(turn.Event{Usage: &telemetry.Usage{Input: &in, Cached: &cached}}); err != nil {
+					return err
+				}
+			}
+			return emit(turn.Event{Delta: id})
+		}
+	})
+	pending := make([]<-chan *httptest.ResponseRecorder, 0, turns)
+	for i := range turns {
+		key := "LAPTOP"
+		if i%2 == 1 {
+			key = "DESKTOP"
+		}
+		pending = append(pending, f.start(f.ctx, key, fleetThread, "load"))
+	}
+	f.wait(t, func(s scheduler.Status) bool {
+		return calls.Load() == 2 && s.Queued == turns-2 && s.Seats[0].Active == 2
+	})
+	f.setDrain(t, "east", true)
+	close(release)
+	for _, done := range pending {
+		if r := <-done; r.Code != 200 || !strings.Contains(r.Body.String(), "response.completed") {
+			t.Fatal("missing terminal success")
+		}
+	}
+	f.checkIdle(t)
+	h := f.server.Config.Handler
+	m := readMetrics(t, h, "", fleetThread, "private-input")
+	page := requestLog(t, h, "?limit=50", fleetThread, "private-input")
+	if m.Dispatched != turns || m.Summary.Completed != turns || len(page.Items) != turns || calls.Load() != turns {
+		t.Fatal("lost, duplicated or replayed request")
+	}
+	var hits, transfers int
+	var times []int64
+	perKey := map[string]int{}
+	for _, r := range page.Items {
+		perKey[r.KeyID]++
+		times = append(times, r.QueueMS)
+		if r.Affinity {
+			hits++
+		}
+		if r.AffinityMiss != "" {
+			transfers++
+			if r.AffinityMiss != "draining" || r.Backend != "west" {
+				t.Fatal("unexpected reassignment")
+			}
+		}
+	}
+	slices.Sort(times)
+	p95 := times[(95*turns+99)/100-1]
+	if m.Queue.Samples != turns || m.Queue.P95MS == nil || *m.Queue.P95MS != p95 ||
+		hits != turns-3 || hits != m.AffinityHits || transfers != 1 ||
+		perKey[f.keys["LAPTOP"]] != turns/2 || perKey[f.keys["DESKTOP"]] != turns/2 {
+		t.Fatalf("mixed load accounting: hits=%d transfers=%d queue samples=%d", hits, transfers, m.Queue.Samples)
+	}
+	if m.Summary.CacheSamples != 16 || m.Summary.CacheHitRatio == nil || *m.Summary.CacheHitRatio != 0.4 {
+		t.Fatal("missing counts were treated as zero or reported cache usage was lost")
+	}
+	t.Logf("loopback: dispatched=%d queue_p95_ms=%d affinity_hits=%d reassignments=%d/%d synthetic_cache_samples=%d/%d",
+		m.Dispatched, p95, hits, transfers, hits+transfers, m.Summary.CacheSamples, m.Dispatched)
 }
