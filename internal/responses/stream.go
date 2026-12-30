@@ -204,6 +204,11 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 	}
 	if err != nil {
 		he := classifyError(err)
+		// Even a short turn without a heartbeat needs a terminal event.
+		// A pre-stream 5xx can trigger a client retry after a tool result.
+		if errors.Is(err, ErrNoOutput) && s.ensureStarted() != nil {
+			return
+		}
 		if !s.started {
 			writeError(w, he)
 			return

@@ -22,6 +22,10 @@ const (
 	maxModelBytes   = 256
 )
 
+// ErrNoOutput means a dispatched generation finished with no deliverable
+// message or tool. A retry could repeat work the client already performed.
+var ErrNoOutput = errors.New("missing generated output")
+
 var errMalformedCall = errors.New("malformed tool call from worker")
 
 // New returns an http.Handler serving POST /v1/responses requests.
@@ -124,6 +128,9 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 	if err != nil {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
+		}
+		if errors.Is(err, ErrNoOutput) {
+			w.Header().Set("X-Should-Retry", "false")
 		}
 		writeError(w, classifyError(err))
 		return
@@ -578,6 +585,13 @@ func serverError() httpError {
 // It never forwards raw error strings to clients.
 func classifyError(err error) httpError {
 	switch {
+	case errors.Is(err, ErrNoOutput):
+		return httpError{
+			status:  http.StatusBadGateway,
+			errType: "server_error",
+			code:    "no_output",
+			message: "generation ended without text or a tool call",
+		}
 	case errors.Is(err, turn.ErrInvalid):
 		return httpError{
 			status:  http.StatusBadRequest,
