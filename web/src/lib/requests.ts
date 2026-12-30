@@ -6,6 +6,7 @@ import {
   toStringOrEmpty,
   type ApiProtocol,
 } from '@/lib/api'
+import { runnerDiagnostics, type DiagnosticRows } from './runner-diagnostics'
 import { timeParams, type LogRange } from '@/lib/time-range'
 
 export type RequestOutcome = 'completed' | 'failed' | 'incomplete' | 'cancelled' | 'rejected'
@@ -40,6 +41,7 @@ export interface RequestRecord {
   selection?: string
   affinity_miss?: string
   usage: RequestUsage
+  diagnostics: DiagnosticRows
 }
 
 export interface RequestSummary {
@@ -165,6 +167,7 @@ function parseRequestRecord(raw: unknown): RequestRecord | null {
     affinity: typeof raw.affinity === 'boolean' ? raw.affinity : undefined,
     selection: toStringOrEmpty(raw.selection) || undefined,
     affinity_miss: toStringOrEmpty(raw.affinity_miss) || undefined,
+    diagnostics: runnerDiagnostics(raw),
     usage: {
       input_tokens: toNullableInt(usage.input_tokens),
       output_tokens: toNullableInt(usage.output_tokens),
