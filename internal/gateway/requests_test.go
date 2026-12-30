@@ -63,7 +63,10 @@ func TestRequestLogAfterRestart(t *testing.T) {
 
 type usageRunner struct{ empty bool }
 
-func (u usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) error {
+func (u usageRunner) Run(ctx context.Context, _ turn.Request, emit turn.Emit) error {
+	if u.empty {
+		turn.Path(ctx).EmptyCause = "empty_message"
+	}
 	one, in, out, total := int64(1), int64(10), int64(3), int64(13)
 	for _, e := range []turn.Event{
 		{KeepAlive: true},
@@ -81,7 +84,7 @@ func (u usageRunner) Run(_ context.Context, _ turn.Request, emit turn.Emit) erro
 	return nil
 }
 
-func TestRunnerLogDoesNotAlterPublicEvents(t *testing.T) {
+func TestRunnerCompletionRequiresContent(t *testing.T) {
 	t.Run("text", func(t *testing.T) { testRunnerLog(t, usageRunner{}) })
 	t.Run("usage only", func(t *testing.T) { testRunnerLog(t, usageRunner{empty: true}) })
 }
@@ -97,21 +100,29 @@ func testRunnerLog(t *testing.T, source usageRunner) {
 	g.pool.Observe("pod", true)
 	h := g.Handler(nil)
 	out := call(h, "POST", "/v1/responses", "KEY", `{"model":"model","input":"private-input","stream":true}`)
-	if out.Code != 200 || !strings.Contains(out.Body.String(), "response.completed") || strings.Contains(out.Body.String(), `"total_tokens":13`) || strings.Contains(out.Body.String(), "empty_output") {
-		t.Fatal("wire events changed")
+	data := out.Body.String()
+	if out.Code != 200 || strings.Contains(data, `"total_tokens":13`) || strings.Contains(data, "empty_output") || strings.Contains(data, "empty_message") {
+		t.Fatal("unexpected status or public diagnostic")
 	}
 	p := requestLog(t, h, "", "private-", os.Getenv("KEY"))
-	if len(p.Items) != 1 || p.Summary.Completed != 1 || p.Summary.TotalTokens != 13 || p.Summary.OutputTokens != 3 || (p.Items[0].FirstMS == nil) != source.empty {
+	if len(p.Items) != 1 || p.Summary.TotalTokens != 13 || p.Summary.OutputTokens != 3 || (p.Items[0].FirstMS == nil) != source.empty {
 		t.Fatalf("snapshot %+v", p.Summary)
 	}
-	if (p.Items[0].Reason == "empty_output") != source.empty {
-		t.Fatalf("unexpected logged reason %q", p.Items[0].Reason)
-	}
-	if source.empty {
-		m := readMetrics(t, h, "")
-		if m.Summary.Completed != 1 || len(m.Reasons) != 0 || m.First.Samples != 0 {
-			t.Fatal("empty response distorted failure or first-content metrics")
+	rec := p.Items[0]
+	if !source.empty {
+		if !strings.Contains(data, "response.completed") || p.Summary.Completed != 1 || rec.Reason != "" || rec.EmptyCause != "" {
+			t.Fatal("expected successful response")
 		}
+		return
+	}
+	if !strings.Contains(data, "response.incomplete") || strings.Contains(data, "response.completed") || rec.Transport != "complete" ||
+		rec.Outcome != telemetry.Incomplete || rec.Reason != "empty_output" || rec.EmptyCause != "empty_message" {
+		t.Fatalf("empty terminal misclassified: %+v", rec)
+	}
+	m := readMetrics(t, h, "")
+	if m.Summary.Completed != 0 || m.Summary.Incomplete != 1 || m.First.Samples != 0 || m.Summary.TPSSamples != 0 ||
+		len(m.Reasons) != 1 || m.Reasons[0].Reason != "empty_output" {
+		t.Fatal("empty response distorted failure, first-content or output rate metrics")
 	}
 }
 

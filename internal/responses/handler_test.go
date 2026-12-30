@@ -1034,3 +1034,48 @@ func TestWriteErrorCancelsExecuteContext(t *testing.T) {
 		t.Fatalf("expected execute ctx to be canceled after write error")
 	}
 }
+
+func TestNoOutputHasOneIncompleteTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		stream, heartbeat bool
+	}{
+		{"json", false, false},
+		{"stream", true, false},
+		{"stream after heartbeat", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			h := responses.New(func(_ context.Context, _ string, _ turn.Request, emit turn.Emit) error {
+				calls++
+				if tc.heartbeat {
+					if err := emit(turn.Event{KeepAlive: true}); err != nil {
+						return err
+					}
+				}
+				return fmt.Errorf("private diagnostic: %w", responses.ErrNoOutput)
+			})
+			rec := postJSON(t, h, fmt.Sprintf(`{"model":"m","input":"hi","stream":%t}`, tc.stream), nil)
+			body := rec.Body.String()
+			if calls != 1 || strings.Contains(body, "private") || strings.Count(body, `"reason":"no_output"`) != 1 {
+				t.Fatalf("calls=%d body=%q", calls, body)
+			}
+			if !tc.stream {
+				if rec.Code != http.StatusOK || !strings.Contains(body, `"status":"incomplete"`) {
+					t.Fatal("missing incomplete response")
+				}
+				return
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("unexpected status %d", rec.Code)
+			}
+			frames := parseSSE(t, strings.ReplaceAll(body, ": keepalive\n\n", ""))
+			assertSequenceAndTypes(t, frames, []string{"response.created", "response.in_progress", "response.incomplete"})
+			first := frames[0].Data["response"].(map[string]any)
+			last := frames[2].Data["response"].(map[string]any)
+			if first["id"] != last["id"] || last["status"] != "incomplete" || len(last["output"].([]any)) != 0 {
+				t.Fatal("inconsistent failure", last)
+			}
+		})
+	}
+}

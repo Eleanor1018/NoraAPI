@@ -41,6 +41,7 @@ func Runner(client worker.Client) Endpoint {
 				ms := time.Since(rec.StartedAt).Milliseconds()
 				rec.DispatchMS = &ms
 			}
+			var hasOutput bool
 			err := client.Run(ctx, req, func(event turn.Event) error {
 				if textOnly && event.Call != nil {
 					return turn.ErrUnavailable
@@ -52,6 +53,7 @@ func Runner(client worker.Client) Endpoint {
 					}
 				}
 				if event.Delta != "" || event.Call != nil {
+					hasOutput = true
 					rec.MarkContent()
 				}
 				return emit(event)
@@ -59,9 +61,17 @@ func Runner(client worker.Client) Endpoint {
 			if path != nil && path.Mode != "" {
 				rec.RunnerPath = path
 			}
-			if path != nil && err == nil && rec.FirstMS == nil {
+			// A clean Runner end frame proves delivery of the CLI result,
+			// not that the CLI produced an answer. Never replay the turn.
+			if !textOnly && err == nil && !hasOutput {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				rec.Reason = "empty_output"
 				rec.EmptyCause = path.EmptyCause
+				if rec.Protocol == Responses {
+					return responses.ErrNoOutput
+				}
 			}
 			return err
 		}

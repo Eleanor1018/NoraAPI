@@ -22,6 +22,10 @@ const (
 	maxModelBytes   = 256
 )
 
+// ErrNoOutput means a dispatched generation finished with no deliverable
+// message or tool. A retry could repeat work the client already performed.
+var ErrNoOutput = errors.New("missing generated output")
+
 var errMalformedCall = errors.New("malformed tool call from worker")
 
 // New returns an http.Handler serving POST /v1/responses requests.
@@ -121,7 +125,8 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 	if err == nil {
 		err = emitErr
 	}
-	if err != nil {
+	noOutput := errors.Is(err, ErrNoOutput)
+	if err != nil && !noOutput {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
 		}
@@ -144,6 +149,9 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 		Status:    "completed",
 		Model:     turnReq.Model,
 		Output:    output,
+	}
+	if noOutput {
+		resp.noOutput()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
