@@ -34,8 +34,9 @@ type Execute func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record)
 type Probe func(context.Context) (*account.Snapshot, bool)
 
 type Endpoint struct {
-	Execute Execute
-	Probe   Probe // nil for APIs without a non-billable probe
+	CheckModel func(context.Context, string) error // Explicit subscription trial only.
+	Execute    Execute
+	Probe      Probe // nil for APIs without a non-billable probe
 }
 
 // Targets are immutable. Dispatch can hold a target across a registry swap.

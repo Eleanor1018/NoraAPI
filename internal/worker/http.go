@@ -359,3 +359,24 @@ func forwardEvent(ev turn.Event, emit turn.Emit) error {
 	}
 	return nil
 }
+
+// CheckModel exercises the real transport, without accepting an administrator
+// supplied prompt, retaining the reply or granting any tools or session scope.
+func (c Client) CheckModel(ctx context.Context, model string) error {
+	req := turn.Request{Model: model, Input: []json.RawMessage{turn.TextMessage("user", "Reply only with OK.")}}
+	text := false
+	err := c.Run(ctx, req, func(e turn.Event) error {
+		if e.Call != nil {
+			return turn.ErrUnavailable
+		}
+		text = text || strings.TrimSpace(e.Delta) != ""
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !text {
+		return turn.ErrUnavailable
+	}
+	return ctx.Err()
+}

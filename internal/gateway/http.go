@@ -129,6 +129,7 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux.HandleFunc("POST /admin/api/channels/{id}/test", g.testChannel)
 	mux.HandleFunc("POST /admin/api/channels/{id}/disable", g.setChannelEnabled)
 	mux.HandleFunc("POST /admin/api/channels/{id}/enable", g.setChannelEnabled)
+	mux.HandleFunc("POST /admin/api/workers/{id}/models/test", g.testModel)
 	mux.HandleFunc("POST /admin/api/workers/{id}/activate", g.operatorAction)
 	mux.HandleFunc("PUT /admin/api/workers/{id}/drain", g.operatorAction)
 	mux.HandleFunc("PUT /admin/api/workers/{id}/scheduling", g.setScheduling)

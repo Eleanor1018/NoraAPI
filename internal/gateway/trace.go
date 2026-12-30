@@ -101,6 +101,8 @@ func (w *responseWriter) finish(err error) {
 func (w *responseWriter) failure(err error) (transport, outcome, reason string) {
 	var limit *turn.RateLimit
 	switch {
+	case errors.Is(err, turn.ErrModelDenied):
+		return "error", telemetry.Failed, "model_denied"
 	case errors.Is(err, turn.ErrQuota):
 		return "error", telemetry.Failed, "quota_exhausted"
 	case errors.Is(err, context.DeadlineExceeded):

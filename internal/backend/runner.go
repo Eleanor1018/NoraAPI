@@ -28,7 +28,7 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 func Runner(client worker.Client) Endpoint {
 	// Only Codex (also the legacy default) supports client-side tools.
 	textOnly := client.Provider != "codex" && client.Provider != ""
-	return Endpoint{Probe: client.Probe, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
+	return Endpoint{Probe: client.Probe, CheckModel: client.CheckModel, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
 			if textOnly && len(req.Tools) != 0 {
 				return turn.ErrLocalInvalid
