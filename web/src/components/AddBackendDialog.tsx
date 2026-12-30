@@ -39,7 +39,7 @@ import {
   formatWorkerProtocol,
   formatWorkerRpm,
 } from '@/lib/format'
-import { providerNames, requiresSubscription } from '@/lib/runner-account'
+import { IDENTIFIER_PATTERN, modelInputError, parseModelNames, providerNames, requiresSubscription } from '@/lib/runner-account'
 import { moveSelection } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
@@ -63,7 +63,6 @@ interface IssuedRunnerToken {
   token: string
 }
 
-const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 const RUNNER_PROVIDERS = Object.keys(providerNames)
 
@@ -170,7 +169,7 @@ export function AddBackendDialog({
   const [backendId, setBackendId] = useState(channel?.id ?? '')
   const [seatId, setSeatId] = useState(channel?.seat ?? '')
   const [model, setModel] = useState('')
-  const runnerModels = model.split(/[,，]/).map(name => name.trim())
+  const runnerModels = parseModelNames(model)
   const [runnerProvider, setRunnerProvider] = useState<RunnerProvider>('codex')
   const [authChoice, setAuthChoice] = useState<RunnerAuthMode>()
   const subscriptionOnly = requiresSubscription(runnerProvider)
@@ -387,16 +386,13 @@ export function AddBackendDialog({
     let payload: CreateBackendInput
 
     if (kind === 'runner') {
-      if (runnerModels.some(name => !IDENTIFIER_PATTERN.test(name))) {
-        fail('backend-model', '公开模型仅支持字母、数字及 ._-，且需以字母或数字开头')
+      const modelError = modelInputError(runnerModels)
+      if (modelError) {
+        fail('backend-model', modelError)
         return
       }
       if (runnerModels.length > 1 && runnerAuth !== 'subscription') {
         fail('backend-model', 'API Key 模式只支持一个公开模型')
-        return
-      }
-      if (runnerModels.length > 32 || new Set(runnerModels).size !== runnerModels.length) {
-        fail('backend-model', '最多添加 32 个模型，名称不能重复')
         return
       }
       if (secret.length < 32 || !isValidSecretChars(secret)) {

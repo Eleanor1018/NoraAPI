@@ -124,6 +124,12 @@ export interface CreateKeyInput extends KeyPolicyInput {
   seat: string
 }
 
+export interface RegistrationUpdate {
+  revision: number
+  models?: string[]
+  rotate_token?: true
+}
+
 export interface CreateRunnerBackendInput {
   id: string
   seat: string
@@ -594,6 +600,28 @@ export function testWorkerModel(token: string, id: string, model: string, signal
     if (!check || response.status !== 200) throw new ApiError('未能确认试调结果', { kind: 'parse' })
     return check
   })
+}
+
+function registrationPath(id: string) {
+  return `/admin/api/workers/${encodeURIComponent(id)}/registration`
+}
+
+export function updateRegistration(token: string, id: string, body: RegistrationUpdate, signal: AbortSignal) {
+  return adminRequest(token, registrationPath(id), { method: 'PUT', body, signal }, async response => {
+    const result: unknown = await response.json()
+    if (!isRecord(result) || !Number.isSafeInteger(result.revision) || Number(result.revision) <= body.revision) {
+      throw new ApiError('未能确认实例更新', { kind: 'parse' })
+    }
+    if (!body.rotate_token) return
+    if (typeof result.token !== 'string' || !result.token) {
+      throw new ApiError('未收到新的实例令牌', { kind: 'parse' })
+    }
+    return result.token
+  })
+}
+
+export function retireRegistration(token: string, id: string, revision: number, signal: AbortSignal) {
+  return adminRequest(token, registrationPath(id), { method: 'DELETE', body: { revision }, signal }, discardBody)
 }
 
 export function setWorkerScheduling(
