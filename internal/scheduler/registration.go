@@ -26,7 +26,9 @@ func (p *Pool) ChangeRunner(id string, next *Worker) {
 	p.revision++
 	if next == nil {
 		for _, t := range p.queue {
-			if w.published <= t.cutoff && t.seat == w.Seat && slices.Contains(w.models(), t.model) {
+			// An edit may already have withdrawn the ticket's original model.
+			// Fence the instance ID across any later registration on this seat.
+			if t.seat == w.Seat && !slices.Contains(t.retired, id) {
 				t.retired = append(t.retired, id)
 			}
 		}
