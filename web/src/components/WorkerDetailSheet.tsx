@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import type { ModelTrial } from '@/components/RunnerModels'
 import { RunnerAccountCard } from '@/components/RunnerAccountCard'
 import { WorkerSchedulingCard } from '@/components/WorkerSchedulingCard'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
@@ -30,6 +31,7 @@ interface Props {
   worker: WorkerStatus | null
   seat?: SeatStatus
   onClose: () => void
+  onTestModel: ModelTrial['onTest']
   onSaveScheduling: (id: string, policy: WorkerScheduling) => Promise<void>
   onRequestDrainAction: (worker: WorkerStatus, targetDraining: boolean) => void
 }
@@ -39,6 +41,7 @@ export function WorkerDetailSheet({
   worker,
   seat,
   onClose,
+  onTestModel,
   onSaveScheduling,
   onRequestDrainAction,
 }: Props) {
@@ -53,8 +56,8 @@ export function WorkerDetailSheet({
           : []),
         ['协议', formatWorkerProtocol(worker.protocol)],
         ['提供方', worker.provider || '—'],
-        // The account card already lists every model of a multi-model subscription.
-        ...(worker.auth_mode === 'subscription' && worker.models.length > 1
+        // Avoid duplicating the account card’s model list.
+        ...(worker.auth_mode === 'subscription' && (worker.model_checks || worker.models.length > 1)
           ? []
           : [['模型', worker.models.join('、') || '—']]),
         ['并发', `${formatCount(worker.active)} / ${formatCount(worker.capacity)}`],
@@ -110,7 +113,7 @@ export function WorkerDetailSheet({
               )}
               <WorkerStatusBadges worker={worker} seat={seat} />
             </div>
-            <RunnerAccountCard worker={worker} />
+            <RunnerAccountCard worker={worker} trial={{ onTest: onTestModel, paused: seatPausedForWorker }} />
             <WorkerSchedulingCard key={worker.id} worker={worker} onSave={onSaveScheduling} />
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (

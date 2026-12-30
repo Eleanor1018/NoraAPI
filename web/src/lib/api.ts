@@ -41,6 +41,7 @@ export interface WorkerStatus {
   online: boolean
   account?: RunnerAccount
   model_checks?: Map<string, ModelCheck>
+  runner_revision?: number
   draining: boolean
   busy: boolean
   active: number
@@ -290,6 +291,8 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     online: Boolean(raw.online ?? raw.healthy),
     scheduling: parseScheduling(raw.scheduling, subscription),
     account: subscription ? parseAccount(raw.account, models) : undefined,
+    runner_revision: subscription && Number.isSafeInteger(raw.runner_revision) && Number(raw.runner_revision) > 0
+      ? Number(raw.runner_revision) : undefined,
     model_checks: subscription ? parseModelChecks(raw.model_checks, models) : undefined,
     draining: Boolean(raw.draining),
     busy,
@@ -583,9 +586,9 @@ export function fetchAdminJson(token: string, url: string, signal?: AbortSignal)
   return adminRequest(token, url, { method: 'GET', signal }, (response) => response.json())
 }
 
-export function testWorkerModel(token: string, id: string, model: string, signal: AbortSignal) {
+export function testWorkerModel(token: string, id: string, model: string, signal: AbortSignal, revision?: number) {
   const url = `/admin/api/workers/${encodeURIComponent(id)}/models/test`
-  const body = { model, confirm_usage: true }
+  const body = { model, confirm_usage: true, revision }
   return adminRequest(token, url, { method: 'POST', body, signal, timeoutMs: 45_000 }, async response => {
     const check = parseModelCheck(await response.json())
     if (!check || response.status !== 200) throw new ApiError('未能确认试调结果', { kind: 'parse' })

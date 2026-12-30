@@ -51,7 +51,7 @@ export interface GatewayConsoleState {
   clearSignInError: () => void
   refresh: () => Promise<void>
   resume: (id: string, provider?: string) => Promise<void>
-  testWorkerModel: (workerId: string, model: string) => Promise<ModelCheck>
+  testWorkerModel: (workerId: string, model: string, revision?: number) => Promise<ModelCheck>
   updateWorkerScheduling: (workerId: string, policy: WorkerScheduling) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
@@ -287,8 +287,8 @@ export function useGatewayConsole(): GatewayConsoleState {
   )
 
   const testWorkerModel = useCallback(
-    (id: string, model: string) =>
-      change((key, signal) => testWorkerModelRequest(key, id, model, signal)),
+    (id: string, model: string, revision?: number) =>
+      change((key, signal) => testWorkerModelRequest(key, id, model, signal, revision)),
     [change],
   )
 

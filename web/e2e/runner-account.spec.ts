@@ -171,3 +171,72 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByRole('heading', { name: '后端已创建' })).toBeVisible()
   })
 }
+
+for (const width of [1440, 390]) {
+  test(`Subscription trials require confirmation and only re-enable the tested model at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 830 })
+    const at = new Date().toISOString()
+    const checked = { status: 'denied', blocked: true, checked_at: at }
+    const trial = { ...checked, status: 'passed', blocked: false }
+    let calls = 0
+    let paused = false
+    let revision = 4
+    await page.route('**/admin/api/status', route => route.fulfill({ json: {
+      seats: [{ id: 'a', capacity: 1, paused }],
+      workers: [{
+        kind: 'runner', auth_mode: 'subscription', provider: 'codex',
+        seat: 'a', id: 'server-a', online: true, healthy: true,
+        models: ['luna', 'sol', 'unknown'], runner_revision: revision,
+        account: { login: 'verified', checked_at: Math.floor(Date.now() / 1000), model_listings: { luna: true, sol: false } },
+        model_checks: { sol: calls ? trial : checked, unknown: { ...trial, checked_at: 'invalid' }, stray: checked },
+      }],
+    } }))
+    await page.route('**/admin/api/workers/server-a/models/test', async route => {
+      const request = route.request()
+      expect(request.method()).toBe('POST')
+      expect(request.postDataJSON()).toEqual({ model: calls ? 'luna' : 'sol', revision: 4, confirm_usage: true })
+      calls++
+      if (calls > 1) return route.fulfill({ status: 409 })
+      await route.fulfill({ json: trial })
+    })
+    await page.goto('/admin/#/accounts')
+    await page.getByPlaceholder('运维令牌').fill(token!)
+    await page.getByRole('button', { name: '连接控制台' }).click()
+    await page.getByRole('button', { name: '查看 server-a 详情' }).click()
+    const sheet = page.getByRole('dialog')
+    const list = sheet.getByRole('list', { name: '授权模型' })
+    const model = (name: string) => list.getByRole('listitem').filter({ hasText: name })
+    await expect(model('sol')).toContainText('已停派')
+    await expect(model('sol')).toContainText('目录未列出')
+    await expect(model('unknown')).toContainText('目录未知')
+    await expect(model('unknown')).toContainText('未验证')
+    await expect(model('luna')).toContainText('目录已列出')
+    await expect(list.getByRole('listitem')).toHaveCount(3)
+    const trialButton = list.getByRole('button', { name: '复测 sol' })
+    const confirmation = page.getByRole('alertdialog')
+    await trialButton.click()
+    await expect(confirmation).toContainText('可能消耗订阅额度')
+    await confirmation.getByRole('button', { name: '取消' }).click()
+    await trialButton.click()
+    expect(calls).toBe(0)
+    await confirmation.getByRole('button', { name: '确认试调' }).click()
+    await expect(confirmation).toBeHidden()
+    await expect(model('sol')).toContainText('通过')
+    await expect(model('sol')).not.toContainText('已停派')
+    await expect(model('luna')).toContainText('未验证')
+    expect(calls).toBe(1)
+    const probe = list.getByRole('button', { name: '试调 luna' })
+    await probe.click()
+    await confirmation.getByRole('button', { name: '确认试调' }).click()
+    await expect(confirmation.getByRole('alert')).toContainText('状态已变更')
+    await confirmation.getByRole('button', { name: '关闭' }).click()
+    await probe.click()
+    paused = true
+    revision++
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(confirmation).toBeHidden()
+    await expect(probe).toBeDisabled()
+    expect(calls).toBe(2)
+    expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
+}
