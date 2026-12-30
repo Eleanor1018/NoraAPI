@@ -37,7 +37,7 @@ func Relay(ctx context.Context, stream *Stream, codec Encoder, req turn.Request,
 		content = content || called || ev.Delta != ""
 		return codec.Emit(ev)
 	})
-	if ctx.Err() != nil && !errors.Is(err, turn.ErrQuota) {
+	if ctx.Err() != nil && !turn.AffectsAdmission(err) {
 		err = ctx.Err()
 	}
 	if err == nil && !content {

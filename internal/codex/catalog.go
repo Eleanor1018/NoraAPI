@@ -28,7 +28,6 @@ type function struct {
 	Schema      json.RawMessage `json:"inputSchema"`
 }
 type catalog struct {
-	model          string
 	functions      []function
 	aliases        map[name]string
 	calls          map[string]turn.Call
@@ -49,7 +48,7 @@ func plainReply(raw json.RawMessage) bool {
 }
 
 func prepare(req turn.Request) (*catalog, []json.RawMessage, error) {
-	c := &catalog{model: req.Model, functions: []function{}, aliases: map[name]string{}, calls: map[string]turn.Call{}}
+	c := &catalog{functions: []function{}, aliases: map[name]string{}, calls: map[string]turn.Call{}}
 	if err := c.register("", req.Tools); err != nil {
 		return nil, nil, err
 	}

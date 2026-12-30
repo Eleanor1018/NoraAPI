@@ -96,6 +96,12 @@ var ErrModelDenied = fmt.Errorf("model denied by provider: %w", ErrUnavailable)
 // ErrQuota pauses all replicas for a seat until explicit operator recovery.
 var ErrQuota = errors.New("seat quota exhausted")
 
+// AffectsAdmission reports provider evidence that must reach the scheduler
+// even when the client disconnects as the terminal frame arrives.
+func AffectsAdmission(err error) bool {
+	return errors.Is(err, ErrQuota) || errors.Is(err, ErrModelDenied)
+}
+
 // ErrLocalInvalid identifies an adapter rejection before a Runner call.
 // It must not count as a dispatch or establish a session binding.
 var ErrLocalInvalid = fmt.Errorf("local request validation: %w", ErrInvalid)

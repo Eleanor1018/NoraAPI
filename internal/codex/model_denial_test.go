@@ -15,9 +15,9 @@ func TestTerminalModelDenial(t *testing.T) {
 		want                  error
 	}{
 		{"modelNotFound", "", "failed", "u", turn.ErrModelDenied},
-		{"badRequest", denied, "failed", "u", turn.ErrModelDenied},
+		{"badRequest", denied, "failed", "u", turn.ErrUnavailable},
 		{"badRequest", "invalid prompt", "failed", "u", turn.ErrUnavailable},
-		{"badRequest", denied + " extra", "failed", "u", turn.ErrUnavailable},
+		{"modelNotFound", denied, "failed", "u", turn.ErrModelDenied},
 		{"badRequest", "The 'other' model is not supported when using Codex with a ChatGPT account.", "failed", "u", turn.ErrUnavailable},
 		{"modelNotFound", "", "interrupted", "u", turn.ErrUnavailable},
 		{"modelNotFound", "", "failed", "different", turn.ErrUnavailable},
@@ -27,7 +27,7 @@ func TestTerminalModelDenial(t *testing.T) {
 		var buf bytes.Buffer
 		json.NewEncoder(&buf).Encode(object{"method": "turn/completed", "params": object{"threadId": "t", "turn": object{"id": tc.id, "status": tc.status, "error": object{"codexErrorInfo": tc.code, "message": tc.msg}}}})
 		s := newRPC(new(bytes.Buffer), &buf)
-		if got := s.stream("t", "u", &catalog{model: "sol"}, nil); got != tc.want {
+		if got := s.stream("t", "u", &catalog{}, nil); got != tc.want {
 			t.Errorf("%+v: got %v", tc, got)
 		}
 	}

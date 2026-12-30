@@ -3,6 +3,8 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
@@ -93,4 +96,38 @@ func TestPinnedModelTrial(t *testing.T) {
 	if !g.pool.Status().Seats[0].Paused || runner.calls.Load() != 6 {
 		t.Fatal("quota not applied")
 	}
+}
+
+func TestLateDisconnectPreservesDenial(t *testing.T) {
+	for _, tc := range []struct{ path, body string }{
+		{"/v1/responses", `{"model":"model","input":"check"}`},
+		{"/v1/messages", `{"model":"model","max_tokens":20,"messages":[{"role":"user","content":"check"}]}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			tokens(t)
+			g, err := Load(strings.NewReader(reverseConfig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			target := g.backends.Target("s", "model", "home")
+			target.Endpoint = backend.Runner(worker.Client{Identity: worker.Identity{ID: "home", Seat: "s", Model: "model", Provider: "codex"}, URL: "http://runner", Secret: "trial", Transport: cancelOnTerminal{cancel}})
+			g.pool.Observe("home", true)
+			r := httptest.NewRequestWithContext(ctx, "POST", tc.path, strings.NewReader(tc.body))
+			r.Header.Set("Authorization", "Bearer "+os.Getenv("KEY"))
+			g.Handler(nil).ServeHTTP(httptest.NewRecorder(), r)
+			if !g.pool.Status().Workers[0].ModelChecks["model"].Blocked {
+				t.Fatal("lost terminal denial")
+			}
+		})
+	}
+}
+
+type cancelOnTerminal struct{ cancel context.CancelFunc }
+
+func (c cancelOnTerminal) RoundTrip(r *http.Request) (*http.Response, error) {
+	r.Body.Close()
+	c.cancel()
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"end":"model_denied"}`))}, nil
 }

@@ -86,7 +86,7 @@ func Runner(client worker.Client) Endpoint {
 				// The runner sent its end frame. A later downstream write
 				// failure is a transport result, not a new model outcome.
 				rec.Outcome = telemetry.Completed
-			} else if ctx.Err() != nil && !errors.Is(result, turn.ErrQuota) {
+			} else if ctx.Err() != nil && !turn.AffectsAdmission(result) {
 				result = ctx.Err()
 			}
 			if errors.Is(result, turn.ErrQuota) {

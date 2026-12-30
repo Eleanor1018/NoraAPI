@@ -113,7 +113,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 				out.observer = observe.New(protocol)
 			}
 			execErr := target.Execute(out, r, payload, &out.record)
-			if r.Context().Err() != nil && !errors.Is(execErr, turn.ErrQuota) {
+			if r.Context().Err() != nil && !turn.AffectsAdmission(execErr) {
 				execErr = r.Context().Err()
 			} else if execErr == nil {
 				execErr = out.writeErr
