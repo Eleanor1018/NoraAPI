@@ -29,7 +29,7 @@ function unavailable(worker: WorkerStatus, model: string, paused: boolean) {
   if (paused) return '订阅已暂停'
   if (worker.draining) return '实例已排空'
   if (!worker.online) return '实例已离线'
-  if (!worker.healthy || worker.account?.limited) return '账号不可用'
+  if (!worker.healthy || worker.account?.login !== 'verified' || worker.account.limited) return '账号不可用'
   if (worker.busy) return '实例忙碌'
   if (worker.provider === 'antigravity' && !listed(worker, model)) return '模型未列出'
 }
