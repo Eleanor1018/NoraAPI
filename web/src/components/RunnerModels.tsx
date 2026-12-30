@@ -57,7 +57,10 @@ export function RunnerModels({ worker, trial }: { worker: WorkerStatus; trial?: 
 
   return (
     <div className="mt-3 border-t border-primary/10 pt-3 text-xs">
-      <h4 className="text-muted-foreground">授权模型</h4>
+      <h4 className="flex flex-wrap justify-between gap-1 text-muted-foreground">
+        授权模型
+        {!!worker.model_checks?.size && <span>试调记录与模型停派在网关重启后清空</span>}
+      </h4>
       <ul aria-label="授权模型" className="max-h-56 divide-y divide-primary/10 overflow-y-auto">
         {worker.models.map(model => {
           const inCatalog = listed(worker, model)

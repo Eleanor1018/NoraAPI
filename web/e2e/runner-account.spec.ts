@@ -207,6 +207,7 @@ for (const width of [1440, 390]) {
     const list = sheet.getByRole('list', { name: '授权模型' })
     const model = (name: string) => list.getByRole('listitem').filter({ hasText: name })
     await expect(model('sol')).toContainText('已停派')
+    await expect(sheet.getByText('试调记录与模型停派在网关重启后清空')).toBeVisible()
     await expect(model('sol')).toContainText('目录未列出')
     await expect(model('unknown')).toContainText('目录未知')
     await expect(model('unknown')).toContainText('未验证')
