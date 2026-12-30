@@ -240,3 +240,68 @@ for (const width of [1440, 390]) {
     expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 }
+
+for (const width of [1440, 390]) {
+  test(`Registration edits, one-time rotation and retirement require an idle drained Runner at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    let active = 1
+    let revision = 1
+    let removed = false
+    const oneTime = 'temporary-value-only-in-the-rotation-dialog'
+    await page.route('**/admin/api/status', route => route.fulfill({ json: {
+      seats: [{ id: 'a', capacity: 1, active }],
+      workers: removed ? [] : [{
+        kind: 'runner', auth_mode: 'subscription', provider: 'codex', active, draining: true,
+        seat: 'a', id: 'server-a', online: true, healthy: true, models: revision === 1 ? ['luna'] : ['luna', 'sol'],
+        runner_revision: revision, model_checks: {},
+      }],
+    } }))
+    await page.route('**/admin/api/workers/server-a/registration', async route => {
+      const request = route.request()
+      if (request.method() === 'DELETE') {
+        expect(request.postDataJSON()).toEqual({ revision: 2 })
+        removed = true
+        return route.fulfill({ status: 204 })
+      }
+      expect(request.method()).toBe('PUT')
+      expect(request.postDataJSON()).toEqual({ revision: 1, models: ['luna', 'sol'], rotate_token: true })
+      revision++
+      await route.fulfill({ json: { revision, token: oneTime } })
+    })
+    await page.goto('/admin/#/workers')
+    await page.getByPlaceholder('运维令牌').fill(token!)
+    await page.getByRole('button', { name: '连接控制台' }).click()
+    await page.getByRole('button', { name: '查看 server-a 详情' }).click()
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const edit = button('编辑注册信息')
+    await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible()
+    await expect(edit).toHaveCount(0)
+    active = 0
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await edit.click()
+    const save = button('保存变更')
+    await expect(save).toBeDisabled()
+    const models = page.getByRole('textbox', { name: '授权模型' })
+    await models.fill('luna, luna')
+    await expect(page.getByRole('alert')).toContainText('名称不能重复')
+    await expect(save).toBeDisabled()
+    await models.fill('luna，sol')
+    await page.getByRole('checkbox', { name: /轮换 Runner Token/ }).check()
+    await save.click()
+    const done = page.getByRole('dialog', { name: '注册信息已更新' })
+    await expect(done).toContainText(oneTime)
+    await page.keyboard.press('Escape')
+    await expect(done).toBeVisible()
+    expect(await done.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('已保存令牌').click()
+    await expect(page.getByText(oneTime)).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toContainText('sol')
+    await button('退役实例').click()
+    await button('取消').click()
+    expect(removed).toBe(false)
+    await button('退役实例').click()
+    await button('确认退役').click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(removed).toBe(true)
+  })
+}

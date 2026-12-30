@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { ModelTrial } from '@/components/RunnerModels'
 import { RunnerAccountCard } from '@/components/RunnerAccountCard'
+import { WorkerRegistration, type RegistrationActions } from '@/components/WorkerRegistration'
 import { WorkerSchedulingCard } from '@/components/WorkerSchedulingCard'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Button } from '@/components/ui/button'
@@ -26,7 +27,7 @@ import {
   isWorkerSeatPaused,
 } from '@/lib/format'
 
-interface Props {
+interface Props extends RegistrationActions {
   workerId: string | null
   worker: WorkerStatus | null
   seat?: SeatStatus
@@ -42,6 +43,8 @@ export function WorkerDetailSheet({
   seat,
   onClose,
   onTestModel,
+  updateRegistration,
+  retireRegistration,
   onSaveScheduling,
   onRequestDrainAction,
 }: Props) {
@@ -123,6 +126,15 @@ export function WorkerDetailSheet({
                 </div>
               ))}
             </dl>
+            {worker.runner_revision && (
+              <WorkerRegistration
+                key={worker.id}
+                worker={worker}
+                updateRegistration={updateRegistration}
+                retireRegistration={retireRegistration}
+                onRetired={onClose}
+              />
+            )}
             <SheetFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-card px-6 py-4">
               <Button variant={worker.draining ? 'default' : 'outline'} onClick={() => onRequestDrainAction(worker, !worker.draining)}>
                 {worker.draining ? '恢复调度' : '排空实例'}
