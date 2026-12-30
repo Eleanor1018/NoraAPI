@@ -67,6 +67,13 @@ func (p *Pool) pick(r route, peers []*Worker) (*Worker, string) {
 // Eligibility shared by replica selection and the final lease check.
 // A reserved slot may itself make a worker busy.
 func (w *Worker) readiness(model string, now time.Time) string {
+	if w.ModelChecks[model].Blocked {
+		return "blocked"
+	}
+	return w.baseReadiness(model, now)
+}
+
+func (w *Worker) baseReadiness(model string, now time.Time) string {
 	switch {
 	case w.Draining:
 		return "draining"

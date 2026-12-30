@@ -32,16 +32,18 @@ const (
 )
 
 type Worker struct {
-	Scheduling       Policy            `json:"scheduling"`
-	Models           []string          `json:"models,omitempty"` // All public names sharing one backend. Model remains the first for older clients.
-	Version          uint64            `json:"-"`
-	AuthMode         string            `json:"auth_mode"`
-	Online           bool              `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
-	Account          *account.Snapshot `json:"account,omitempty"`
-	registered       uint64            // Inventory revision when this binding was installed.
-	published        uint64            // Start of the current uninterrupted publication.
-	replaced         bool              // Same ID, different binding. Older tickets cannot use it.
-	reserved         int               // Uncharged RPM slots awaiting the final authorization check.
+	ModelChecks      map[string]ModelCheck `json:"model_checks,omitzero"`
+	RunnerRevision   uint64                `json:"runner_revision,omitempty"`
+	Scheduling       Policy                `json:"scheduling"`
+	Models           []string              `json:"models,omitempty"` // All public names sharing one backend. Model remains the first for older clients.
+	Version          uint64                `json:"-"`
+	AuthMode         string                `json:"auth_mode"`
+	Online           bool                  `json:"online,omitempty"` // Authenticated Runner transport, independent of readiness.
+	Account          *account.Snapshot     `json:"account,omitempty"`
+	registered       uint64                // Inventory revision when this binding was installed.
+	published        uint64                // Start of the current uninterrupted publication.
+	replaced         bool                  // Same ID, different binding. Older tickets cannot use it.
+	reserved         int                   // Uncharged RPM slots awaiting the final authorization check.
 	testing          bool
 	consecutive      int
 	unavailableUntil time.Time
@@ -138,11 +140,15 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
+			w.RunnerRevision = spec.RunnerRevision
 			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {
 				w.Provider = "codex"
 			}
 			w.AuthMode = account.Mode(w.Provider, spec.AuthMode)
+			if w.AuthMode == account.Subscription {
+				w.ModelChecks = make(map[string]ModelCheck)
+			}
 		}
 		p.workers[w.ID] = &w
 		if !w.Pending {
@@ -218,8 +224,8 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		if w.Kind == API && t.version == w.Version && finished && ctx.Err() == nil && (err != nil || successful) {
 			w.recordAPI(err, time.Now().UTC())
 		}
-		if w.AuthMode == account.Subscription && errors.Is(err, turn.ErrQuota) {
-			p.seats[r.Seat].setPaused(w.Provider, true)
+		if dispatched && w.ModelChecks != nil {
+			w.observeDenial(p.seats[r.Seat], r.Model, err)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
 		if dispatched && t.sticky.session != "" {
