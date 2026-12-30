@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestDeployedFleetSocket(t *testing.T) {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host {
 		t.Fatal("expected a bare HTTPS gateway origin")
 	}
-	compareSocketTurns(t, &http.Client{}, origin, os.Getenv("NORA_CLIENT_KEY"), os.Getenv("NORA_MODEL"))
+	compareSocketTurns(t, &http.Client{}, origin, os.Getenv("NORA_CLIENT_KEY"), os.Getenv("NORA_MODEL"), os.Getenv("NORA_FLEET_SOCKET_TOOL") == "1")
 }
 
 const markerPrefix = "Reply with only the following marker, without quotes or punctuation: "
@@ -46,7 +47,7 @@ func TestReverseFleetSocketProbe(t *testing.T) {
 	edge := httptest.NewTLSServer(f.server.Config.Handler)
 	defer edge.Close()
 	for _, key := range []string{"LAPTOP", "DESKTOP"} {
-		compareSocketTurns(t, edge.Client(), edge.URL, os.Getenv(key), "gpt-5.4")
+		compareSocketTurns(t, edge.Client(), edge.URL, os.Getenv(key), "gpt-5.4", false)
 	}
 	f.checkIdle(t)
 	m := readMetrics(t, f.server.Config.Handler, "", fleetThread)
@@ -55,7 +56,7 @@ func TestReverseFleetSocketProbe(t *testing.T) {
 	}
 }
 
-func compareSocketTurns(t *testing.T, client *http.Client, origin, key, model string) {
+func compareSocketTurns(t *testing.T, client *http.Client, origin, key, model string, tool bool) {
 	t.Helper()
 	if key == "" || model == "" {
 		t.Fatal("missing NORA_CLIENT_KEY or NORA_MODEL")
@@ -83,6 +84,10 @@ func compareSocketTurns(t *testing.T, client *http.Client, origin, key, model st
 		t.Fatal("WebSocket upgrade failed")
 	}
 	defer c.CloseNow()
+	if tool {
+		compareSocketFile(t, ctx, c, model)
+		return
+	}
 	marker := rand.Text()
 	history := []json.RawMessage{turn.TextMessage("user", markerPrefix+marker)}
 	for i := 1; i <= 2; i++ {
@@ -116,4 +121,85 @@ func compareSocketTurns(t *testing.T, client *http.Client, origin, key, model st
 		}
 		history = append(history, turn.TextMessage("assistant", answer.String()), turn.TextMessage("user", "Repeat the same marker, nothing else."))
 	}
+}
+
+// The only callable operation reads a newly created local marker. The model
+// cannot choose a path, run commands or learn the value from the first turn.
+func compareSocketFile(t *testing.T, ctx context.Context, c *websocket.Conn, model string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "marker")
+	marker := rand.Text()
+	if os.WriteFile(path, []byte(marker), 0600) != nil {
+		t.Fatal("marker setup failed")
+	}
+	history := []json.RawMessage{turn.TextMessage("user", "Call read_marker once, then return only the exact value from the tool.")}
+	const tool = `[{"type":"function","name":"read_marker","description":"Read the local marker.","parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}]`
+	for step := 0; step < 2; step++ {
+		body := map[string]any{"type": "response.create", "model": model, "input": history, "tools": json.RawMessage(tool), "instructions": "Use the specified tool only once. No commentary or punctuation."}
+		if wsjson.Write(ctx, c, body) != nil {
+			t.Fatal("tool turn write failed")
+		}
+		var output []json.RawMessage
+		for {
+			var frame struct {
+				Type     string
+				Response struct{ Output []json.RawMessage }
+			}
+			if wsjson.Read(ctx, c, &frame) != nil {
+				t.Fatal("tool turn interrupted")
+			}
+			switch frame.Type {
+			case "response.completed":
+				output = frame.Response.Output
+			case "error", "response.failed", "response.incomplete", "response.cancelled":
+				t.Fatal("tool turn unsuccessful")
+			default:
+				continue
+			}
+			break
+		}
+		var item struct {
+			Type, Name, Arguments string
+			CallID                string `json:"call_id"`
+			Content               []struct{ Type, Text string }
+		}
+		if len(output) != 1 || json.Unmarshal(output[0], &item) != nil {
+			t.Fatal("expected one output item")
+		}
+		if step == 0 {
+			var args map[string]any
+			if item.Type != "function_call" || item.Name != "read_marker" || item.CallID == "" || json.Unmarshal([]byte(item.Arguments), &args) != nil || args == nil || len(args) != 0 {
+				t.Fatal("unexpected tool request")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != marker {
+				t.Fatal("marker read failed")
+			}
+			result, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": item.CallID, "output": string(data)})
+			history = append(history, output[0], result)
+		} else if item.Type != "message" || len(item.Content) != 1 || item.Content[0].Type != "output_text" || strings.TrimSpace(item.Content[0].Text) != marker {
+			t.Fatal("tool marker mismatch")
+		}
+	}
+}
+
+func TestReverseFleetFileProbe(t *testing.T) {
+	f := newFleet(t, func(string) fleetRunner {
+		return func(_ context.Context, r turn.Request, emit turn.Emit) error {
+			if len(r.Input) == 1 {
+				return emit(turn.Event{Call: &turn.Call{ID: "local", Name: "read_marker", Arguments: "{}"}})
+			}
+			var value struct{ Output string }
+			if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &value) != nil || value.Output == "" {
+				return turn.ErrInvalid
+			}
+			return emit(turn.Event{Delta: value.Output})
+		}
+	})
+	edge := httptest.NewTLSServer(f.server.Config.Handler)
+	defer edge.Close()
+	for _, key := range []string{"LAPTOP", "DESKTOP"} {
+		compareSocketTurns(t, edge.Client(), edge.URL, os.Getenv(key), "gpt-5.4", true)
+	}
+	f.checkIdle(t)
 }
