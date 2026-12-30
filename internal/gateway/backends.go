@@ -41,6 +41,9 @@ func (g *Gateway) createBackend(w http.ResponseWriter, r *http.Request) {
 		}
 		// Build a detached registry first. Failed validation or storage writes
 		// must never start a probe or make a new secret available to a route.
+		if b.subscription() {
+			b.RunnerRevision = s.nextRegistration()
+		}
 		draft := &Gateway{backends: g.backends.Clone(), reverse: maps.Clone(g.reverse)}
 		spec, err := draft.register(b)
 		if err != nil {

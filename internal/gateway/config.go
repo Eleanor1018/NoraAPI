@@ -70,6 +70,7 @@ type Gateway struct {
 	mu       sync.RWMutex
 	clients  map[string]http.Handler
 	monitor  context.Context
+	watchers map[string]context.CancelFunc
 	reverse  map[auth.Digest]reverseRunner
 	admin    auth.Digest
 	login    *adminLogin
@@ -225,6 +226,7 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 			return spec, errors.New("unexpected API fields on a runner")
 		}
 		spec.AuthMode = account.Mode(b.Provider, b.AuthMode)
+		spec.RunnerRevision = entry.RunnerRevision
 		route.AuthMode = spec.AuthMode
 		if spec.AuthMode == "" {
 			return spec, errors.New("unsupported CLI provider or authentication mode")
@@ -262,7 +264,8 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 			link := new(tunnel.Link)
 			c.URL, c.Transport = "https://runner.invalid", link
 			ep = backend.Runner(c)
-			g.reverse[auth.Key(token)] = reverseRunner{id: b.ID, link: link, probe: func(ctx context.Context, transport http.RoundTripper) (*account.Snapshot, bool) {
+			lifetime, retire := context.WithCancel(context.Background())
+			g.reverse[auth.Key(token)] = reverseRunner{lifetime: lifetime, retire: retire, id: b.ID, link: link, probe: func(ctx context.Context, transport http.RoundTripper) (*account.Snapshot, bool) {
 				pinned := c
 				pinned.Transport = transport
 				return pinned.Probe(ctx)

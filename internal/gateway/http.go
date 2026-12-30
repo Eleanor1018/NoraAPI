@@ -14,14 +14,17 @@ import (
 )
 
 type reverseRunner struct {
-	id    string
-	link  *tunnel.Link
-	probe func(context.Context, http.RoundTripper) (*account.Snapshot, bool)
+	lifetime context.Context
+	retire   context.CancelFunc
+	id       string
+	link     *tunnel.Link
+	probe    func(context.Context, http.RoundTripper) (*account.Snapshot, bool)
 }
 
 func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	g.mu.RLock()
-	runner, ok := g.reverse[auth.From(r)]
+	digest := auth.From(r)
+	runner, ok := g.reverse[digest]
 	g.mu.RUnlock()
 	if !ok || runner.id != r.PathValue("id") || !g.pool.Enabled(runner.id) {
 		reject(w, http.StatusUnauthorized)
@@ -30,11 +33,23 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request) {
 	// One snapshot per accepted connection. Link publishes its transport
 	// before observe(true), and removes it before observe(false).
 	var snapshot *account.Snapshot
-	runner.link.Accept(w, r, func(ctx context.Context, transport http.RoundTripper) bool {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(runner.lifetime, cancel)
+	defer stop()
+	runner.link.Accept(w, r.WithContext(ctx), func(ctx context.Context, transport http.RoundTripper) bool {
 		var online bool
 		snapshot, online = runner.probe(ctx, transport)
 		return online
-	}, func(online bool) { g.pool.ObserveRunner(runner.id, snapshot, online) })
+	}, func(online bool) {
+		// Retiring a connection also generates a final offline event. It
+		// must never change the readiness of a replacement with this ID.
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+		if g.reverse[digest].link == runner.link {
+			g.pool.ObserveRunner(runner.id, snapshot, online)
+		}
+	})
 }
 
 func (g *Gateway) Monitor(ctx context.Context) {
@@ -48,14 +63,25 @@ func (g *Gateway) Monitor(ctx context.Context) {
 		g.watch(ctx, id, probe)
 	}
 }
-func (g *Gateway) watch(ctx context.Context, id string, probe backend.Probe) {
+
+// Called with g.mu held. Cancellation fences even a late, successful probe.
+func (g *Gateway) watch(parent context.Context, id string, probe backend.Probe) {
+	if g.watchers == nil {
+		g.watchers = map[string]context.CancelFunc{}
+	}
+	ctx, cancel := context.WithCancel(parent)
+	g.watchers[id] = cancel
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
 			if g.pool.Enabled(id) {
 				a, ok := probe(ctx)
-				g.pool.ObserveRunner(id, a, ok)
+				g.mu.RLock()
+				if ctx.Err() == nil {
+					g.pool.ObserveRunner(id, a, ok)
+				}
+				g.mu.RUnlock()
 			}
 			select {
 			case <-ctx.Done():
@@ -129,6 +155,8 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux.HandleFunc("POST /admin/api/channels/{id}/test", g.testChannel)
 	mux.HandleFunc("POST /admin/api/channels/{id}/disable", g.setChannelEnabled)
 	mux.HandleFunc("POST /admin/api/channels/{id}/enable", g.setChannelEnabled)
+	mux.HandleFunc("PUT /admin/api/workers/{id}/registration", g.changeRegistration)
+	mux.HandleFunc("DELETE /admin/api/workers/{id}/registration", g.changeRegistration)
 	mux.HandleFunc("POST /admin/api/workers/{id}/models/test", g.testModel)
 	mux.HandleFunc("POST /admin/api/workers/{id}/activate", g.operatorAction)
 	mux.HandleFunc("PUT /admin/api/workers/{id}/drain", g.operatorAction)

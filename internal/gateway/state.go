@@ -26,6 +26,7 @@ type seatSpec struct {
 }
 
 type binding struct {
+	RunnerRevision uint64 `json:"runner_revision,omitempty"`
 	BackendConfig
 	Secret   string        `json:"secret"`
 	Version  uint64        `json:"version,omitempty"`
@@ -49,6 +50,7 @@ type issuedKey struct {
 }
 
 type overlay struct {
+	RegistrationSeq uint64                      `json:",omitempty"`
 	Scheduling      map[string]scheduler.Policy `json:",omitempty"`
 	Seats           []seatSpec
 	Backends        []binding
@@ -71,7 +73,7 @@ type control struct {
 }
 
 func (s overlay) clone() overlay {
-	return overlay{Scheduling: maps.Clone(s.Scheduling), Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
+	return overlay{RegistrationSeq: s.RegistrationSeq, Scheduling: maps.Clone(s.Scheduling), Projects: maps.Clone(s.Projects), Seats: slices.Clone(s.Seats), Backends: slices.Clone(s.Backends), Keys: slices.Clone(s.Keys),
 		Activated: maps.Clone(s.Activated), Draining: maps.Clone(s.Draining), PausedProviders: maps.Clone(s.PausedProviders)}
 }
 
@@ -115,7 +117,15 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 			g.keys[k.Digest] = newAccessKey(k.keyInfo)
 		}
 	}
-	for _, b := range s.Backends {
+	for i, b := range s.Backends {
+		if b.subscription() {
+			// Existing managed bindings predate editable registrations.
+			if b.RunnerRevision == 0 {
+				b.RunnerRevision = 1
+				s.Backends[i] = b
+			}
+			s.RegistrationSeq = max(s.RegistrationSeq, b.RunnerRevision)
+		}
 		digest := auth.Key(b.Secret)
 		if !owners[b.Seat] || g.used[digest] {
 			return errors.New("stored backend conflicts with deployment inventory")
