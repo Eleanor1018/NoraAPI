@@ -25,6 +25,11 @@ func (p *Pool) ChangeRunner(id string, next *Worker) {
 	p.removeRoutes(w)
 	p.revision++
 	if next == nil {
+		for _, t := range p.queue {
+			if w.published <= t.cutoff && t.seat == w.Seat && slices.Contains(w.models(), t.model) {
+				t.retired = append(t.retired, id)
+			}
+		}
 		delete(p.workers, id)
 	} else {
 		w.Model, w.Models = next.Model, slices.Clone(next.Models)

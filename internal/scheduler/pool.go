@@ -82,6 +82,7 @@ type Routing struct {
 
 type ticket struct {
 	thread
+	retired         []string // Only populated on retirement while queued.
 	round           uint64
 	project         string
 	sticky          thread
@@ -141,12 +142,6 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 		} else {
 			w.Kind = Runner
 			w.RunnerRevision = spec.RunnerRevision
-			if w.RunnerRevision != 0 {
-				// A new managed ID may also be a retired registration being
-				// re-created. Its identity must not inherit an old reservation.
-				w.registered = p.revision + 1
-				w.replaced = true
-			}
 			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {
 				w.Provider = "codex"
@@ -356,6 +351,12 @@ func (p *Pool) release(t *ticket) {
 	delete(p.active, t.thread)
 }
 
+// A new replica can help an existing route. An operator changing or
+// reusing an old ID must never transfer its queued work to new credentials.
+func (t *ticket) rebound(w *Worker) bool {
+	return (w.replaced && w.registered > t.cutoff) || slices.Contains(t.retired, w.ID)
+}
+
 // try returns false only when waiting for capacity can help.
 func (p *Pool) try(t *ticket, queued bool) bool {
 	workers := p.routes[t.route]
@@ -369,7 +370,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		for _, w := range workers {
 			if w.published <= t.cutoff {
 				retained = true
-			} else if w.replaced && w.registered > t.cutoff {
+			} else if t.rebound(w) {
 				t.candidates--
 			}
 		}
@@ -403,7 +404,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	reconnecting, blocked := false, false
 	now := time.Now()
 	for _, w := range workers {
-		if changed && w.replaced && w.registered > t.cutoff {
+		if changed && t.rebound(w) {
 			continue
 		}
 		preferred := w == prior.worker && w.registered == prior.registration
