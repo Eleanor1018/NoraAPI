@@ -125,12 +125,10 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 	if err == nil {
 		err = emitErr
 	}
-	if err != nil {
+	noOutput := errors.Is(err, ErrNoOutput)
+	if err != nil && !noOutput {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
-		}
-		if errors.Is(err, ErrNoOutput) {
-			w.Header().Set("X-Should-Retry", "false")
 		}
 		writeError(w, classifyError(err))
 		return
@@ -151,6 +149,9 @@ func (h *handler) serveJSON(w http.ResponseWriter, r *http.Request, session stri
 		Status:    "completed",
 		Model:     turnReq.Model,
 		Output:    output,
+	}
+	if noOutput {
+		resp.noOutput()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -585,13 +586,6 @@ func serverError() httpError {
 // It never forwards raw error strings to clients.
 func classifyError(err error) httpError {
 	switch {
-	case errors.Is(err, ErrNoOutput):
-		return httpError{
-			status:  http.StatusBadGateway,
-			errType: "server_error",
-			code:    "no_output",
-			message: "generation ended without text or a tool call",
-		}
 	case errors.Is(err, turn.ErrInvalid):
 		return httpError{
 			status:  http.StatusBadRequest,

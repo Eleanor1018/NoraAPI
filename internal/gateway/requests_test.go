@@ -115,12 +115,12 @@ func testRunnerLog(t *testing.T, source usageRunner) {
 		}
 		return
 	}
-	if !strings.Contains(data, "response.failed") || strings.Contains(data, "response.completed") || rec.Transport != "complete" ||
-		rec.Outcome != telemetry.Failed || rec.Reason != "empty_output" || rec.EmptyCause != "empty_message" {
+	if !strings.Contains(data, "response.incomplete") || strings.Contains(data, "response.completed") || rec.Transport != "complete" ||
+		rec.Outcome != telemetry.Incomplete || rec.Reason != "empty_output" || rec.EmptyCause != "empty_message" {
 		t.Fatalf("empty terminal misclassified: %+v", rec)
 	}
 	m := readMetrics(t, h, "")
-	if m.Summary.Completed != 0 || m.Summary.Failed != 1 || m.First.Samples != 0 || m.Summary.TPSSamples != 0 ||
+	if m.Summary.Completed != 0 || m.Summary.Incomplete != 1 || m.First.Samples != 0 || m.Summary.TPSSamples != 0 ||
 		len(m.Reasons) != 1 || m.Reasons[0].Reason != "empty_output" {
 		t.Fatal("empty response distorted failure, first-content or output rate metrics")
 	}

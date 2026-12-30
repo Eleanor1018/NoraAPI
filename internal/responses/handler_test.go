@@ -1035,7 +1035,7 @@ func TestWriteErrorCancelsExecuteContext(t *testing.T) {
 	}
 }
 
-func TestNoOutputHasOneFailedTerminal(t *testing.T) {
+func TestNoOutputHasOneIncompleteTerminal(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		stream, heartbeat bool
@@ -1057,12 +1057,12 @@ func TestNoOutputHasOneFailedTerminal(t *testing.T) {
 			})
 			rec := postJSON(t, h, fmt.Sprintf(`{"model":"m","input":"hi","stream":%t}`, tc.stream), nil)
 			body := rec.Body.String()
-			if calls != 1 || strings.Contains(body, "private") || strings.Count(body, `"code":"no_output"`) != 1 {
+			if calls != 1 || strings.Contains(body, "private") || strings.Count(body, `"reason":"no_output"`) != 1 {
 				t.Fatalf("calls=%d body=%q", calls, body)
 			}
 			if !tc.stream {
-				if rec.Code != http.StatusBadGateway || rec.Header().Get("X-Should-Retry") != "false" {
-					t.Fatal("missing explicit failure or retry hint")
+				if rec.Code != http.StatusOK || !strings.Contains(body, `"status":"incomplete"`) {
+					t.Fatal("missing incomplete response")
 				}
 				return
 			}
@@ -1070,10 +1070,10 @@ func TestNoOutputHasOneFailedTerminal(t *testing.T) {
 				t.Fatalf("unexpected status %d", rec.Code)
 			}
 			frames := parseSSE(t, strings.ReplaceAll(body, ": keepalive\n\n", ""))
-			assertSequenceAndTypes(t, frames, []string{"response.created", "response.in_progress", "response.failed"})
+			assertSequenceAndTypes(t, frames, []string{"response.created", "response.in_progress", "response.incomplete"})
 			first := frames[0].Data["response"].(map[string]any)
 			last := frames[2].Data["response"].(map[string]any)
-			if first["id"] != last["id"] || last["status"] != "failed" || len(last["output"].([]any)) != 0 {
+			if first["id"] != last["id"] || last["status"] != "incomplete" || len(last["output"].([]any)) != 0 {
 				t.Fatal("inconsistent failure", last)
 			}
 		})

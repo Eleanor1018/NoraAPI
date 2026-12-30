@@ -19,6 +19,7 @@ import (
 
 	"github.com/Eleanor1018/NoraAPI/internal/gateway"
 	"github.com/Eleanor1018/NoraAPI/internal/responses"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
@@ -32,11 +33,20 @@ func TestOfflineCLI(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("requires macOS sandbox-exec")
 	}
-	t.Run("default", func(t *testing.T) { offlineCLI(t, false) })
-	t.Run("websocket", func(t *testing.T) { offlineCLI(t, true) })
+	for _, tc := range []struct {
+		name                 string
+		requireSocket, empty bool
+	}{
+		{"default", false, false},
+		{"websocket", true, false},
+		{"empty_http", false, true},
+		{"empty_websocket", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { offlineCLI(t, tc.requireSocket, tc.empty) })
+	}
 }
 
-func offlineCLI(t *testing.T, requireSocket bool) {
+func offlineCLI(t *testing.T, requireSocket, empty bool) {
 	t.Helper()
 	path, err := exec.LookPath("codex")
 	if err != nil {
@@ -139,6 +149,13 @@ func offlineCLI(t *testing.T, requireSocket bool) {
 		}
 		keys <- envelope.Key
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		if empty && n.Load() == 1 {
+			// Validate the real local tool result before injecting a paired
+			// but empty final message on the simulated upstream wire.
+			fake.ServeHTTP(httptest.NewRecorder(), r)
+			writeLunaSSE(w, finalMessageEvents("empty"))
+			return
+		}
 		fake.ServeHTTP(w, r)
 	}))
 	defer upstream.Close()
@@ -200,6 +217,29 @@ func offlineCLI(t *testing.T, requireSocket bool) {
 		t.Fatal(err)
 	}
 	out, err := cmd.CombinedOutput()
+	if empty {
+		if ctx.Err() != nil || err == nil || n.Load() != 2 || bytes.Count(out, []byte(`"type":"turn.failed"`)) != 1 ||
+			bytes.Contains(out, []byte(`"type":"turn.completed"`)) || bytes.Contains(out, []byte("empty_message")) {
+			t.Fatalf("expected failed client turn without replay, err=%v calls=%d", err, n.Load())
+		}
+		if k := <-keys; k == "" || k != <-keys {
+			t.Fatal("tool result did not reach the original upstream context")
+		}
+		r := httptest.NewRequest(http.MethodGet, "/admin/api/requests", nil)
+		r.Header.Set("Authorization", "Bearer "+os.Getenv("ADMIN"))
+		log := httptest.NewRecorder()
+		g.Handler(nil).ServeHTTP(log, r)
+		var page telemetry.Page
+		if log.Code != 200 || json.Unmarshal(log.Body.Bytes(), &page) != nil || len(page.Items) != 2 || page.Summary.Incomplete != 1 || page.Summary.Completed != 1 {
+			t.Fatalf("expected one completed tool request and one failed reply, status=%d records=%d", log.Code, len(page.Items))
+		}
+		for _, rec := range page.Items {
+			if rec.Outcome == telemetry.Incomplete && (rec.Reason != "empty_output" || rec.EmptyCause != "empty_message" || rec.FirstMS != nil || rec.Usage.Total == nil || *rec.Usage.Total != 62) {
+				t.Fatalf("failed response lost empty message evidence or usage: %+v", rec)
+			}
+		}
+		return
+	}
 	if err != nil || n.Load() != 2 || !strings.Contains(string(out), "NORA_E2E_OK") {
 		t.Fatalf("client: %v, upstream calls %d, output %.2400s", err, n.Load(), out)
 	}

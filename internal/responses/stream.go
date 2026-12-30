@@ -25,6 +25,13 @@ type responseObject struct {
 	Output            []any          `json:"output"`
 }
 
+// Codex retries a generic failed stream even after a local tool ran.
+// An incomplete terminal preserves that distinction and ends the turn.
+func (r *responseObject) noOutput() {
+	r.Status = "incomplete"
+	r.IncompleteDetails = map[string]string{"reason": "no_output"}
+}
+
 type responseError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -202,13 +209,9 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 			err = ctxErr
 		}
 	}
-	if err != nil {
+	noOutput := errors.Is(err, ErrNoOutput)
+	if err != nil && !noOutput {
 		he := classifyError(err)
-		// Even a short turn without a heartbeat needs a terminal event.
-		// A pre-stream 5xx can trigger a client retry after a tool result.
-		if errors.Is(err, ErrNoOutput) && s.ensureStarted() != nil {
-			return
-		}
 		if !s.started {
 			writeError(w, he)
 			return
@@ -217,7 +220,7 @@ func (h *handler) serveSSE(w http.ResponseWriter, r *http.Request, session strin
 		return
 	}
 
-	_ = s.complete()
+	_ = s.finish(noOutput)
 }
 
 type sseStream struct {
@@ -437,17 +440,22 @@ func (s *sseStream) emitCall(call turn.Call) error {
 	return nil
 }
 
-func (s *sseStream) complete() error {
+func (s *sseStream) finish(noOutput bool) error {
 	if err := s.ensureStarted(); err != nil {
 		return err
 	}
 	if err := s.closeMessage(); err != nil {
 		return err
 	}
-	return s.send("response.completed", responseLifecycleEvent{
-		Type:           "response.completed",
+	resp := s.baseResponse("completed", s.output, nil)
+	if noOutput {
+		resp.noOutput()
+	}
+	kind := "response." + resp.Status
+	return s.send(kind, responseLifecycleEvent{
+		Type:           kind,
 		SequenceNumber: s.seq,
-		Response:       s.baseResponse("completed", s.output, nil),
+		Response:       resp,
 	})
 }
 

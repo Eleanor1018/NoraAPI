@@ -121,8 +121,8 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 	const messages = `"messages":[{"role":"user","content":"hi"}],"model":"m","max_tokens":128`
 	const contents = `{"contents":[{"parts":[{"text":"hi"}]}]}`
 	for _, tc := range []struct{ protocol, format, path, body, marker string }{
-		{Responses, "json", "/v1/responses", `{"model":"m","input":"hi"}`, `"code":"no_output"`},
-		{Responses, "sse", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "event: response.failed"},
+		{Responses, "json", "/v1/responses", `{"model":"m","input":"hi"}`, `"reason":"no_output"`},
+		{Responses, "sse", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "event: response.incomplete"},
 		{Anthropic, "json", "/v1/messages", "{" + messages + "}", ""},
 		{Anthropic, "sse", "/v1/messages", `{"stream":true,` + messages + "}", "event: error"},
 		{Gemini, "json", "/v1beta/models/m:generateContent", contents, ""},
@@ -142,11 +142,7 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 			}
 			// Native bridges reject empty completions even after a successful Runner end frame.
 			if tc.protocol == Responses {
-				status := http.StatusBadGateway
-				if tc.format == "sse" {
-					status = http.StatusOK
-				}
-				if err != responses.ErrNoOutput || rec.Outcome == telemetry.Completed || w.Code != status {
+				if err != responses.ErrNoOutput || rec.Outcome == telemetry.Completed || w.Code != http.StatusOK {
 					t.Fatalf("err %v, outcome %q, status %d", err, rec.Outcome, w.Code)
 				}
 			} else if err != turn.ErrUnavailable || rec.Outcome == telemetry.Completed {
