@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,5 +156,26 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 				t.Fatalf("unexpected public response %q", out)
 			}
 		})
+	}
+}
+
+// Cancellation can win the race with delivery of a clean but empty terminal.
+// Neither the user nor the operator should see a new generated outcome.
+func TestRunnerCancellationWinsOverEmptyTerminal(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := worker.Client{Identity: worker.Identity{Provider: "codex", Model: "m"}, URL: "http://runner"}
+	client.Transport = runnerTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		cancel()
+		body := io.NopCloser(strings.NewReader(`{"end":"ok","empty_cause":"empty_message"}`))
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+	rec := telemetry.Record{StartedAt: time.Now(), Protocol: Responses}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	err := Runner(client).Execute(w, r, []byte(`{"model":"m","input":"hi","stream":true}`), &rec)
+	if err != context.Canceled || rec.Reason != "" || rec.EmptyCause != "" || rec.Outcome == telemetry.Completed || w.Body.Len() != 0 {
+		t.Fatalf("unexpected outcome after cancellation, err=%v record=%+v", err, rec)
 	}
 }
