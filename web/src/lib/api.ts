@@ -20,6 +20,12 @@ export interface WorkerScheduling {
   reserve_percent: number
 }
 
+export interface ModelCheck {
+  status: 'passed' | 'denied' | 'failed'
+  checked_at: string
+  blocked: boolean
+}
+
 export interface WorkerStatus {
   scheduling: WorkerScheduling
   id: string
@@ -34,6 +40,7 @@ export interface WorkerStatus {
   healthy: boolean
   online: boolean
   account?: RunnerAccount
+  model_checks?: Map<string, ModelCheck>
   draining: boolean
   busy: boolean
   active: number
@@ -217,6 +224,26 @@ function parseScheduling(raw: unknown, subscription: boolean): WorkerScheduling 
   }
 }
 
+function parseModelCheck(raw: unknown): ModelCheck | undefined {
+  if (!isRecord(raw)) return
+  const { status, checked_at, blocked } = raw
+  if (status !== 'passed' && status !== 'denied' && status !== 'failed') return
+  if (typeof checked_at !== 'string' || !Number.isFinite(Date.parse(checked_at))) return
+  if (typeof blocked !== 'boolean') return
+  return { status, checked_at, blocked }
+}
+
+// An empty set advertises support. Older gateways omit the field entirely.
+function parseModelChecks(raw: unknown, models: string[]) {
+  if (!isRecord(raw)) return
+  const checks = new Map<string, ModelCheck>()
+  for (const model of models) {
+    const check = parseModelCheck(raw[model])
+    if (check) checks.set(model, check)
+  }
+  return checks
+}
+
 function parseWorker(raw: unknown): WorkerStatus | null {
   if (!isRecord(raw)) return null
   const id = toStringOrEmpty(raw.id).trim()
@@ -248,6 +275,7 @@ function parseWorker(raw: unknown): WorkerStatus | null {
   const model = toStringOrEmpty(raw.model)
   const models = Array.isArray(raw.models) ? raw.models.filter((m): m is string => typeof m === 'string' && !!m) : []
 
+  if (!models.length && model) models.push(model)
   return {
     id,
     kind,
@@ -256,12 +284,13 @@ function parseWorker(raw: unknown): WorkerStatus | null {
     provider,
     auth_mode: subscription ? 'subscription' : 'api_key',
     model,
-    models: models.length ? models : [model],
+    models,
     seat: toStringOrEmpty(raw.seat),
     healthy: Boolean(raw.healthy),
     online: Boolean(raw.online ?? raw.healthy),
     scheduling: parseScheduling(raw.scheduling, subscription),
     account: subscription ? parseAccount(raw.account, models) : undefined,
+    model_checks: subscription ? parseModelChecks(raw.model_checks, models) : undefined,
     draining: Boolean(raw.draining),
     busy,
     active,
@@ -552,6 +581,16 @@ function discardBody(response: Response) {
 
 export function fetchAdminJson(token: string, url: string, signal?: AbortSignal): Promise<unknown> {
   return adminRequest(token, url, { method: 'GET', signal }, (response) => response.json())
+}
+
+export function testWorkerModel(token: string, id: string, model: string, signal: AbortSignal) {
+  const url = `/admin/api/workers/${encodeURIComponent(id)}/models/test`
+  const body = { model, confirm_usage: true }
+  return adminRequest(token, url, { method: 'POST', body, signal, timeoutMs: 45_000 }, async response => {
+    const check = parseModelCheck(await response.json())
+    if (!check || response.status !== 200) throw new ApiError('未能确认试调结果', { kind: 'parse' })
+    return check
+  })
 }
 
 export function setWorkerScheduling(
