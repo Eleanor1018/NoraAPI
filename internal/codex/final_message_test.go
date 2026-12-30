@@ -26,6 +26,8 @@ func TestFinalOnlyRequiresOneProvenAnswer(t *testing.T) {
 		{"late delta", fpair + fdelta, "he", ""},
 		{"no answer", "", "", "no_message"},
 		{"empty", strings.Replace(fpair, "hello", "", 1), "", "empty_message"},
+		{"missing text", strings.Replace(fpair, `,"text":"hello"`, "", 1), "", "ambiguous"},
+		{"null text", strings.Replace(fpair, `"text":"hello"`, `"text":null`, 1), "", "ambiguous"},
 		{"missing phase", strings.ReplaceAll(fpair, `"phase":"final_answer",`, ""), "", "ambiguous"},
 		{"mismatched copy", strings.Replace(fstart, `"text":""`, `"text":"wrong"`, 1) + fend, "", "ambiguous"},
 		{"commentary", strings.ReplaceAll(fpair, "final_answer", "commentary"), "", "ambiguous"},

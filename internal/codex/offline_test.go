@@ -185,28 +185,32 @@ func offlineCLI(t *testing.T, requireSocket, empty bool) {
 		t.Fatal(err)
 	}
 	g.Monitor(ctx)
-	edge := httptest.NewServer(g.Handler(nil))
-	defer edge.Close()
-	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
-		"--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
-		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false"}
-	if requireSocket {
-		// Give this client an upgrade-only listener. A silent HTTP fallback
-		// must not pass the two-process tool and cache continuity checks.
-		h := g.Handler(nil)
-		ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/v1/responses" && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+	var posts atomic.Int32
+	h := g.Handler(nil)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/responses" {
+			if requireSocket && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 				t.Error("WebSocket client fell back to HTTP")
 				w.WriteHeader(http.StatusUpgradeRequired)
 				return
 			}
-			h.ServeHTTP(w, r)
-		}))
-		defer ws.Close()
+			if r.Method == http.MethodPost {
+				posts.Add(1)
+			}
+		}
+		h.ServeHTTP(w, r)
+	}))
+	defer edge.Close()
+	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
+		"--ignore-user-config", "--ignore-rules", "--disable", "plugins", "--disable", "apps", "--disable", "hooks", "-m", "gpt-5.4",
+		"-c", `cli_auth_credentials_store="file"`, "-c", "check_for_update_on_startup=false"}
+	if requireSocket || empty {
+		// The default client can negotiate either transport. Pin each
+		// empty-result case so an implicit fallback cannot mask a replay.
 		args = append(args, "-c", `model_provider="loopback"`, "-c", `model_providers.loopback.name="Loopback"`,
 			"-c", `model_providers.loopback.env_key="CODEX_API_KEY"`,
-			"-c", `model_providers.loopback.wire_api="responses"`, "-c", `model_providers.loopback.supports_websockets=true`,
-			"-c", `model_providers.loopback.base_url="`+ws.URL+`/v1"`)
+			"-c", `model_providers.loopback.wire_api="responses"`, "-c", fmt.Sprintf("model_providers.loopback.supports_websockets=%t", requireSocket),
+			"-c", `model_providers.loopback.base_url="`+edge.URL+`/v1"`)
 	} else {
 		args = append(args, "-c", `openai_base_url="`+edge.URL+`/v1"`)
 	}
@@ -222,13 +226,16 @@ func offlineCLI(t *testing.T, requireSocket, empty bool) {
 			bytes.Contains(out, []byte(`"type":"turn.completed"`)) || bytes.Contains(out, []byte("empty_message")) {
 			t.Fatalf("expected failed client turn without replay, err=%v calls=%d", err, n.Load())
 		}
+		if !requireSocket && posts.Load() != 2 {
+			t.Fatalf("expected a tool and a reply over HTTP, got %d requests", posts.Load())
+		}
 		if k := <-keys; k == "" || k != <-keys {
 			t.Fatal("tool result did not reach the original upstream context")
 		}
 		r := httptest.NewRequest(http.MethodGet, "/admin/api/requests", nil)
 		r.Header.Set("Authorization", "Bearer "+os.Getenv("ADMIN"))
 		log := httptest.NewRecorder()
-		g.Handler(nil).ServeHTTP(log, r)
+		h.ServeHTTP(log, r)
 		var page telemetry.Page
 		if log.Code != 200 || json.Unmarshal(log.Body.Bytes(), &page) != nil || len(page.Items) != 2 || page.Summary.Incomplete != 1 || page.Summary.Completed != 1 {
 			t.Fatalf("expected one completed tool request and one failed reply, status=%d records=%d", log.Code, len(page.Items))
@@ -244,13 +251,16 @@ func offlineCLI(t *testing.T, requireSocket, empty bool) {
 		t.Fatalf("client: %v, upstream calls %d, output %.2400s", err, n.Load(), out)
 	}
 
+	// Replay controls use HTTP even when the CLI listener requires WebSocket.
+	control := httptest.NewServer(h)
+	defer control.Close()
 	for _, tc := range []struct{ thread, input, want string }{
 		{"one", `"Remember EGRET"`, "EGRET"},
 		{"two", `"What name?"`, "UNKNOWN"},
 		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"EGRET"},{"role":"user","content":"What name?"}]`, "EGRET"},
 		{"one", `[{"role":"user","content":"Remember EGRET"},{"role":"assistant","content":"OK"},{"role":"user","content":"What name?"}]`, "EGRET"},
 	} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, edge.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.4","input":`+tc.input+`}`))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, control.URL+"/v1/responses", strings.NewReader(`{"model":"gpt-5.4","input":`+tc.input+`}`))
 		if err != nil {
 			t.Fatal(err)
 		}

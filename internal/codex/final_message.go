@@ -31,15 +31,18 @@ func (f *finalMessage) observe(e itemEvent, completed bool) {
 			f.unsafe = true
 			return
 		}
-		f.id, f.text = m.ID, m.Text
+		f.id = m.ID
+		if m.Text != nil {
+			f.text = *m.Text
+		}
 		return
 	}
-	if f.id != m.ID || (m.Status != "" && m.Status != "completed") ||
-		(f.text != "" && f.text != m.Text) {
+	if f.id != m.ID || m.Text == nil || (m.Status != "" && m.Status != "completed") ||
+		(f.text != "" && f.text != *m.Text) {
 		f.unsafe = true
 		return
 	}
-	f.complete, f.text = true, m.Text
+	f.complete, f.text = true, *m.Text
 }
 
 // Only the matching successful turn/completed can release a final-only
