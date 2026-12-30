@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/responses"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
@@ -91,8 +92,8 @@ func TestRunnerEmptyOutput(t *testing.T) {
 		wantErr                        error
 		content                        bool
 	}{
-		{"legacy", "", `{"end":"ok"}`, "empty_output", nil, false},
-		{"invalid cause", "codex", `{"end":"ok","empty_cause":"private"}`, "empty_output", nil, false},
+		{"legacy", "", `{"end":"ok"}`, "empty_output", responses.ErrNoOutput, false},
+		{"invalid cause", "codex", `{"end":"ok","empty_cause":"private"}`, "empty_output", responses.ErrNoOutput, false},
 		{"tool only", "codex", tool + ok, "", nil, true},
 		{"failed", "codex", `{"end":"unavailable","empty_cause":"no_message"}`, "", turn.ErrUnavailable, false},
 		{"other provider", "claude", ok, "", nil, false},
@@ -120,8 +121,8 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 	const messages = `"messages":[{"role":"user","content":"hi"}],"model":"m","max_tokens":128`
 	const contents = `{"contents":[{"parts":[{"text":"hi"}]}]}`
 	for _, tc := range []struct{ protocol, format, path, body, marker string }{
-		{Responses, "json", "/v1/responses", `{"model":"m","input":"hi"}`, `"output":[]`},
-		{Responses, "sse", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "event: response.completed"},
+		{Responses, "json", "/v1/responses", `{"model":"m","input":"hi"}`, `"code":"no_output"`},
+		{Responses, "sse", "/v1/responses", `{"model":"m","input":"hi","stream":true}`, "event: response.failed"},
 		{Anthropic, "json", "/v1/messages", "{" + messages + "}", ""},
 		{Anthropic, "sse", "/v1/messages", `{"stream":true,` + messages + "}", "event: error"},
 		{Gemini, "json", "/v1beta/models/m:generateContent", contents, ""},
@@ -141,7 +142,11 @@ func TestRunnerEmptyOutputProtocols(t *testing.T) {
 			}
 			// Native bridges reject empty completions even after a successful Runner end frame.
 			if tc.protocol == Responses {
-				if err != nil || rec.Outcome != telemetry.Completed || w.Code != http.StatusOK {
+				status := http.StatusBadGateway
+				if tc.format == "sse" {
+					status = http.StatusOK
+				}
+				if err != responses.ErrNoOutput || rec.Outcome == telemetry.Completed || w.Code != status {
 					t.Fatalf("err %v, outcome %q, status %d", err, rec.Outcome, w.Code)
 				}
 			} else if err != turn.ErrUnavailable || rec.Outcome == telemetry.Completed {

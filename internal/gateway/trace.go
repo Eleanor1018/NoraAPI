@@ -109,6 +109,9 @@ func (w *responseWriter) failure(err error) (transport, outcome, reason string) 
 		return "cancelled", telemetry.Cancelled, "client_disconnected"
 	case w.record.Backend == "":
 		return "rejected", telemetry.Rejected, w.record.Reason
+	case w.record.Reason == "empty_output":
+		// The Runner sent a clean terminal frame, but no usable output.
+		return "complete", telemetry.Failed, "empty_output"
 	case errors.Is(err, turn.ErrUpstreamInvalid):
 		return "error", telemetry.Failed, "upstream_invalid_request"
 	case errors.Is(err, turn.ErrInvalid):
