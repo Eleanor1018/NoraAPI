@@ -89,6 +89,10 @@ var (
 	ErrModel       = errors.New("model not available")
 )
 
+// ErrModelDenied is definitive evidence about one Runner model. It never
+// implies a login failure, shared quota exhaustion or a malformed client request.
+var ErrModelDenied = fmt.Errorf("model denied by provider: %w", ErrUnavailable)
+
 // ErrQuota pauses all replicas for a seat until explicit operator recovery.
 var ErrQuota = errors.New("seat quota exhausted")
 

@@ -54,6 +54,8 @@ func terminal(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
+	case errors.Is(err, turn.ErrModelDenied):
+		return "model_denied"
 	case errors.Is(err, turn.ErrQuota):
 		return "quota"
 	case errors.Is(err, turn.ErrInvalid):
@@ -281,6 +283,8 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 		var result error
 		switch f.End {
 		case "ok":
+		case "model_denied":
+			result = turn.ErrModelDenied
 		case "quota":
 			result = turn.ErrQuota
 		case "invalid":

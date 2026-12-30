@@ -252,7 +252,10 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			Arguments                                        json.RawMessage
 			Turn                                             struct {
 				ID, Status string
-				Error      *struct{ CodexErrorInfo json.RawMessage }
+				Error      *struct {
+					CodexErrorInfo json.RawMessage
+					Message        string
+				}
 			}
 		}
 		if m.Method != "item/tool/call" && m.ID != nil {
@@ -363,6 +366,20 @@ func (s *rpc) stream(thread, turnID string, c *catalog, emit turn.Emit) error {
 			}
 			if unauthorized(p.Turn.Error.CodexErrorInfo) {
 				return errLogin
+			}
+			// Only a matching failed turn may change future admission. Do
+			// not infer model access from an HTTP status, a retry notice,
+			// the model list or arbitrary text in a provider error.
+			if p.Turn.Status == "failed" && turnID != "" && c != nil && c.model != "" {
+				e := p.Turn.Error
+				switch string(e.CodexErrorInfo) {
+				case `"modelNotFound"`:
+					return turn.ErrModelDenied
+				case `"badRequest"`:
+					if e.Message == "The '"+c.model+"' model is not supported when using Codex with a ChatGPT account." {
+						return turn.ErrModelDenied
+					}
+				}
 			}
 			switch string(p.Turn.Error.CodexErrorInfo) {
 			case `"usageLimitExceeded"`, `"organizationSpendLimitExceeded"`, `"projectSpendLimitExceeded"`:

@@ -492,3 +492,13 @@ func TestBoundedSubscriptionHeartbeat(t *testing.T) {
 		t.Fatal("oversized grant")
 	}
 }
+
+func TestModelDenialIsDistinctFromQuota(t *testing.T) {
+	id := Identity{ID: "pod", Seat: "seat", Model: "sol"}
+	server := httptest.NewServer(Handler(id, "key", runFunc(func(context.Context, turn.Request, turn.Emit) error { return turn.ErrModelDenied })))
+	defer server.Close()
+	c := Client{Identity: id, URL: server.URL, Secret: "key"}
+	if err := c.Run(t.Context(), turn.Request{Model: "sol"}, nil); err != turn.ErrModelDenied {
+		t.Fatal(err)
+	}
+}
