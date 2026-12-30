@@ -1,17 +1,22 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/scheduler"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/tunnel"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
@@ -185,4 +190,104 @@ func TestReverseFleetDrainAndRevocation(t *testing.T) {
 		}
 	}
 	t.Fatal("missing drain attribution on reassignment")
+}
+
+// Cut a real SSE stream after a visible delta. Only a subsequent client turn
+// may use the other replica. A client disconnect must leave its tunnel alive.
+func TestReverseFleetInterruption(t *testing.T) {
+	for _, fault := range []string{"runner", "client"} {
+		t.Run(fault, func(t *testing.T) {
+			var calls atomic.Int32
+			stopped := make(chan struct{}, 2)
+			f := newFleet(t, func(id string) fleetRunner {
+				return func(ctx context.Context, r turn.Request, emit turn.Emit) error {
+					calls.Add(1)
+					if err := emit(turn.Event{Delta: id}); err != nil {
+						return err
+					}
+					if r.Instructions == "hold" {
+						<-ctx.Done()
+						stopped <- struct{}{}
+						return ctx.Err()
+					}
+					return nil
+				}
+			})
+			req, err := http.NewRequestWithContext(f.ctx, "POST", f.server.URL+"/v1/responses",
+				strings.NewReader(`{"model":"gpt-5.4","stream":true,"input":"private-input","instructions":"hold"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+os.Getenv("LAPTOP"))
+			req.Header.Set("Thread-Id", fleetThread)
+			res, err := f.server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			lines := bufio.NewScanner(res.Body)
+			var id string
+			for lines.Scan() {
+				line, ok := strings.CutPrefix(lines.Text(), "data: ")
+				var event struct{ Type, Delta string }
+				if ok && json.Unmarshal([]byte(line), &event) == nil && event.Type == "response.output_text.delta" {
+					id = event.Delta
+					break
+				}
+			}
+			if f.stop[id] == nil {
+				t.Fatal("no visible delta before interruption")
+			}
+			if fault == "runner" {
+				f.stop[id]()
+				var failed bool
+				for lines.Scan() {
+					if strings.Contains(lines.Text(), "response.completed") {
+						t.Fatal("lost runner reported success")
+					}
+					failed = failed || strings.Contains(lines.Text(), "response.failed")
+				}
+				if !failed || lines.Err() != nil {
+					t.Fatal("missing terminal failure")
+				}
+			} else {
+				res.Body.Close()
+			}
+			select {
+			case <-stopped:
+			case <-f.ctx.Done():
+				t.Fatal("runner never released interrupted command")
+			}
+			f.wait(t, func(s scheduler.Status) bool {
+				for _, w := range s.Workers {
+					if w.ID == id {
+						return w.Online == (fault == "client") && s.Seats[0].Active == 0
+					}
+				}
+				return false
+			})
+			out := <-f.start(f.ctx, "LAPTOP", fleetThread, "next")
+			if out.Code != 200 || !strings.Contains(out.Body.String(), "response.completed") || calls.Load() != 2 {
+				t.Fatalf("follow-up failed or replayed, invocations=%d", calls.Load())
+			}
+			f.checkIdle(t)
+			h := f.server.Config.Handler
+			f.wait(t, func(s scheduler.Status) bool { return requestLog(t, h, "").Total >= 2 })
+			p := requestLog(t, h, "", fleetThread, "private-input")
+			if p.Total != 2 || p.Summary.Completed != 1 {
+				t.Fatal("expected one success for two turns")
+			}
+			for _, r := range p.Items {
+				if r.Outcome != telemetry.Completed {
+					continue
+				}
+				if fault == "runner" && (r.Backend == id || r.AffinityMiss != "offline" || p.Summary.Failed != 1) {
+					t.Fatal("follow-up did not move off the disconnected runner")
+				}
+				if fault == "client" && (r.Backend != id || !r.Affinity || p.Summary.Cancelled != 1) {
+					t.Fatal("client cancellation damaged a healthy binding")
+				}
+			}
+		})
+	}
 }
