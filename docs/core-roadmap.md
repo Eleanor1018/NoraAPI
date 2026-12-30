@@ -19,19 +19,21 @@
 | 第三阶段 | 项目共享额度、角色审计与告警、Runner 部署自动化 |
 | 第四阶段 | 跨网关租约、故障切换、独立的集群扩缩容控制器 |
 
-已完成[空回复协议回归](codex-tool-reliability.md)和[双项目调度回环](fleet-acceptance.md)。仍需追踪[真实工具任务中两次空回复](luna-first-event.md#真实客户端对照)。另一次 Sol 检查中，测试 Runner 上的 Free 登录被上游明确拒绝，本机另一个登录直连成功。两项结果均不能推导出所有账号的模型权限。
+第一阶段的网关、Runner 与管理台已部署至测试环境，运行 [29b4db4d](https://github.com/Eleanor1018/NoraAPI/tree/29b4db4d)。[空回复回归与公网复测](codex-tool-reliability.md)中 10 次本机命令及最终答复全部匹配，历史空消息仍需追踪。[双项目验收](fleet-acceptance.md)覆盖了两台主机、两端官方 CLI、公网 WSS、撤权和取消。双 Runner 仅在本地使用模拟上游通过，公网转派仍需第二台独立授权实例。
+
+实测 Luna 通过指定实例的试调用。测试 Runner 的 Free 登录对 Sol 返回明确的 `modelNotFound`，另一登录直连成功。按实例和模型分别判断可用性。不要从单个账号推断全部订阅权益。试调与明确拒绝记录保留至 Gateway 重启，具体操作见[订阅试调](control-plane.md#逐模型试调与实例变更)。
 
 ## 实施顺序
 
-Codex 已通过[单设备实测](#codex-单设备验收)。[Antigravity 本机测试](antigravity.md)已记录。多项目、同名会话、取消和撤权已做离线回归，物理设备和真实账号须分别验收。下表按产品交付顺序排列，架构文档中的 P0 至 P3 是技术阶段。
+Codex 已通过[单设备实测](#codex-单设备验收)。[Antigravity 本机测试](antigravity.md)已记录。分开记录真实客户端、真实订阅与模拟上游的结果。下表按产品交付顺序排列，架构文档中的 P0 至 P3 是技术阶段。
 
 | 顺序 | 范围 | 已有能力 | 下一步及验收条件 |
 | --- | --- | --- | --- |
 | 1 | 账号与订阅 | Codex、Claude、Gemini 和 Antigravity 均有身份检查、异常停派和[多模型订阅](runner-models.md)。Codex Free 已实测登录、文本和本机工具往返 | 完成 [P0.6](#第一项的交付顺序)。分别核实登录、对话、失效、恢复及实际用量归属，确认没有转向按量 API |
 | 2 | 渠道与模型 | [渠道](control-plane.md#渠道与模型)可配置多个公开模型及映射，共享容量、凭据和速率限制。支持试调用、启用、换密、修改和下线 | 在实际部署验证换密、排空和长流。真实上游试调用单独授权 |
-| 3 | 项目与接入 | [项目与密钥](control-plane.md#项目与密钥)支持项目暂停、有效期、公开模型白名单、并发、RPM 和无密钥的接入模板。入队和派发时复核 | 使用两个真实客户端验证不同项目同名会话、续聊和吊销隔离 |
-| 4 | 资源调度 | [调度策略](control-plane.md#实例调度)已支持线程串行、会话亲和、额度保留线、优先级、负载、权重、项目轮转与选路原因 | 用多项目混合负载核对排队 P95、转派率和厂商缓存读取量 |
-| 5 | 客户端覆盖 | Codex Runner 已接入 Codex、Antigravity CLI 和 Claude Code。Claude、Gemini、Antigravity 订阅的[原生文本与 DeepSeek 直连工具往返](native-protocols.md)已通过离线回环 | [Responses WebSocket](responses-websocket.md) 和 [Codex 工具回传](luna-cache.md)已通过离线工具往返，待验收边缘代理、真实缓存、长上下文和多工具。分别实测各厂商客户端默认配置、订阅文本和本机工具边界 |
+| 3 | 项目与接入 | [项目与密钥](control-plane.md#项目与密钥)支持项目暂停、有效期、公开模型白名单、并发、RPM 和无密钥的接入模板。入队和派发时复核 | 双项目同名会话和排队撤权已在公网验证，待双实例复测转派期间的权限隔离 |
+| 4 | 资源调度 | [调度策略](control-plane.md#实例调度)已支持线程串行、会话亲和、额度保留线、优先级、负载、权重、项目轮转与选路原因 | 用独立授权的双实例和多项目混合负载核对公网排队 P95、转派率和厂商缓存读取量 |
+| 5 | 客户端覆盖 | Codex Runner 已接入 Codex、Antigravity CLI 和 Claude Code。Claude、Gemini、Antigravity 订阅的[原生文本与 DeepSeek 直连工具往返](native-protocols.md)已通过离线回环 | [Responses WebSocket](responses-websocket.md) 和 [Codex 工具回传](luna-cache.md)已通过公网边缘代理的单实例验收。后续验证长上下文和多工具。分别实测各厂商客户端默认配置、订阅文本和本机工具边界 |
 | 6 | 运营与扩展 | 单管理员、单活网关，支持 SQLite 或 PostgreSQL。看板与日志共用时间筛选，[历史记录](control-plane.md#使用日志)默认保留最近 4096 条 | 多人开放前补角色、管理操作审计和告警。按需加入长期统计、预算和自动部署。多活前须实现共享租约、额度协调并完成故障演练 |
 
 ### 渠道回归验收
