@@ -16,6 +16,11 @@ import {
   revokeApiKey as revokeApiKeyRequest,
   setWorkerDrain,
   setWorkerScheduling,
+  testWorkerModel as testWorkerModelRequest,
+  type ModelCheck,
+  type RegistrationUpdate,
+  updateRegistration as updateRegistrationRequest,
+  retireRegistration as retireRegistrationRequest,
   type WorkerScheduling,
   saveProject as saveProjectRequest,
   updateKeyPolicy as updateKeyPolicyRequest,
@@ -49,6 +54,9 @@ export interface GatewayConsoleState {
   clearSignInError: () => void
   refresh: () => Promise<void>
   resume: (id: string, provider?: string) => Promise<void>
+  updateRegistration: (id: string, body: RegistrationUpdate) => Promise<string | undefined>
+  retireRegistration: (id: string, revision: number) => Promise<void>
+  testWorkerModel: (workerId: string, model: string, revision?: number) => Promise<ModelCheck>
   updateWorkerScheduling: (workerId: string, policy: WorkerScheduling) => Promise<void>
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
@@ -283,6 +291,24 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const updateRegistration = useCallback(
+    (id: string, body: RegistrationUpdate) =>
+      change((key, signal) => updateRegistrationRequest(key, id, body, signal)),
+    [change],
+  )
+
+  const retireRegistration = useCallback(
+    (id: string, revision: number) =>
+      change((key, signal) => retireRegistrationRequest(key, id, revision, signal)),
+    [change],
+  )
+
+  const testWorkerModel = useCallback(
+    (id: string, model: string, revision?: number) =>
+      change((key, signal) => testWorkerModelRequest(key, id, model, signal, revision)),
+    [change],
+  )
+
   const updateWorkerScheduling = useCallback(
     (id: string, policy: WorkerScheduling) =>
       change((key, signal) => setWorkerScheduling(key, id, policy, signal)),
@@ -386,6 +412,9 @@ export function useGatewayConsole(): GatewayConsoleState {
     refresh,
     updateWorkerDrain,
     updateWorkerScheduling,
+    testWorkerModel,
+    updateRegistration,
+    retireRegistration,
     activateWorker,
     createSeat,
     saveProject,

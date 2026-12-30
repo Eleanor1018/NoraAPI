@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import type { ModelTrial } from '@/components/RunnerModels'
 import { RunnerAccountCard } from '@/components/RunnerAccountCard'
+import { WorkerRegistration, type RegistrationActions } from '@/components/WorkerRegistration'
 import { WorkerSchedulingCard } from '@/components/WorkerSchedulingCard'
 import { WorkerStatusBadges } from '@/components/WorkerStatusBadges'
 import { Button } from '@/components/ui/button'
@@ -25,11 +27,12 @@ import {
   isWorkerSeatPaused,
 } from '@/lib/format'
 
-interface Props {
+interface Props extends RegistrationActions {
   workerId: string | null
   worker: WorkerStatus | null
   seat?: SeatStatus
   onClose: () => void
+  onTestModel: ModelTrial['onTest']
   onSaveScheduling: (id: string, policy: WorkerScheduling) => Promise<void>
   onRequestDrainAction: (worker: WorkerStatus, targetDraining: boolean) => void
 }
@@ -39,6 +42,9 @@ export function WorkerDetailSheet({
   worker,
   seat,
   onClose,
+  onTestModel,
+  updateRegistration,
+  retireRegistration,
   onSaveScheduling,
   onRequestDrainAction,
 }: Props) {
@@ -53,8 +59,8 @@ export function WorkerDetailSheet({
           : []),
         ['协议', formatWorkerProtocol(worker.protocol)],
         ['提供方', worker.provider || '—'],
-        // The account card already lists every model of a multi-model subscription.
-        ...(worker.auth_mode === 'subscription' && worker.models.length > 1
+        // Avoid duplicating the account card’s model list.
+        ...(worker.auth_mode === 'subscription' && (worker.model_checks || worker.models.length > 1)
           ? []
           : [['模型', worker.models.join('、') || '—']]),
         ['并发', `${formatCount(worker.active)} / ${formatCount(worker.capacity)}`],
@@ -110,7 +116,7 @@ export function WorkerDetailSheet({
               )}
               <WorkerStatusBadges worker={worker} seat={seat} />
             </div>
-            <RunnerAccountCard worker={worker} />
+            <RunnerAccountCard worker={worker} trial={{ onTest: onTestModel, paused: seatPausedForWorker }} />
             <WorkerSchedulingCard key={worker.id} worker={worker} onSave={onSaveScheduling} />
             <dl className="divide-y text-sm">
               {rows.map(([label, value]) => (
@@ -120,6 +126,15 @@ export function WorkerDetailSheet({
                 </div>
               ))}
             </dl>
+            {worker.runner_revision && (
+              <WorkerRegistration
+                key={worker.id}
+                worker={worker}
+                updateRegistration={updateRegistration}
+                retireRegistration={retireRegistration}
+                onRetired={onClose}
+              />
+            )}
             <SheetFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-card px-6 py-4">
               <Button variant={worker.draining ? 'default' : 'outline'} onClick={() => onRequestDrainAction(worker, !worker.draining)}>
                 {worker.draining ? '恢复调度' : '排空实例'}

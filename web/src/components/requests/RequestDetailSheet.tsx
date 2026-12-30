@@ -83,6 +83,7 @@ function buildDetailGroups(
         ['总耗时', formatDuration(record.duration_ms)],
       ],
     },
+    ...(record.diagnostics.length ? [{ title: 'Runner 诊断', rows: record.diagnostics }] : []),
     {
       title: 'Token 用量',
       rows: [

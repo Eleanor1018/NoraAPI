@@ -98,6 +98,7 @@ const REASON_LABELS: Record<string, string> = {
   key_rate_limited: '密钥请求频率超限',
   invalid_request: '请求无效',
   model_unavailable: '模型不可用',
+  model_denied: '上游拒绝模型访问',
   quota_exhausted: '额度已用尽',
   upstream_busy: '上游繁忙',
   upstream_unavailable: '上游不可用',

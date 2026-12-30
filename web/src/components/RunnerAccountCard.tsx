@@ -1,3 +1,4 @@
+import { RunnerModels, type ModelTrial } from '@/components/RunnerModels'
 import type { WorkerStatus } from '@/lib/api'
 import { accountIssue, isAccountStale, loginLabel, providerName } from '@/lib/runner-account'
 
@@ -25,14 +26,14 @@ function listingIssue(provider: string, listed?: boolean) {
 
 const cautionText = 'text-amber-700 dark:text-amber-400'
 
-export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
+export function RunnerAccountCard({ worker, trial }: { worker: WorkerStatus; trial?: ModelTrial }) {
   if (worker.auth_mode !== 'subscription') return null
   const title = providerName(worker.provider) + ' 账号'
   const a = worker.account
   const issue = accountIssue(a)
   const checked = a && `${dateTime.format(a.checkedAt * 1000)} 核验`
   const stale = isAccountStale(worker)
-  const single = worker.models.length === 1
+  const single = !worker.model_checks && worker.models.length === 1
     ? listingIssue(worker.provider, a?.listed ?? a?.modelListings.get(worker.models[0]))
     : ''
   return (
@@ -103,7 +104,9 @@ export function RunnerAccountCard({ worker }: { worker: WorkerStatus }) {
           )}
         </>
       )}
-      {worker.models.length > 1 && (
+      {worker.model_checks ? (
+        <RunnerModels key={JSON.stringify([worker.id, worker.provider, worker.seat, worker.models, worker.runner_revision])} worker={worker} trial={trial} />
+      ) : worker.models.length > 1 && (
         <ul aria-label="授权模型" className="mt-3 max-h-44 space-y-1.5 overflow-y-auto border-t border-primary/10 pt-3 text-xs">
           {worker.models.map(model => {
             const label = a ? listingIssue(worker.provider, a.modelListings.get(model)) : ''

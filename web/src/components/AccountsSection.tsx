@@ -119,7 +119,7 @@ export function AccountsSection({ workers, seats, onInspect, onDrain, onAdd }: P
               </div>
               <div className="flex gap-3 text-xs text-muted-foreground">
                 <span className="max-w-1/2 shrink-0 truncate" title={worker.seat}>席位 {worker.seat}</span>
-                {worker.models.length === 1 && (
+                {!worker.model_checks && worker.models.length === 1 && (
                   <span className="truncate font-mono" title={worker.models[0]}>{worker.models[0]}</span>
                 )}
               </div>

@@ -1,5 +1,20 @@
 import type { RunnerProvider, WorkerStatus } from './api'
 
+export const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+export function parseModelNames(value: string) {
+  return value.split(/[,，]/).map(name => name.trim())
+}
+
+export function modelInputError(names: string[]) {
+  if (names.some(name => !IDENTIFIER_PATTERN.test(name))) {
+    return '公开模型仅支持字母、数字及 ._-，且需以字母或数字开头'
+  }
+  if (names.length > 32 || new Set(names).size !== names.length) {
+    return '最多添加 32 个模型，名称不能重复'
+  }
+}
+
 export const providerNames = {
   codex: 'Codex',
   claude: 'Claude Code',
