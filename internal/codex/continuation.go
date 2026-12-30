@@ -100,9 +100,10 @@ func (r *turnReceipt) block(reason string) {
 type itemEvent struct {
 	ThreadID, TurnID string
 	Item             struct {
-		Type, Phase, Text, Tool, ID, Status, Namespace string
-		Arguments, ContentItems                        json.RawMessage
-		Success                                        bool
+		Type, Phase, Tool, ID, Status, Namespace string
+		Text                                     *string
+		Arguments, ContentItems                  json.RawMessage
+		Success                                  bool
 	}
 }
 
@@ -148,11 +149,16 @@ func (r *turnReceipt) observe(thread string, raw json.RawMessage, completed bool
 	}
 	r.messageStarted = true
 	if completed {
-		if r.seen || item.Item.Text == "" {
+		// An absent or null text field does not establish an empty answer.
+		if item.Item.Text == nil {
+			r.block("unknown")
+			return
+		}
+		if r.seen || *item.Item.Text == "" {
 			r.block("multiple")
 		}
 		r.seen = true
-		r.final = sha256.Sum256([]byte(item.Item.Text))
+		r.final = sha256.Sum256([]byte(*item.Item.Text))
 	}
 	return
 }
