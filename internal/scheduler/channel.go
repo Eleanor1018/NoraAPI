@@ -24,7 +24,7 @@ func (p *Pool) ReplaceAPI(spec Worker, newConnection bool) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[spec.ID]
-	p.removeAPIRoutes(w)
+	p.removeRoutes(w)
 	if newConnection {
 		// Vendor feedback belongs to the old endpoint and credential. Local
 		// limits, active leases, drain state and request counters belong to the ID.
@@ -51,7 +51,7 @@ func (p *Pool) SetAPIState(id string, version uint64, pending bool) int {
 		return w.Active
 	}
 	if pending {
-		p.removeAPIRoutes(w)
+		p.removeRoutes(w)
 	} else {
 		p.addRoute(w)
 	}
@@ -60,7 +60,7 @@ func (p *Pool) SetAPIState(id string, version uint64, pending bool) int {
 	return w.Active
 }
 
-func (p *Pool) removeAPIRoutes(w *Worker) {
+func (p *Pool) removeRoutes(w *Worker) {
 	if w.Pending {
 		return
 	}

@@ -141,6 +141,12 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 		} else {
 			w.Kind = Runner
 			w.RunnerRevision = spec.RunnerRevision
+			if w.RunnerRevision != 0 {
+				// A new managed ID may also be a retired registration being
+				// re-created. Its identity must not inherit an old reservation.
+				w.registered = p.revision + 1
+				w.replaced = true
+			}
 			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {
 				w.Provider = "codex"
