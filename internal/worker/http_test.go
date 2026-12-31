@@ -523,3 +523,23 @@ func TestBlockedToolTerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeSDKGrant(t *testing.T) {
+	id := Identity{ClaudeSDK: true, ID: "pod", Provider: "claude", Seat: "a", AuthMode: account.Subscription, Model: "model"}
+	srv := httptest.NewServer(Handler(id, "key", runFunc(func(context.Context, turn.Request, turn.Emit) error { return nil })))
+	defer srv.Close()
+	c := Client{Identity: id, URL: srv.URL, Secret: "key"}
+	if !c.Healthy(t.Context()) {
+		t.Fatal("matching identity rejected")
+	}
+	c.ClaudeSDK = false
+	if c.Healthy(t.Context()) || c.runPath() == id.runPath() || c.Run(t.Context(), turn.Request{Model: "model"}, nil) == nil {
+		t.Fatal("mismatched feature grant accepted")
+	}
+	for _, v := range []Identity{{Provider: "gemini", AuthMode: account.Subscription}, {Provider: "claude", AuthMode: account.APIKey}} {
+		v.Model, v.ClaudeSDK = "m", true
+		if _, err := v.Canonical(); err == nil {
+			t.Fatal("invalid SDK provider")
+		}
+	}
+}

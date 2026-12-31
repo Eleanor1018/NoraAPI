@@ -73,7 +73,8 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 
 func runnerIdentity(provider string, verify bool) (worker.Identity, error) {
 	id := worker.Identity{
-		AuthMode: os.Getenv("NORA_AUTH_MODE"), Provider: provider, ID: os.Getenv("NORA_WORKER_ID"),
+		ClaudeSDK: os.Getenv("NORA_CLAUDE_SDK_TOOLS") == "1",
+		AuthMode:  os.Getenv("NORA_AUTH_MODE"), Provider: provider, ID: os.Getenv("NORA_WORKER_ID"),
 		Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL"),
 	}
 	if raw := os.Getenv("NORA_MODELS"); raw != "" {
@@ -83,7 +84,7 @@ func runnerIdentity(provider string, verify bool) (worker.Identity, error) {
 		}
 	}
 	// Keep the legacy login-only check when no model was requested.
-	if verify && id.Model == "" && id.Models == nil {
+	if verify && !id.ClaudeSDK && id.Model == "" && id.Models == nil {
 		id.AuthMode = account.Mode(provider, id.AuthMode)
 		return id, nil
 	}
@@ -176,6 +177,15 @@ func startRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, se
 		warm := r.WithAgyReuse()
 		defer warm.Close()
 		cli = warm
+	}
+	if id.ClaudeSDK {
+		r, ok := cli.(textcli.Runner)
+		if !ok || id.Provider != "claude" || id.AuthMode != account.Subscription {
+			return errors.New("Claude SDK requires a Claude subscription")
+		}
+		enabled := r.WithClaudeSDK()
+		defer enabled.Close()
+		cli = enabled
 	}
 	var executor worker.Runner = cli
 	if id.AuthMode == account.Subscription {
