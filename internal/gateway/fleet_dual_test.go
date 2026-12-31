@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -324,5 +325,93 @@ func TestReverseFleetDual(t *testing.T) {
 	}
 	if first[0] == "" || first[1] == "" || first[0] == first[1] {
 		t.Fatal("expected two independently occupied replicas")
+	}
+}
+
+func TestReverseFleetDualGuards(t *testing.T) {
+	// Even an ID-shaped secret echoed by an upstream must not reach the
+	// operator's diagnostic record. A rejected preflight cannot spend a turn.
+	for _, mode := range []string{"path", "duplicate_key", "redirect", "extra_model", "reflected_id", "upstream_error"} {
+		t.Run(mode, func(t *testing.T) {
+			var lists, turns atomic.Int32
+			keys := [2]string{rand.Text(), rand.Text()}
+			const bodySecret = "private-error-body"
+			edge := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/models":
+					n := lists.Add(1)
+					if mode == "redirect" {
+						http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
+						return
+					}
+					if mode == "extra_model" && n == 2 {
+						io.WriteString(w, `{"data":[{"id":"m"},{"id":"other"}]}`)
+						return
+					}
+					io.WriteString(w, `{"data":[{"id":"m"}]}`)
+				case "/v1/responses":
+					turns.Add(1)
+					id := rand.Text()
+					if mode == "reflected_id" {
+						id = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+					}
+					w.Header().Set("X-Request-ID", id)
+					http.Error(w, bodySecret, http.StatusBadGateway)
+				default:
+					t.Error("followed redirect or contacted non-client endpoint")
+				}
+			}))
+			defer edge.Close()
+			p := dualProbe{origin: edge.URL, model: "m", keys: keys}
+			if mode == "path" {
+				p.origin += "/unexpected"
+			}
+			if mode == "duplicate_key" {
+				p.keys[1] = p.keys[0]
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			records, err := p.run(ctx, edge.Client().Transport.(*http.Transport))
+			if err == nil {
+				t.Fatal("accepted unsafe or failed probe")
+			}
+			report := fmt.Sprint(records, err)
+			for _, secret := range []string{keys[0], keys[1], bodySecret, edge.URL} {
+				if strings.Contains(report, secret) {
+					t.Fatal("diagnostics exposed private data")
+				}
+			}
+			switch mode {
+			case "path", "duplicate_key":
+				if lists.Load() != 0 || turns.Load() != 0 {
+					t.Fatal("contacted origin with invalid configuration")
+				}
+			case "redirect", "extra_model":
+				if turns.Load() != 0 {
+					t.Fatal("generated before both grants were confirmed")
+				}
+			default:
+				if lists.Load() != 2 || turns.Load() < 1 || turns.Load() > 2 {
+					t.Fatal("missing attempt, recovery after failure or unexpected replay")
+				}
+			}
+		})
+	}
+}
+
+func TestReverseFleetDualStream(t *testing.T) {
+	const delta = "data: " + `{"type":"response.output_text.delta","delta":"abc"}` + "\n\n"
+	const done = "data: " + `{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"abc"}]}]}}` + "\n\n"
+	const fail = "data: " + `{"type":"response.failed"}` + "\n\n"
+	const tool = "data: " + `{"type":"response.output_item.added","item":{"type":"function_call"}}` + "\n\n"
+	for _, body := range []string{delta, done, delta + fail, delta + done + fail, tool + delta + done, delta + strings.Replace(done, "abc", "xyz", 1)} {
+		if readDualStream(t.Context(), strings.NewReader(body), "abc", nil) == "marker_matched" {
+			t.Error("accepted missing, mismatched or failed recovery")
+		}
+	}
+	first := 0
+	const blank = ": keepalive\n\ndata: " + `{"type":"response.output_text.delta","delta":" "}` + "\n\n"
+	if got := readDualStream(t.Context(), strings.NewReader(blank+delta+delta+done), "", func() { first++ }); got == "cancel_sent" || first != 1 {
+		t.Fatal("a single completed stream cannot confirm both clients reached visible text")
 	}
 }
