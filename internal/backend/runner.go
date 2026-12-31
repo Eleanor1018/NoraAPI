@@ -26,16 +26,16 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
-	// Only Codex (also the legacy default) supports client-side tools.
-	textOnly := client.Provider != "codex" && client.Provider != ""
+	codex := client.Provider == "codex" || client.Provider == ""
 	return Endpoint{Probe: client.Probe, CheckModel: client.CheckModel, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
+		sdk := client.ClaudeSDK && client.Provider == "claude" && rec.Protocol == Anthropic
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
-			if textOnly && len(req.Tools) != 0 {
+			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
+			if !codex && len(req.Tools) != 0 && (!sdk || req.Scope == "" || len(req.Tools) != 1 || req.Effort != "" || req.ToolChoice == "none") {
 				return turn.ErrLocalInvalid
 			}
-			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
 			var path *telemetry.RunnerPath
-			if !textOnly {
+			if codex {
 				path = new(telemetry.RunnerPath)
 				ctx = turn.WithPath(ctx, path)
 				ms := time.Since(rec.StartedAt).Milliseconds()
@@ -43,7 +43,7 @@ func Runner(client worker.Client) Endpoint {
 			}
 			var hasOutput bool
 			err := client.Run(ctx, req, func(event turn.Event) error {
-				if textOnly && event.Call != nil {
+				if !codex && (!sdk || len(req.Tools) == 0) && event.Call != nil {
 					return turn.ErrToolBlocked
 				}
 				if event.Usage != nil {
@@ -63,7 +63,7 @@ func Runner(client worker.Client) Endpoint {
 			}
 			// A clean Runner end frame proves delivery of the CLI result,
 			// not that the CLI produced an answer. Never replay the turn.
-			if !textOnly && err == nil && !hasOutput {
+			if codex && err == nil && !hasOutput {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -76,7 +76,7 @@ func Runner(client worker.Client) Endpoint {
 			return err
 		}
 		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
-			return nativeTurn(w, r, body, rec, run, textOnly)
+			return nativeTurn(w, r, body, rec, run, !codex && !sdk)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		result := turn.ErrLocalInvalid

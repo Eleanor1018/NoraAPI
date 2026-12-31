@@ -197,7 +197,7 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	}
 	// A text-only route cannot honor a client tool declaration. Reject it
 	// before charging the key or binding a conversation to a Runner.
-	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" {
+	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && !(route.ClaudeSDK && protocol == backend.Anthropic) {
 		for _, key := range []string{"tools", "tool_choice", "toolConfig", "tool_config", "mcp_servers"} {
 			if fields[key] != nil {
 				return admission{}, "client_tools_unsupported"

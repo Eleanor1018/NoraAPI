@@ -91,7 +91,7 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			Thread:   a.key.session(responses.SessionHint(r.Header)),
 			Affinity: a.key.session(responses.ReuseHint(r.Header)),
 		}
-		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity") {
+		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.ClaudeSDK) {
 			session := runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
 			routing.Thread, routing.Affinity = session, session
 			if session != "" {
