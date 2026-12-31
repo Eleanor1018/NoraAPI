@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package textcli
 
@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -25,12 +26,21 @@ import (
 
 const agyOfflineModel = "gemini-4-neon-high"
 
-// Run the real agy with a synthetic profile. The test adds an OS-level
-// outbound restriction to the production sandbox, allowing only this fixture.
+// Run agy with a synthetic profile and only loopback networking.
+// macOS uses a sandbox policy. Linux requires an isolated Docker network.
 func TestAntigravityOfflineCLI(t *testing.T) {
 	cli := os.Getenv("NORA_ANTIGRAVITY_OFFLINE_CLI")
 	if cli == "" {
 		t.Skip("point NORA_ANTIGRAVITY_OFFLINE_CLI at the agy executable to test")
+	}
+	if runtime.GOOS == "linux" {
+		if _, err := os.Stat("/.dockerenv"); err != nil || os.Geteuid() == 0 {
+			t.Fatal("run this probe as non-root inside a disposable Docker container")
+		}
+		ifaces, err := net.Interfaces()
+		if err != nil || len(ifaces) != 1 || ifaces[0].Flags&net.FlagLoopback == 0 {
+			t.Fatal("run this probe with --network none")
+		}
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
@@ -172,11 +182,12 @@ func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest
 		s.args[i+1] = string(data)
 		s.env = append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL)
 		cmd := r.command(ctx, s.dir, s.env, s.args)
-		i = slices.Index(cmd.Args, "-p")
-		if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
-			t.Fatal("missing agy sandbox")
-		}
-		cmd.Args[i+1] += fmt.Sprintf(`
+		if runtime.GOOS == "darwin" {
+			i = slices.Index(cmd.Args, "-p")
+			if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
+				t.Fatal("missing agy sandbox")
+			}
+			cmd.Args[i+1] += fmt.Sprintf(`
 (deny network*)
 (allow network-bind network-inbound (local tcp "localhost:*"))
 (allow network-outbound (remote tcp "localhost:%d"))
@@ -184,6 +195,7 @@ func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest
 (deny file-read-data file-write* (subpath "/Users"))
 (allow file-read-data (literal (param "AGY")))
 `, server.Listener.Addr().(*net.TCPAddr).Port)
+		}
 		input := agyInput([]byte("offline-prompt"))
 		var checkIDs func()
 		if probeID {
