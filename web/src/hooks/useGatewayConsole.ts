@@ -14,6 +14,7 @@ import {
   isAbortError,
   resumeSeat,
   revokeApiKey as revokeApiKeyRequest,
+  setSeatCapacity,
   setWorkerDrain,
   setWorkerScheduling,
   testWorkerModel as testWorkerModelRequest,
@@ -29,6 +30,7 @@ import {
   type CreateBackendInput,
   type CreateKeyInput,
   type CreateSeatInput,
+  type SeatCapacityInput,
   type GatewayStatus,
   type IssuedApiKey,
 } from '@/lib/api'
@@ -61,6 +63,7 @@ export interface GatewayConsoleState {
   updateWorkerDrain: (workerId: string, draining: boolean) => Promise<void>
   activateWorker: (workerId: string) => Promise<void>
   createSeat: (input: CreateSeatInput) => Promise<void>
+  updateSeatCapacity: (input: SeatCapacityInput) => Promise<void>
   saveProject: (input: ProjectInput) => Promise<string>
   updateKeyPolicy: (id: string, input: KeyPolicyInput) => Promise<void>
   createKey: (input: CreateKeyInput) => Promise<IssuedApiKey>
@@ -325,6 +328,20 @@ export function useGatewayConsole(): GatewayConsoleState {
     [change],
   )
 
+  const updateSeatCapacity = useCallback(
+    async (input: SeatCapacityInput) => {
+      try {
+        await change((key, signal) => setSeatCapacity(key, input, signal))
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
+          void refresh()
+        }
+        throw error
+      }
+    },
+    [change, refresh],
+  )
+
   const saveProject = useCallback(
     (input: ProjectInput) => change((key, signal) => saveProjectRequest(key, input, signal)),
     [change],
@@ -417,6 +434,7 @@ export function useGatewayConsole(): GatewayConsoleState {
     retireRegistration,
     activateWorker,
     createSeat,
+    updateSeatCapacity,
     saveProject,
     updateKeyPolicy,
     createKey,

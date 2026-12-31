@@ -392,6 +392,10 @@ export default function ConsoleShell({ gateway, status }: ConsoleShellProps) {
                 workers={status.workers}
                 onSelectSeat={handleSelectSeat}
                 onCreateSeat={handleCreateSeat}
+                onUpdateCapacity={async (input) => {
+                  await gateway.updateSeatCapacity(input)
+                  showToast(`已将席位 ${input.id} 的并发上限调至 ${input.capacity}`)
+                }}
               />
             ) : null}
 

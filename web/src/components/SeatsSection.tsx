@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ChevronRight, Plus } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { ChevronRight, Pencil, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -24,6 +24,7 @@ import {
   ApiError,
   isAbortError,
   type CreateSeatInput,
+  type SeatCapacityInput,
   type SeatStatus,
   type WorkerStatus,
 } from '@/lib/api'
@@ -37,6 +38,7 @@ interface SeatsSectionProps {
   workers: WorkerStatus[]
   onSelectSeat: (seatId: string) => void
   onCreateSeat: (input: CreateSeatInput) => Promise<void>
+  onUpdateCapacity: (input: SeatCapacityInput) => Promise<void>
 }
 
 function getSeatState(seat: SeatStatus, linked: WorkerStatus[]) {
@@ -58,37 +60,49 @@ export function SeatsSection({
   workers,
   onSelectSeat,
   onCreateSeat,
+  onUpdateCapacity,
 }: SeatsSectionProps) {
-  const [createOpen, setCreateOpen] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<SeatStatus | null>(null)
+  const [conflict, setConflict] = useState('')
   const [seatId, setSeatId] = useState('')
   const [capacityInput, setCapacityInput] = useState('1')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [formError, setFormError] = useState<FormError | null>(null)
 
-  useEffect(() => {
-    if (!createOpen) {
-      setSeatId('')
-      setCapacityInput('1')
-      setIsSubmitting(false)
-      setFormError(null)
-    }
-  }, [createOpen])
+  // Keep the original limit across polls. A new snapshot must never authorize
+  // replacing a value the operator did not see when opening the form.
+  const current = editing && seats.find((seat) => seat.id === editing.id)
+  const changed =
+    open && editing && !isSubmitting && (!current?.managed || current.capacity !== editing.capacity)
+  const stale = conflict || (changed ? '席位状态已变更，请关闭后重新打开。' : '')
+  const visibleError = stale ? { message: stale } : formError
+  const disabled = isSubmitting || !!stale || !seatId.trim() || Number(capacityInput) === editing?.capacity
+
+  const openForm = (seat: SeatStatus | null = null) => {
+    setEditing(seat)
+    setSeatId(seat?.id ?? '')
+    setCapacityInput(String(seat?.capacity ?? 1))
+    setFormError(null)
+    setConflict('')
+    setOpen(true)
+  }
 
   const fail = (field: string, message: string) => {
     setFormError({ field, message })
     focusField(field)
   }
 
-  const handleCreateSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (isSubmitting) return
+    if (disabled) return
 
     const id = seatId.trim()
     if (!IDENTIFIER_PATTERN.test(id)) {
       fail('seat-id', '席位 ID 仅支持字母、数字及 ._-，且需以字母或数字开头')
       return
     }
-    if (seats.some((s) => s.id === id)) {
+    if (!editing && seats.some((s) => s.id === id)) {
       fail('seat-id', '席位已存在')
       return
     }
@@ -106,21 +120,33 @@ export function SeatsSection({
     setIsSubmitting(true)
     setFormError(null)
     try {
-      await onCreateSeat({ id, capacity })
-      setCreateOpen(false)
+      if (editing) {
+        await onUpdateCapacity({ id: editing.id, capacity, expected_capacity: editing.capacity })
+      } else {
+        await onCreateSeat({ id, capacity })
+      }
+      setOpen(false)
     } catch (error) {
       if (isAbortError(error)) {
-        setCreateOpen(false)
+        setOpen(false)
         return
       }
       if (error instanceof ApiError) {
         if (error.kind === 'auth') {
-          setCreateOpen(false)
+          setOpen(false)
+          return
+        }
+        if (editing && error.status === 409) {
+          setConflict('并发上限已变更，请重新打开后确认。')
+          return
+        }
+        if (editing && error.status === 404) {
+          setConflict('此席位已移除或不再允许修改。')
           return
         }
         setFormError({ message: error.message })
       } else {
-        setFormError({ message: '创建席位失败，请稍后重试。' })
+        setFormError({ message: editing ? '调整并发上限失败，请稍后重试。' : '创建席位失败，请稍后重试。' })
       }
     } finally {
       setIsSubmitting(false)
@@ -142,7 +168,7 @@ export function SeatsSection({
         <span className="text-xs text-muted-foreground tabular-nums">
           总并发 {formatCount(totalActive)} / {formatCount(totalCapacity)}
         </span>
-        <Button size="sm" onClick={() => setCreateOpen(true)} className="h-9 px-4 text-xs">
+        <Button size="sm" onClick={() => openForm()} className="h-9 px-4 text-xs">
           <Plus className="size-4" />
           新建席位
         </Button>
@@ -206,6 +232,22 @@ export function SeatsSection({
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       <div className="inline-flex items-center justify-end gap-2">
+                        {seat.managed && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            title="调整并发上限"
+                            aria-label={`调整 ${seat.id} 的并发上限`}
+                            className="-my-1 size-8 text-primary"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              openForm(seat)
+                            }}
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                        )}
                         <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block">
                           <div
                             className={cn(
@@ -242,24 +284,26 @@ export function SeatsSection({
       </div>
 
       <Dialog
-        open={createOpen}
+        open={open}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen && !isSubmitting) setCreateOpen(false)
+          if (!nextOpen && !isSubmitting) setOpen(false)
         }}
       >
         <DialogContent showCloseButton={!isSubmitting} className="max-h-[85svh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>新建席位</DialogTitle>
-            <DialogDescription className="sr-only">创建席位</DialogDescription>
+            <DialogTitle>{editing ? '调整并发上限' : '新建席位'}</DialogTitle>
+            <DialogDescription className={editing ? 'break-all' : 'sr-only'}>
+              {editing ? `原上限为 ${formatCount(editing.capacity)}。调整不会中断正在处理的请求。` : '创建席位'}
+            </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="space-y-4" noValidate>
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <label htmlFor="seat-id" className="text-sm font-medium">
                 席位 ID
               </label>
               <Input
-                {...fieldErrorProps('seat-id', formError)}
+                {...fieldErrorProps('seat-id', visibleError)}
                 value={seatId}
                 onChange={(event) => {
                   setSeatId(event.target.value)
@@ -270,10 +314,10 @@ export function SeatsSection({
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                disabled={isSubmitting}
+                disabled={isSubmitting || !!editing}
                 className="font-mono"
               />
-              <FieldError id="seat-id" error={formError} />
+              <FieldError id="seat-id" error={visibleError} />
             </div>
 
             <div className="space-y-1.5">
@@ -281,7 +325,7 @@ export function SeatsSection({
                 并发上限
               </label>
               <Input
-                {...fieldErrorProps('seat-capacity', formError)}
+                {...fieldErrorProps('seat-capacity', visibleError)}
                 type="number"
                 inputMode="numeric"
                 min={1}
@@ -292,25 +336,25 @@ export function SeatsSection({
                   setCapacityInput(event.target.value)
                   if (formError) setFormError(null)
                 }}
-                disabled={isSubmitting}
+                disabled={isSubmitting || !!stale}
                 className="tabular-nums"
               />
-              <FieldError id="seat-capacity" error={formError} />
+              <FieldError id="seat-capacity" error={visibleError} />
             </div>
 
-            <FieldError error={formError} />
+            <FieldError error={visibleError} />
 
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => setOpen(false)}
                 disabled={isSubmitting}
               >
                 取消
               </Button>
-              <Button type="submit" disabled={isSubmitting || !seatId.trim()}>
-                {isSubmitting ? '创建中…' : '创建'}
+              <Button type="submit" disabled={disabled}>
+                {editing ? (isSubmitting ? '保存中…' : '保存') : (isSubmitting ? '创建中…' : '创建')}
               </Button>
             </DialogFooter>
           </form>

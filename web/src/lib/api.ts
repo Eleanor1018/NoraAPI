@@ -53,6 +53,7 @@ export interface WorkerStatus {
 }
 
 export interface SeatStatus {
+  managed: boolean
   paused: boolean
   paused_providers: string[]
   id: string
@@ -116,6 +117,10 @@ export interface GatewayStatus {
 export interface CreateSeatInput {
   id: string
   capacity: number
+}
+
+export interface SeatCapacityInput extends CreateSeatInput {
+  expected_capacity: number
 }
 
 export interface CreateKeyInput extends KeyPolicyInput {
@@ -327,6 +332,7 @@ function parseSeat(raw: unknown): SeatStatus | null {
 
   return {
     id,
+    managed: raw.managed === true,
     paused: raw.paused === true,
     paused_providers: Array.isArray(raw.paused_providers)
       ? raw.paused_providers.filter((p): p is string => typeof p === 'string' && p !== '')
@@ -666,6 +672,15 @@ export function createSeat(
 ): Promise<void> {
   const body = { id: input.id, capacity: input.capacity }
   return adminRequest(token, '/admin/api/seats', { method: 'POST', body, signal }, discardBody)
+}
+
+export function setSeatCapacity(
+  token: string,
+  { id, capacity, expected_capacity }: SeatCapacityInput,
+  signal: AbortSignal,
+): Promise<void> {
+  const url = `/admin/api/seats/${encodeURIComponent(id)}/capacity`
+  return adminRequest(token, url, { method: 'PUT', body: { capacity, expected_capacity }, signal }, discardBody)
 }
 
 export function saveProject(token: string, input: ProjectInput, signal: AbortSignal): Promise<string> {
