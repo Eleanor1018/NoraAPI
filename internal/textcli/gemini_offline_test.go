@@ -21,7 +21,7 @@ import (
 
 // Keep the real CLI in an OS sandbox. Only a test handler can open a
 // single loopback port. Identity checks stay inside the child process.
-func geminiOfflineRunner(t *testing.T, handler http.Handler) Runner {
+func geminiOfflineRunner(t *testing.T, handler http.Handler) (Runner, string) {
 	t.Helper()
 	cli := os.Getenv("NORA_GEMINI_OFFLINE_CLI")
 	if cli == "" || runtime.GOOS != "darwin" {
@@ -31,7 +31,13 @@ func geminiOfflineRunner(t *testing.T, handler http.Handler) Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "client"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", filepath.Dir(node)+":/usr/bin:/bin")
 	t.Setenv("HOME", root)
 	t.Setenv("TMPDIR", root)
@@ -54,11 +60,14 @@ func geminiOfflineRunner(t *testing.T, handler http.Handler) Runner {
 	}
 	policy := `(version 1)(allow default)(deny network*)
 (deny file-read-data file-write* (subpath "/Users"))
-(allow file-read-data (subpath (param "PACKAGE")))`
+(allow file-read-data (subpath (param "PACKAGE")))
+(deny file-read-data file-write* (subpath (param "CLIENT")))`
+	var endpoint string
 	port := 0
 	if handler != nil {
 		server := httptest.NewServer(handler)
 		t.Cleanup(server.Close)
+		endpoint = server.URL
 		port = server.Listener.Addr().(*net.TCPAddr).Port
 		policy += fmt.Sprintf(`(allow network-outbound (remote tcp "localhost:%d"))`, port)
 	}
@@ -67,10 +76,10 @@ set -eu
 dir=${0%/*}
 script=$(/usr/bin/readlink "$dir/gemini.js")
 bundle=${script%/*}
-exec /usr/bin/sandbox-exec -D "PACKAGE=${bundle%/*}" -p '`+policy+`' node --require "$dir/mock.cjs" "$dir/gemini.js" "$@"
+exec /usr/bin/sandbox-exec -D "PACKAGE=${bundle%/*}" -D "CLIENT=$dir/client" -p '`+policy+`' node --require "$dir/mock.cjs" "$dir/gemini.js" "$@"
 `)
 	write(filepath.Join(root, "mock.cjs"), fmt.Sprintf("const port = %d\n", port)+geminiHTTPFixture)
-	return r
+	return r, endpoint
 }
 
 const geminiOfflineLogin = `{"access_token":"expired","refresh_token":"offline-fixture","expiry_date":1}`
@@ -85,7 +94,7 @@ func geminiFixtureLogin(t *testing.T, r Runner) string {
 }
 
 func TestGeminiOfflineCLI(t *testing.T) {
-	r := geminiOfflineRunner(t, nil)
+	r, _ := geminiOfflineRunner(t, nil)
 	root := filepath.Dir(r.Binary)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -126,6 +135,7 @@ const {appendFileSync} = require('node:fs')
 const originalFetch = global.fetch
 global.fetch = async (url, opts) => {
   if (String(url).startsWith('data:')) return originalFetch(url, opts)
+  if (port && String(url.url || url) === 'http://127.0.0.1:' + port + '/mcp') return originalFetch(url, opts)
   return Response.json(response(new URL(url.url || url).pathname))
 }
 function response(path) {

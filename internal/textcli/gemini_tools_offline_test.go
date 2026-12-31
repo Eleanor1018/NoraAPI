@@ -19,27 +19,34 @@ import (
 
 const geminiToolPart = `{"functionCall":{"name":"write_file","id":"fixture-id","args":{"file_path":"runner-marker","content":"marker"}}}`
 
-// Inspect the actual Code Assist request, including the CLI's own follow-up
-// after denial. No tool or credential data is written to the test log.
-func checkGeminiLoopback(t *testing.T, req *http.Request, n int32) {
-	t.Helper()
-	var body struct {
-		Request struct {
-			Tools    []map[string]json.RawMessage
-			Contents []struct {
-				Parts []struct {
-					FunctionCall     struct{ Name, ID string }
-					FunctionResponse struct {
-						Name, ID string
-						Response struct {
-							Error  string
-							Output json.RawMessage
-						}
+type geminiFixtureRequest struct {
+	Request struct {
+		Tools    []map[string]json.RawMessage
+		Contents []struct {
+			Parts []struct {
+				FunctionCall     struct{ Name, ID string }
+				FunctionResponse struct {
+					Name, ID string
+					Response struct {
+						Error  string
+						Output json.RawMessage
 					}
 				}
 			}
 		}
 	}
+}
+
+func geminiFixtureResponse(w http.ResponseWriter, parts string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	fmt.Fprintf(w, `data: {"response":{"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP","index":0}]}}`+"\n\n", parts)
+}
+
+// Inspect the actual Code Assist request, including the CLI's own follow-up
+// after denial. No tool or credential data is written to the test log.
+func checkGeminiLoopback(t *testing.T, req *http.Request, n int32) {
+	t.Helper()
+	var body geminiFixtureRequest
 	if req.URL.Path != "/v1internal:streamGenerateContent" || req.Header.Get("Authorization") != "" ||
 		json.NewDecoder(req.Body).Decode(&body) != nil {
 		t.Error("unexpected Gemini loopback request")
@@ -76,7 +83,7 @@ func TestGeminiOfflineCLITools(t *testing.T) {
 			defer cancel()
 			var requests atomic.Int32
 			disconnected := make(chan struct{})
-			r := geminiOfflineRunner(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			r, _ := geminiOfflineRunner(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				n := requests.Add(1)
 				if n > 2 || (n > 1 && mode == "cancel") {
 					t.Error("unexpected model retry")
@@ -105,8 +112,7 @@ func TestGeminiOfflineCLITools(t *testing.T) {
 				if n == 2 {
 					part = `{"text":"after-tool"}`
 				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				fmt.Fprintf(w, `data: {"response":{"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP","index":0}]}}`+"\n\n", part)
+				geminiFixtureResponse(w, part)
 			}))
 			geminiFixtureLogin(t, r)
 			q := turn.Request{Model: "gemini-2.5-pro", Input: []json.RawMessage{turn.TextMessage("user", "offline")}}
