@@ -17,6 +17,7 @@ import (
 )
 
 type Seat struct {
+	Managed         bool `json:"managed,omitempty"`
 	round           uint64
 	lastProject     string
 	PausedProviders []string `json:"paused_providers,omitempty"`
@@ -130,7 +131,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, s := range seats {
-		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
+		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity, Managed: s.Managed}
 	}
 	for _, spec := range workers {
 		w := Worker{Scheduling: Policy{Weight: 1}, Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,

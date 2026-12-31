@@ -95,7 +95,7 @@ func (g *Gateway) restore(data []byte, owners map[string]bool) error {
 			return errors.New("stored seat conflicts with deployment inventory")
 		}
 		owners[seat.ID] = true
-		g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity}}, nil)
+		g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity, Managed: true}}, nil)
 	}
 	for id := range owners {
 		g.clients[id] = g.client(id)

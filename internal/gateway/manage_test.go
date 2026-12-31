@@ -133,3 +133,43 @@ func TestProvisionBackendRestartAndRollback(t *testing.T) {
 		t.Fatal("leaked upstream secret")
 	}
 }
+
+func TestResizeManagedSeat(t *testing.T) {
+	tokens(t)
+	path := filepath.Join(t.TempDir(), "state.db")
+	g, h := loadDB(t, path)
+	const base = "/admin/api/seats"
+	const resize = base + "/a/capacity"
+	const increase = `{"expected_capacity":1,"capacity":2}`
+	if call(h, "POST", base, "ADMIN", `{"id":"a","capacity":1}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	for _, tc := range []struct {
+		path, token, input string
+		want               int
+	}{
+		{resize, "KEY", increase, 401}, {base + "/b/capacity", "ADMIN", increase, 404},
+		{resize, "ADMIN", `{"capacity":2}`, 400}, {resize, "ADMIN", `{"expected_capacity":1,"capacity":65537}`, 400},
+		{resize, "ADMIN", increase, 204}, {resize, "ADMIN", increase, 409},
+	} {
+		if got := call(h, "PUT", tc.path, tc.token, tc.input).Code; got != tc.want {
+			t.Fatalf("got %d, want %d", got, tc.want)
+		}
+	}
+	if err := g.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, h = loadDB(t, path)
+	if a := g.pool.Status().Seats[0]; a.Capacity != 2 || !a.Managed {
+		t.Fatalf("not persisted %+v", a)
+	}
+	if call(h, "PUT", resize, "ADMIN", `{"expected_capacity":2,"capacity":1}`).Code != 204 || g.pool.Status().Seats[0].Capacity != 1 {
+		t.Fatal("shrink")
+	}
+	if err := g.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if call(h, "PUT", resize, "ADMIN", increase).Code != 503 || g.pool.Status().Seats[0].Capacity != 1 || g.state.Seats[0].Capacity != 1 {
+		t.Fatal("uncommitted resize")
+	}
+}
