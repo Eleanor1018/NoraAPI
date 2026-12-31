@@ -196,6 +196,8 @@ func TestLocalToolEvidence(t *testing.T) {
 		{"verified", read + reply, 1, 1, true},
 		{"answer alone", reply, 0, 0, true},
 		{"failed command", strings.Replace(read, `"exit_code":0`, `"exit_code":1`, 1) + reply, 1, 0, true},
+		{"missing exit code", strings.Replace(read, `,"exit_code":0`, "", 1) + reply, 1, 0, true},
+		{"wrong final reply", read + reply + "\n" + strings.Replace(reply, "fixture", "other", 1), 1, 1, false},
 		{"wrong marker", strings.Replace(read, "fixture", "other", 1) + reply, 1, 0, true},
 		{"extra command", read + read + reply, 2, 2, true},
 		{"missing reply", read, 1, 1, false},
