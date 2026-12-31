@@ -45,6 +45,10 @@ func offlineClaude(t *testing.T, origin string, apiKey bool) Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
+	desktop, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(desktop) {
+		t.Fatal("missing desktop isolation boundary")
+	}
 	t.Setenv("HOME", root)
 	t.Setenv("TMPDIR", root)
 	t.Setenv("PATH", "/usr/bin:/bin")
@@ -58,7 +62,10 @@ func offlineClaude(t *testing.T, origin string, apiKey bool) Runner {
 	}
 	profile := fmt.Sprintf(`(version 1)(allow default)(deny network*)(allow network-outbound (remote tcp "localhost:%s"))
 (deny file-write*)(allow file-write* (subpath %q)(literal "/dev/null"))
-(deny process-exec (literal "/usr/bin/security"))(deny mach-lookup (global-name "com.apple.SecurityServer"))`, port, root)
+(deny file-read* (subpath %q)(literal %q)(subpath %q))
+(deny process-exec (literal "/usr/bin/security"))
+(deny mach-lookup (global-name "com.apple.SecurityServer")(global-name "com.apple.securityd"))`,
+		port, root, filepath.Join(desktop, ".claude"), filepath.Join(desktop, ".claude.json"), filepath.Join(desktop, "Library", "Keychains"))
 	if err := os.WriteFile(filepath.Join(root, "profile.sb"), []byte(profile), 0600); err != nil {
 		t.Fatal(err)
 	}
