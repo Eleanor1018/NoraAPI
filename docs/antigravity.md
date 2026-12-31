@@ -67,7 +67,7 @@ NORA_ANTIGRAVITY_OFFLINE_CLI="$(command -v agy)" \
 
 ## Linux 公网验收
 
-2026-12-31 UTC，Gateway [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58) 接入 [Linux Runner 6c187269](https://github.com/Eleanor1018/NoraAPI/tree/6c187269)。美国主机的独立非特权容器通过 HTTPS 反向连接，单独席位、并发 1。使用官方 Google 登录，未注入 Google API Key。CLI 列出 8 个 Gemini 档位，只注册并试调了 `gemini-4-hydrogen-low`，开启 `NORA_AGY_REUSE=1`。管理端读到周额度窗口。其他型号、凭据自动续期和长期稳定性尚待验证。
+2026-12-31 UTC，Gateway [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58) 接入 [Linux Runner 6c187269](https://github.com/Eleanor1018/NoraAPI/tree/6c187269)。美国主机的独立非特权容器通过 HTTPS 反向连接，单独席位、并发 1。使用官方 Google 登录，未注入 Google API Key。首次验收时 CLI 列出 8 个 Gemini 档位，当时只注册并试调了 `gemini-4-hydrogen-low`，开启 `NORA_AGY_REUSE=1`。管理端读到周额度窗口。随后将该实例与 Codex 放入同一席位，完成了[全部八个档位和 Luna 的统一路由验收](runner-models.md#一把-key-按模型选实例)。凭据自动续期和长期稳定性尚待验证。
 
 **登录环境。** 容器使用美式英语、加州时区、系统 CA 证书、专属可写卷和临时工作目录。登录时把 HOME 设为专属目录，Runner 运行时用不同的 HOME，通过 `NORA_CLI_HOME` 指向专属目录。浏览器登录只将官方 CLI 的回调端口转发至操作端回环地址。手动模式遇到超时须在 CLI 重新发起授权，授权码只输入本次 CLI。
 
