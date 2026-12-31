@@ -75,7 +75,9 @@ dir=${0%%/*}
 test -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
 case "$*" in *"auth status --json")
   echo checked >> "$dir/checks"
-  printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"probe@example.invalid","subscriptionType":"max","configDirectory":"%%s"}\n' "$CLAUDE_CONFIG_DIR"
+  email=probe@example.invalid
+  if [ -f "$dir/account-changed" ]; then email=other@example.invalid; fi
+  printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"%%s","subscriptionType":"max","configDirectory":"%%s"}\n' "$email" "$CLAUDE_CONFIG_DIR"
   exit 0;;
 esac
 export %s=%q ANTHROPIC_BASE_URL=%q
@@ -88,7 +90,7 @@ exec /usr/bin/sandbox-exec -f "$dir/profile.sb" "$dir/claude" "$@"
 }
 
 func TestClaudeSDKOffline(t *testing.T) {
-	for _, mode := range []string{"success", "text", "cancel", "unknown", "parallel", "denied"} {
+	for _, mode := range []string{"success", "text", "cancel", "unknown", "parallel", "duplicate", "denied", "abnormal-exit"} {
 		t.Run(mode, func(t *testing.T) {
 			var hits atomic.Int32
 			var runnerPath atomic.Value
@@ -131,6 +133,18 @@ func TestClaudeSDKOffline(t *testing.T) {
 			}))
 			defer origin.Close()
 			r := offlineClaude(t, origin.URL, false)
+			if mode == "abnormal-exit" {
+				// Keep the real sandboxed output, then force a nonzero exit.
+				r.Binary = filepath.Join(filepath.Dir(r.Binary), "failed-launcher")
+				const launcher = `#!/bin/sh
+set -eu
+"${0%/*}/wrapper" "$@"
+test "$1" = "--version" || exit 7
+`
+				if err := os.WriteFile(r.Binary, []byte(launcher), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			s, openErr := r.openSession(sdkModel)
 			if openErr != nil {
 				t.Fatal(openErr)
@@ -183,8 +197,10 @@ func TestClaudeSDKOffline(t *testing.T) {
 				want, wantCalls = context.Canceled, 1
 			case "denied":
 				wantHits = 2
+			case "abnormal-exit":
+				want, wantText = turn.ErrUnavailable, "SDK_OK"
 			}
-			if !errors.Is(err, want) || calls != wantCalls || hits.Load() != wantHits || text != wantText {
+			if err != want || calls != wantCalls || hits.Load() != wantHits || text != wantText {
 				t.Fatalf("outcome err=%v, handoffs=%d, requests=%d, text matched=%t", err, calls, hits.Load(), text == wantText)
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -208,7 +224,7 @@ func claudeOfflineSSE(w io.Writer, mode, marker string, hit int32) {
 		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 2, "output_tokens": 1},
 	}})
 	reason := "end_turn"
-	if hit == 1 && mode != "text" {
+	if hit == 1 && mode != "text" && mode != "abnormal-exit" {
 		reason = "tool_use"
 		name := sdkName
 		args := `{"value":"fixture"}`
@@ -220,6 +236,8 @@ func claudeOfflineSSE(w io.Writer, mode, marker string, hit int32) {
 		ids := []string{"toolu_fixture"}
 		if mode == "parallel" {
 			ids = append(ids, "toolu_parallel")
+		} else if mode == "duplicate" {
+			ids = append(ids, ids[0])
 		}
 		for i, id := range ids {
 			event("content_block_start", map[string]any{"index": i, "content_block": map[string]any{"type": "tool_use", "id": id, "name": name, "input": struct{}{}}})

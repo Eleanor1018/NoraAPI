@@ -18,12 +18,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 // The two calls have separate request lifetimes. Only the client handles
 // the file, and the marker is generated after the first call has returned.
 func TestClaudeSDKOfflineHandoff(t *testing.T) {
+	for _, mode := range []string{"resume", "changed-account", "close"} {
+		t.Run(mode, func(t *testing.T) { offlineClaudeHandoff(t, mode) })
+	}
+}
+
+func offlineClaudeHandoff(t *testing.T, mode string) {
 	clientFile := filepath.Join(t.TempDir(), "client-only")
 	var hits atomic.Int32
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +100,18 @@ func TestClaudeSDKOfflineHandoff(t *testing.T) {
 		call.Arguments != `{"value":"fixture"}` || text != "" {
 		t.Fatalf("unexpected handoff: err=%v calls=%d requests=%d", err, calls, hits.Load())
 	}
+	if mode == "close" {
+		r.Close()
+		s, err := r.openSession(sdkModel)
+		if err != nil {
+			t.Fatal("failed to reclaim suspended profile", err)
+		}
+		s.close()
+		if hits.Load() != 1 {
+			t.Fatal("resumed after close")
+		}
+		return
+	}
 	if err := os.WriteFile(clientFile, []byte(rand.Text()), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +122,15 @@ func TestClaudeSDKOfflineHandoff(t *testing.T) {
 	c, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": call.Arguments})
 	result, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": call.ID, "output": string(marker)})
 	q.Input = append(q.Input, c, result)
+	if mode == "changed-account" {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(r.Binary), "account-changed"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RunObserved(ctx, q, emit, []string{sdkModel}, nil); !errors.Is(err, account.ErrMismatch) || calls != 1 || text != "" || hits.Load() != 1 {
+			t.Fatalf("resumed after account change: err=%v requests=%d", err, hits.Load())
+		}
+		return
+	}
 	if err := r.RunObserved(ctx, q, emit, []string{sdkModel}, nil); err != nil || calls != 1 || text != "SDK_OK" || hits.Load() != 2 {
 		t.Fatalf("unexpected continuation: err=%v calls=%d requests=%d", err, calls, hits.Load())
 	}
