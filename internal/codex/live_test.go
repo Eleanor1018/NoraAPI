@@ -149,8 +149,17 @@ func exerciseLocalTool(t *testing.T, ctx context.Context, origin, key, model str
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "SHELL=/bin/sh", "CODEX_API_KEY=" + key}
 	cmd.Dir = dir
 	out, err := cmd.Output()
-	var commands, markerReads int
-	var found bool
+	commands, markerReads, found := localToolEvidence(out, marker)
+	// Distinguish local tool execution from the model's final answer. The
+	// command, marker and tool output must not appear in the test logs.
+	t.Logf("client commands=%d marker_reads=%d reply_match=%t", commands, markerReads, found)
+	if err != nil || commands != 1 || markerReads != 1 || !found {
+		t.Fatalf("Codex did not complete the local tool round trip (process error %v, %d output bytes)", err, len(out))
+	}
+	t.Log("client-local file tool and final reply verified")
+}
+
+func localToolEvidence(out []byte, marker string) (commands, markerReads int, found bool) {
 	for _, line := range bytes.Split(out, []byte("\n")) {
 		var e struct {
 			Type string
@@ -173,11 +182,29 @@ func exerciseLocalTool(t *testing.T, ctx context.Context, origin, key, model str
 			found = strings.TrimSpace(e.Item.Text) == marker
 		}
 	}
-	// Distinguish local tool execution from the model's final answer. The
-	// command, marker and tool output must not appear in the test logs.
-	t.Logf("client commands=%d marker_reads=%d reply_match=%t", commands, markerReads, found)
-	if err != nil || !found {
-		t.Fatalf("Codex did not complete the local tool round trip (process error %v, %d output bytes)", err, len(out))
+	return
+}
+
+func TestLocalToolEvidence(t *testing.T) {
+	const reply = `{"type":"item.completed","item":{"type":"agent_message","text":"fixture"}}`
+	const read = `{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"fixture","exit_code":0}}` + "\n"
+	for _, tc := range []struct {
+		name, events    string
+		commands, reads int
+		matched         bool
+	}{
+		{"verified", read + reply, 1, 1, true},
+		{"answer alone", reply, 0, 0, true},
+		{"failed command", strings.Replace(read, `"exit_code":0`, `"exit_code":1`, 1) + reply, 1, 0, true},
+		{"wrong marker", strings.Replace(read, "fixture", "other", 1) + reply, 1, 0, true},
+		{"extra command", read + read + reply, 2, 2, true},
+		{"missing reply", read, 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commands, reads, matched := localToolEvidence([]byte(tc.events), "fixture")
+			if commands != tc.commands || reads != tc.reads || matched != tc.matched {
+				t.Fatalf("commands=%d marker_reads=%d reply_match=%t", commands, reads, matched)
+			}
+		})
 	}
-	t.Log("client-local file tool and final reply verified")
 }
