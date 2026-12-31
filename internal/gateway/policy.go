@@ -195,6 +195,15 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	if route.Kind == scheduler.API && !foreground(fields, protocol) {
 		return admission{}, "invalid_request"
 	}
+	// A text-only route cannot honor a client tool declaration. Reject it
+	// before charging the key or binding a conversation to a Runner.
+	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" {
+		for _, key := range []string{"tools", "tool_choice", "toolConfig", "tool_config", "mcp_servers"} {
+			if fields[key] != nil {
+				return admission{}, "client_tools_unsupported"
+			}
+		}
+	}
 	if k.MaxConcurrency > 0 && k.active >= k.MaxConcurrency {
 		return admission{}, "key_concurrency"
 	}
@@ -255,7 +264,7 @@ func (w *responseWriter) deny(r *http.Request, reason string) {
 	switch reason {
 	case "key_concurrency", "key_rate_limited":
 		protocolError(w, r, turn.ErrBusy)
-	case "invalid_request":
+	case "invalid_request", "client_tools_unsupported":
 		protocolError(w, r, turn.ErrInvalid)
 	case "model_unavailable":
 		protocolError(w, r, turn.ErrModel)

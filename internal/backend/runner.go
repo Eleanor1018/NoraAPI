@@ -44,7 +44,7 @@ func Runner(client worker.Client) Endpoint {
 			var hasOutput bool
 			err := client.Run(ctx, req, func(event turn.Event) error {
 				if textOnly && event.Call != nil {
-					return turn.ErrUnavailable
+					return turn.ErrToolBlocked
 				}
 				if event.Usage != nil {
 					rec.Usage = *event.Usage

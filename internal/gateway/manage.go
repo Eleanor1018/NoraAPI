@@ -59,7 +59,7 @@ func (g *Gateway) createSeat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.Seats = append(s.Seats, seat)
 		return func() {
-			g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity}}, nil)
+			g.pool.Extend([]scheduler.Seat{{ID: seat.ID, Capacity: seat.Capacity, Managed: true}}, nil)
 			g.clients[seat.ID] = g.client(seat.ID)
 		}, 201
 	})
@@ -140,6 +140,44 @@ func (g *Gateway) revokeKey(w http.ResponseWriter, r *http.Request) {
 				}
 				delete(g.keys, k.Digest)
 			}, 204
+		}
+		return nil, 404
+	})
+	if code != 204 {
+		reject(w, code)
+		return
+	}
+	w.WriteHeader(code)
+}
+
+// Only persisted operator-created seats are editable. Compare the value
+// displayed to the operator before publishing the new limit.
+func (g *Gateway) resizeSeat(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Capacity int `json:"capacity"`
+		Expected int `json:"expected_capacity"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	id := r.PathValue("id")
+	if !identifier.MatchString(id) || input.Capacity < 1 || input.Capacity > 65536 || input.Expected < 1 || input.Expected > 65536 {
+		reject(w, 400)
+		return
+	}
+	code := g.change(r, func(s *overlay) (func(), int) {
+		for i, seat := range s.Seats {
+			if seat.ID != id {
+				continue
+			}
+			if seat.Capacity != input.Expected {
+				return nil, 409
+			}
+			if seat.Capacity == input.Capacity {
+				return nil, 204
+			}
+			s.Seats[i].Capacity = input.Capacity
+			return func() { g.pool.SetCapacity(id, input.Capacity) }, 204
 		}
 		return nil, 404
 	})

@@ -17,6 +17,7 @@ import (
 )
 
 type Seat struct {
+	Managed         bool `json:"managed,omitempty"`
 	round           uint64
 	lastProject     string
 	PausedProviders []string `json:"paused_providers,omitempty"`
@@ -130,7 +131,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, s := range seats {
-		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity}
+		p.seats[s.ID] = &Seat{ID: s.ID, Capacity: s.Capacity, Managed: s.Managed}
 	}
 	for _, spec := range workers {
 		w := Worker{Scheduling: Policy{Weight: 1}, Pending: spec.Pending, ID: spec.ID, Seat: spec.Seat, Provider: spec.Provider, Model: spec.Model,
@@ -714,4 +715,20 @@ func (p *Pool) PausedProviders(seat string) []string {
 		return slices.Clone(s.PausedProviders)
 	}
 	return nil
+}
+
+// SetCapacity applies a committed seat limit to future reservations. Existing
+// leases may exceed the new limit temporarily and must finish normally.
+func (p *Pool) SetCapacity(id string, capacity int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seat := p.seats[id]
+	if seat == nil || capacity < 1 || capacity > 65536 {
+		return
+	}
+	previous := seat.Capacity
+	seat.Capacity = capacity
+	if capacity > previous {
+		p.dispatch()
+	}
 }

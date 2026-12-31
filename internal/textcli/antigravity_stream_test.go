@@ -77,3 +77,37 @@ func TestAgyCumulativeUsage(t *testing.T) {
 		t.Fatal("assumed missing baseline was zero")
 	}
 }
+
+func TestAgyToolRejectionPrecedesSuccess(t *testing.T) {
+	const init = `{"event":"init","conversation_id":"one","init":{"model":"gemini-test","tools":["manage_task"]}}` + "\n"
+	const delta = `{"event":"step_update","step_update":{"conversation_id":"one","step_type":"agent_response","state":"DONE","text_delta":"ok"}}` + "\n"
+	const final = `{"event":"result","result":{"conversation_id":"one","status":"SUCCESS","num_turns":1,"response":"ok","usage":{"input_tokens":1}}}` + "\n"
+	for _, tc := range []struct {
+		name, step string
+		want       error
+	}{
+		{"active", `"step_type":"tool","state":"ACTIVE"`, turn.ErrToolBlocked},
+		{"denied", `"step_type":"tool","state":"ERROR","tool_info":{"error":{"message":"private"}}`, turn.ErrToolBlocked},
+		{"done", `"step_type":"tool","state":"DONE"`, turn.ErrToolBlocked},
+		{"mixed", `"step_type":"agent_response","state":"DONE","tool_info":{"parameters":{"private":true}}`, turn.ErrToolBlocked},
+		{"other_failure", `"step_type":"agent_response","state":"ERROR"`, turn.ErrUnavailable},
+		{"unknown", `"step_type":"unexpected","state":"DONE"`, turn.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := `{"event":"step_update","step_update":{"conversation_id":"one","text_delta":"private",` + tc.step + "}}\n"
+			for input, wantText := range map[string]string{init + step + delta + final: "", init + delta + step + final: "ok"} {
+				var got string
+				err := readAgyStream(strings.NewReader(input), "gemini-test", func(e turn.Event) error {
+					if e.Call != nil || e.Usage != nil {
+						t.Fatal("delivered tool or usage on a rejected stream")
+					}
+					got += e.Delta
+					return nil
+				}, func() { t.Fatal("accepted rejected turn") })
+				if err != tc.want || got != wantText {
+					t.Fatalf("unexpected classification or output: %v", err)
+				}
+			}
+		})
+	}
+}

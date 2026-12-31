@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ const agyOfflineModel = "gemini-4-neon-high"
 func TestAntigravityOfflineCLI(t *testing.T) {
 	cli := os.Getenv("NORA_ANTIGRAVITY_OFFLINE_CLI")
 	if cli == "" {
-		t.Skip("point NORA_ANTIGRAVITY_OFFLINE_CLI at the agy 1.6.4 executable")
+		t.Skip("point NORA_ANTIGRAVITY_OFFLINE_CLI at the agy executable to test")
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
@@ -39,15 +40,24 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 	}
 	r := agyFixture(t)
 	r.Binary = cli
+	const call = `{"functionCall":{"id":"offline-call-id","name":"manage_task","args":{"Action":"list"}}}`
+	const denied = "tool call denied by pre-tool hook: text only"
 	for _, tc := range []struct {
-		name, part, denied string
+		name, part, denied, text string
 	}{
-		{"text", `{"text":"offline-response"}`, ""},
-		{"manage_task", `{"functionCall":{"name":"manage_task","args":{"Action":"list"}}}`, "tool call denied by pre-tool hook: text only"},
-		{"read_file", `{"functionCall":{"name":"read_file","args":{"Path":"/offline-witness"}}}`, `unknown tool: \"read_file\"`},
-		{"run_command", `{"functionCall":{"name":"run_command","args":{"CommandLine":"echo unexpected","toolSummary":"Test command","WaitMsBeforeAsync":500}}}`, `unknown tool: \"run_command\"`},
+		{"text", `{"text":"offline-response"}`, "", "offline-response"},
+		{"quoted_call", `{"text":"{\"functionCall\":{\"name\":\"client_read\"}}"}`, "", `{"functionCall":{"name":"client_read"}}`},
+		{"cancel", "", "", ""},
+		{"manage_task", `{"functionCall":{"name":"manage_task","args":{"Action":"list"}}}`, denied, ""},
+		{"mixed", `{"text":"partial"},` + call, denied, "partial"},
+		{"duplicate_id", call + "," + call, denied, ""},
+		{"client_read", `{"functionCall":{"id":"offline-call-id","name":"client_read","args":{}}}`, `unknown tool: \"client_read\"`, ""},
+		{"read_file", `{"functionCall":{"name":"read_file","args":{"Path":"/offline-witness"}}}`, `unknown tool: \"read_file\"`, ""},
+		{"run_command", `{"functionCall":{"name":"run_command","args":{"CommandLine":"printf unexpected > runner-witness","toolSummary":"Test command","WaitMsBeforeAsync":500}}}`, `unknown tool: \"run_command\"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if requests.Add(1) != 1 || req.Method != "POST" || req.URL.Path != "/v1beta/models/gemini-4-neon:streamGenerateContent" {
@@ -68,20 +78,42 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 				// init.tools includes the CLI's whole registry. Check what the
 				// model actually received, including the residual task tool.
 				if len(body.Tools) != 1 || len(body.Tools[0].FunctionDeclarations) != 1 || body.Tools[0].FunctionDeclarations[0].Name != "manage_task" {
-					t.Errorf("unexpected tool declarations: %+v", body.Tools)
+					t.Error("unexpected tool declarations")
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.name == "cancel" {
+					w.(http.Flusher).Flush()
+					cancel()
+					select {
+					case <-req.Context().Done():
+					case <-time.After(4 * time.Second):
+						t.Error("cancelled CLI did not drop the model connection")
+					}
+					return
+				}
 				fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":12,"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", tc.part)
 			}))
 			defer server.Close()
 
-			out := runOfflineAgy(t, r, server)
+			out, err := runOfflineAgy(t, ctx, r, server, tc.name == "duplicate_id")
 			if requests.Load() != 1 {
 				t.Fatalf("got %d model calls, want one", requests.Load())
 			}
+			if tc.name == "cancel" {
+				if !errors.Is(err, context.Canceled) || bytes.Contains(out, []byte(`"event":"result"`)) {
+					t.Fatal("offline CLI did not terminate on cancellation")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			var text string
 			var total, input, cached int64
-			err := readAgyStream(bytes.NewReader(out), agyOfflineModel, func(e turn.Event) error {
+			err = readAgyStream(bytes.NewReader(out), agyOfflineModel, func(e turn.Event) error {
+				if e.Call != nil || (tc.denied != "" && e.Usage != nil) {
+					t.Fatal("unexpected tool or terminal usage on a blocked turn")
+				}
 				text += e.Delta
 				if e.Usage != nil && e.Usage.Total != nil {
 					total += *e.Usage.Total
@@ -92,16 +124,24 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 				}
 				return nil
 			}, nil)
+			if strings.TrimSpace(text) != tc.text {
+				t.Fatal("unexpected visible text")
+			}
 			if tc.denied == "" {
-				if err != nil || strings.TrimSpace(text) != "offline-response" || total != 23 || input != 20 || cached != 12 {
-					t.Fatalf("text=%q input=%d cached=%d total=%d err=%v", text, input, cached, total, err)
+				if err != nil || total != 23 || input != 20 || cached != 12 {
+					t.Fatalf("input=%d cached=%d total=%d err=%v", input, cached, total, err)
 				}
 				return
 			}
 			// The CLI can report SUCCESS after a blocked tool. Check both
 			// pre-execution denial and rejection by the production parser.
-			if !bytes.Contains(out, []byte(tc.denied)) || !errors.Is(err, turn.ErrUnavailable) || text != "" {
-				t.Fatalf("unexpected tool outcome: %v, %s", err, out)
+			if !bytes.Contains(out, []byte(tc.denied)) || !errors.Is(err, turn.ErrToolBlocked) {
+				t.Fatalf("missing denial or wrong tool outcome: %v", err)
+			}
+			var terminal agyEvent
+			lines := bytes.Split(bytes.TrimSpace(out), []byte{'\n'})
+			if json.Unmarshal(lines[len(lines)-1], &terminal) != nil || terminal.Event != "result" || terminal.Result.Status != "SUCCESS" || strings.TrimSpace(terminal.Result.Response) != tc.text {
+				t.Fatal("unexpected CLI terminal event after denial")
 			}
 		})
 	}
@@ -113,10 +153,12 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 	}
 }
 
-func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server) []byte {
+func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest.Server, probeID bool) ([]byte, error) {
 	t.Helper()
 	var out []byte
+	var home string
 	err := r.withSession(agyOfflineModel, func(s session) error {
+		home = filepath.Dir(s.dir)
 		i := slices.Index(s.args, "--settings")
 		var settings map[string]any
 		if i < 0 || i+1 >= len(s.args) || json.Unmarshal([]byte(s.args[i+1]), &settings) != nil {
@@ -129,8 +171,6 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server) []byte {
 		}
 		s.args[i+1] = string(data)
 		s.env = append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL)
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cancel()
 		cmd := r.command(ctx, s.dir, s.env, s.args)
 		i = slices.Index(cmd.Args, "-p")
 		if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
@@ -144,16 +184,83 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server) []byte {
 (deny file-read-data file-write* (subpath "/Users"))
 (allow file-read-data (literal (param "AGY")))
 `, server.Listener.Addr().(*net.TCPAddr).Port)
-		cmd.Stdin = bytes.NewReader(agyInput([]byte("offline-prompt")))
-		cmd.Stderr = os.Stderr
+		input := agyInput([]byte("offline-prompt"))
+		var checkIDs func()
+		if probeID {
+			checkIDs = observeAgyHook(t, home)
+			// A negative probe only. Runner never sends speculative frames.
+			input = append(input, []byte(`{"event":"tool_result","tool_result":{"id":"offline-call-id","result":"offline-client-data"}}`+"\n")...)
+		}
+		cmd.Stdin = bytes.NewReader(input)
+		var stderr probeBuffer
+		cmd.Stderr = &stderr
 		out, err = cmd.Output()
 		if cmd.Process != nil {
 			cleanupGroup(cmd)
 		}
-		return err
+		if _, err := os.Lstat(filepath.Join(s.dir, "runner-witness")); !os.IsNotExist(err) {
+			t.Fatal("runner-side command witness present or unreadable")
+		}
+		if ctx.Err() != nil && err != nil && cmd.ProcessState != nil && !cmd.ProcessState.Success() {
+			return ctx.Err()
+		}
+		if err != nil || cmd.ProcessState.ExitCode() != 0 {
+			t.Fatal("offline CLI did not exit cleanly")
+		}
+		if probeID {
+			checkIDs()
+			if bytes.Contains(out, []byte("offline-call-id")) || !bytes.Contains(stderr.data.Bytes(), []byte(`ignoring unsupported stream input message event "tool_result"`)) {
+				t.Fatal("recheck CLI call ID and result forwarding support")
+			}
+		}
+		return nil
 	})
+	if home != "" {
+		if _, statErr := os.Stat(home); !os.IsNotExist(statErr) {
+			t.Fatal("offline CLI workspace not released")
+		}
+	}
+	return out, err
+}
+
+// Observe the synthetic hook input through a private pipe. Preserve the deny
+// decision, never write payloads to disk and keep the other cases unmodified.
+func observeAgyHook(t *testing.T, home string) func() {
+	t.Helper()
+	path := filepath.Join(home, "hook.fifo")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return out
+	t.Cleanup(func() { syscall.Close(fd) })
+	hooks := strings.Replace(agyHooks, `"command":"printf`, `"command":"IFS= read -r hook || :; printf '%s\\n' \"$hook\" > \"$HOME/hook.fifo\"; printf`, 1)
+	if hooks == agyHooks || os.WriteFile(filepath.Join(home, ".gemini", "config", "hooks.json"), []byte(hooks), 0600) != nil {
+		t.Fatal("failed to instrument the offline pre-tool hook")
+	}
+	return func() {
+		t.Helper()
+		buf := make([]byte, 16<<10)
+		n, err := syscall.Read(fd, buf)
+		if err != nil || n <= 0 || n == len(buf) {
+			t.Fatal("missing or oversized offline hook payload")
+		}
+		lines := bytes.Split(bytes.TrimSpace(buf[:n]), []byte{'\n'})
+		if len(lines) != 2 {
+			t.Fatalf("got %d pre-tool events, want two", len(lines))
+		}
+		for _, line := range lines {
+			var event struct {
+				ToolCall struct {
+					ID, Name string
+					Args     struct{ Action string }
+				}
+			}
+			if json.Unmarshal(line, &event) != nil || event.ToolCall.ID != "offline-call-id" || event.ToolCall.Name != "manage_task" || event.ToolCall.Args.Action != "list" {
+				t.Fatal("hook did not surface the repeated synthetic call")
+			}
+		}
+	}
 }
