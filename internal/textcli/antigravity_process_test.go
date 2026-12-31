@@ -32,7 +32,7 @@ while IFS= read -r line;do
  case "$n:$line" in
   2:*original*) exit 1;;
   *:*testcancel*) read -r more;exit 1;;
-  *:*testtool*) echo '{"event":"step_update","step_update":{"conversation_id":"abc","step_type":"tool","state":"ACTIVE"}}';exit 1;;
+  *:*testtool*) echo '{"event":"step_update","step_update":{"conversation_id":"abc","step_type":"tool","state":"ERROR"}}';;
  esac
  echo '{"event":"step_update","step_update":{"conversation_id":"abc","step_type":"agent_response","state":"DONE","text_delta":"ok"}}'
  printf '{"event":"result","result":{"conversation_id":"abc","num_turns":%d,"response":"ok","status":"SUCCESS","usage":{"input_tokens":%d,"cache_read_tokens":%d}}}\n' "$n" "$((10*n))" "$((8*(n-1)))"
@@ -109,8 +109,12 @@ func TestAgyProcessTermination(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := followAgy(q, "testtool")
-	if err := r.Run(t.Context(), next, emit); !errors.Is(err, turn.ErrUnavailable) || r.slot.p != nil {
+	dir := r.slot.p.dir
+	if err := r.Run(t.Context(), next, emit); !errors.Is(err, turn.ErrToolBlocked) || r.slot.p != nil {
 		t.Fatal("tool", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("retained blocked conversation")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()

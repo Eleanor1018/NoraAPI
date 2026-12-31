@@ -26,7 +26,8 @@ type agyEvent struct {
 		Conversation string `json:"conversation_id"`
 		Type         string `json:"step_type"`
 		State        string
-		Delta        string `json:"text_delta"`
+		Delta        string    `json:"text_delta"`
+		ToolInfo     *struct{} `json:"tool_info"`
 	} `json:"step_update"`
 	Result struct {
 		Conversation     string `json:"conversation_id"`
@@ -110,7 +111,15 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 			a.id = e.Conversation
 		case "step_update":
 			s := e.Step
-			if a.id == "" || s.Conversation != a.id || (s.State != "ACTIVE" && s.State != "DONE") {
+			if a.id == "" || s.Conversation != a.id {
+				return "", turn.ErrUnavailable
+			}
+			// A denied tool can produce ERROR followed by SUCCESS. Classify
+			// the step before checking its state or emitting any text.
+			if s.Type == "tool" || s.ToolInfo != nil {
+				return "", turn.ErrToolBlocked
+			}
+			if s.State != "ACTIVE" && s.State != "DONE" {
 				return "", turn.ErrUnavailable
 			}
 			if s.Type == "user_input" {
