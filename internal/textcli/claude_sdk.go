@@ -250,7 +250,7 @@ func (h *claudeSDK) init(session string, line []byte) error {
 }
 
 func (h *claudeSDK) handoff(ctx context.Context) error {
-	if h.stream.call == nil || *h.stream.call != *h.mcp.call {
+	if h.mcp.call == nil || h.stream.call == nil || *h.stream.call != *h.mcp.call {
 		return turn.ErrToolBlocked
 	}
 	if ctx.Err() != nil {
@@ -345,8 +345,8 @@ func (s *claudeSDKStream) event(id string, e claudeSDKEvent, h *claudeSDK) error
 		}
 		switch e.Block.Type {
 		case "tool_use":
-			if s.text || h.replied || e.Block.Name != h.mcp.tool.wireName() || strings.TrimSpace(e.Block.ID) == "" ||
-				len(e.Block.ID) > 128 || string(e.Block.Input) != "{}" {
+			if s.text || h.replied || e.Block.Name != h.mcp.tool.wireName() || !sdkCallID.MatchString(e.Block.ID) ||
+				string(e.Block.Input) != "{}" {
 				return turn.ErrToolBlocked
 			}
 			s.call = &turn.Call{ID: e.Block.ID, Name: h.mcp.tool.Name}
@@ -381,9 +381,12 @@ func (s *claudeSDKStream) event(id string, e claudeSDKEvent, h *claudeSDK) error
 		s.index++
 		s.block, s.complete = "", false
 	case "message_delta":
-		if s.reason != "" || s.block != "" || (s.call != nil && e.Delta.StopReason != "tool_use") ||
-			(s.call == nil && (!s.text || e.Delta.StopReason != "end_turn")) {
-			return turn.ErrToolBlocked
+		if s.call != nil || claudeToolBlock(e.Delta.StopReason) {
+			if s.reason != "" || s.block != "" || s.call == nil || e.Delta.StopReason != "tool_use" {
+				return turn.ErrToolBlocked
+			}
+		} else if s.reason != "" || s.block != "" || !s.text || e.Delta.StopReason != "end_turn" {
+			return turn.ErrUnavailable
 		}
 		s.reason = e.Delta.StopReason
 	case "message_stop":
