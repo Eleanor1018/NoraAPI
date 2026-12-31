@@ -89,6 +89,10 @@ var (
 	ErrModel       = errors.New("model not available")
 )
 
+// ErrToolBlocked marks a prohibited tool event from a text-only Runner.
+// It is never evidence of a quota, login or model permission failure.
+var ErrToolBlocked = fmt.Errorf("runner tool blocked: %w", ErrUnavailable)
+
 // ErrModelDenied is definitive evidence about one Runner model. It never
 // implies a login failure, shared quota exhaustion or a malformed client request.
 var ErrModelDenied = fmt.Errorf("model denied by provider: %w", ErrUnavailable)
