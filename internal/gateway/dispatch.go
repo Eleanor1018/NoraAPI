@@ -69,6 +69,9 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		digest := auth.Platform(r)
 		a, reason := g.admit(digest, model, protocol, fields, countOnly)
 		if reason != "" {
+			if a.route.Kind != "" {
+				out.record.Model, out.record.Provider, out.record.Kind = model, a.route.Provider, a.route.Kind
+			}
 			out.deny(r, reason)
 			return
 		}

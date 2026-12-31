@@ -78,7 +78,7 @@ func TestGeminiSubscriptionRouting(t *testing.T) {
 	out := httptest.NewRecorder()
 	h.ServeHTTP(out, req)
 	rejected := requestLog(t, h, "?request_id="+out.Header().Get("X-Request-ID"), "private-a", "private-input").Items
-	if out.Code != 400 || len(rejected) != 1 || rejected[0].Reason != "invalid_request" || rejected[0].Backend != "" || rejected[0].Selection != "" || g.pool.Status().Failed != 0 {
+	if out.Code != 400 || len(rejected) != 1 || rejected[0].Reason != "client_tools_unsupported" || rejected[0].Model != "alpha" || rejected[0].Provider != "antigravity" || rejected[0].Backend != "" || rejected[0].Selection != "" || g.pool.Status().Failed != 0 {
 		t.Fatalf("local protocol rejection counted as dispatch: %+v", rejected)
 	}
 	send("private-a", "east", "priority", "")

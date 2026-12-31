@@ -200,7 +200,10 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && !(route.ClaudeSDK && protocol == backend.Anthropic) {
 		for _, key := range []string{"tools", "tool_choice", "toolConfig", "tool_config", "mcp_servers"} {
 			if fields[key] != nil {
-				return admission{}, "client_tools_unsupported"
+				if protocol == backend.Responses && ((key == "tool_choice" && (string(fields[key]) == `"none"` || string(fields[key]) == `"auto"`)) || (key == "tools" && string(fields[key]) == "[]")) {
+					continue
+				}
+				return admission{route: route}, "client_tools_unsupported"
 			}
 		}
 	}
