@@ -76,7 +76,7 @@ func Runner(client worker.Client) Endpoint {
 			return err
 		}
 		if rec.Protocol == Gemini || rec.Protocol == Anthropic {
-			return nativeTurn(w, r, body, rec, run, !codex && !sdk)
+			return nativeTurn(w, r, body, rec, run, client.Identity)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		result := turn.ErrLocalInvalid
@@ -100,16 +100,19 @@ func Runner(client worker.Client) Endpoint {
 
 // The caller has already authorized the public model and reserved the
 // selected Runner. Neither the request body nor a codec can override it.
-func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record, run turn.Execute, textOnly bool) error {
+func nativeTurn(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record, run turn.Execute, identity worker.Identity) error {
 	stream := &bridge.Stream{Writer: w}
 	var req turn.Request
+	textOnly := identity.Provider != "codex" && identity.Provider != ""
 	var codec bridge.Encoder
 	var err error
 	switch rec.Protocol {
 	case Anthropic:
 		var streaming bool
 		decode := bridge.DecodeAnthropic
-		if textOnly {
+		if identity.ClaudeSDK {
+			decode = bridge.DecodeClaudeSDK
+		} else if textOnly {
 			decode = bridge.DecodeAnthropicText
 		}
 		req, streaming, err = decode(body, rec.Model)

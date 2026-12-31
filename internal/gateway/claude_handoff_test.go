@@ -61,6 +61,8 @@ func TestClaudeSDKMessages(t *testing.T) {
 		code                     int
 	}{
 		{"KEY", "", input, "invalid_request_error", 400},
+		{"KEY", "same", input + strings.Replace(pair, `"type":"tool_result"`, `"type":"tool_result","is_error":true`, 1), "invalid_request_error", 400},
+		{"KEY", "same", strings.Replace(input, `"tools"`, `"metadata":{},"tools"`, 1), "invalid_request_error", 400},
 		{"KEY", "same", input, `"id":"call_A"`, 200},
 		{"CLIENT", "same", input + pair, "invalid_request_error", 400},
 		{"KEY", "same", input + pair, "done", 200},

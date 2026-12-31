@@ -8,6 +8,7 @@ import (
 )
 
 type anthropicRequest struct {
+	Model     string
 	System    json.RawMessage
 	Stream    bool
 	MaxTokens *int64 `json:"max_tokens"`
@@ -43,13 +44,33 @@ func DecodeAnthropic(body []byte, model string) (turn.Request, bool, error) {
 		return turn.Request{}, false, turn.ErrInvalid
 	}
 	req := turn.Request{Model: model}
-	if err := in.decode(&req); err != nil {
+	if err := in.decode(&req, false); err != nil {
 		return turn.Request{}, false, turn.ErrInvalid
 	}
 	return req, in.Stream, nil
 }
 
-func (in *anthropicRequest) decode(req *turn.Request) error {
+// DecodeClaudeSDK keeps the text path closed by default. A denied tool must
+// never be acknowledged as successful MCP output by the suspended CLI.
+func DecodeClaudeSDK(body []byte, model string) (turn.Request, bool, error) {
+	var in anthropicRequest
+	if !strictJSON(body, &in) {
+		return turn.Request{}, false, turn.ErrInvalid
+	}
+	if len(in.Tools) == 0 {
+		return DecodeAnthropicText(body, model)
+	}
+	if len(in.Tools) != 1 || in.Thinking != nil || in.OutputConfig.Effort != "" || in.ToolChoice != nil && in.ToolChoice.Type != "auto" {
+		return turn.Request{}, false, turn.ErrInvalid
+	}
+	req := turn.Request{Model: model}
+	if err := in.decode(&req, true); err != nil {
+		return turn.Request{}, false, err
+	}
+	return req, in.Stream, nil
+}
+
+func (in *anthropicRequest) decode(req *turn.Request, sdk bool) error {
 	if (in.MaxTokens != nil && *in.MaxTokens <= 0) || len(in.StopSequences) > 0 ||
 		len(in.MCPServers) > 0 || in.Container != nil || in.OutputFormat != nil || in.OutputConfig.Format != nil {
 		return turn.ErrInvalid
@@ -115,7 +136,7 @@ func (in *anthropicRequest) decode(req *turn.Request) error {
 				}
 			case "thinking", "redacted_thinking":
 				// Provider-specific reasoning and signatures are not chat text.
-				if msg.Role != "assistant" {
+				if sdk || msg.Role != "assistant" {
 					return turn.ErrInvalid
 				}
 			case "tool_use":
@@ -125,7 +146,7 @@ func (in *anthropicRequest) decode(req *turn.Request) error {
 				}
 				pending++
 			case "tool_result":
-				if msg.Role != "user" || b.Status != "" {
+				if msg.Role != "user" || b.Status != "" || (sdk && b.IsError) {
 					return turn.ErrInvalid
 				}
 				result, err := anthropicText(b.Content)
