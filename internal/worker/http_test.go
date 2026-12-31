@@ -502,3 +502,24 @@ func TestModelDenialIsDistinctFromQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBlockedToolTerminal(t *testing.T) {
+	for _, provider := range []string{"claude", "gemini", "antigravity"} {
+		t.Run(provider, func(t *testing.T) {
+			id := Identity{ID: "pod", Provider: provider, AuthMode: account.Subscription, Seat: "s", Model: "m"}
+			srv := httptest.NewServer(Handler(id, "secret", runFunc(func(_ context.Context, _ turn.Request, emit turn.Emit) error {
+				if err := emit(turn.Event{Delta: "partial"}); err != nil {
+					return err
+				}
+				return fmt.Errorf("hidden tool name: %w", turn.ErrToolBlocked)
+			})))
+			defer srv.Close()
+			client := Client{Identity: id, URL: srv.URL, Secret: "secret"}
+			var seen string
+			err := client.Run(t.Context(), turn.Request{Model: "m"}, func(event turn.Event) error { seen += event.Delta; return nil })
+			if seen != "partial" || err != turn.ErrToolBlocked || turn.AffectsAdmission(err) {
+				t.Fatalf("unexpected terminal %q %v", seen, err)
+			}
+		})
+	}
+}

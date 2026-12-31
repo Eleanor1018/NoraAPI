@@ -304,3 +304,19 @@ func TestSubscriptionErrorPreservesUsage(t *testing.T) {
 		t.Fatal(err, total)
 	}
 }
+
+func TestInterceptBeforeTextSuccess(t *testing.T) {
+	for _, tc := range []struct{ provider, line string }{
+		{"gemini", `{"type":"tool_result","content":{"text":"hidden"}}`},
+		{"gemini", `{"type":"result","status":"success","stats":{"tool_calls":1}}`},
+		{"claude", `{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"tool_use"}}}`},
+		{"claude", `{"type":"stream_event","event":{"type":"message_start","message":{"content":[{"type":"tool_use"}]}}}`},
+		{"claude", `{"type":"stream_event","parent_tool_use_id":"private"}`},
+		{"claude", `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"private"}]}}`},
+	} {
+		err := readEvents(strings.NewReader(tc.line+"\n"), tc.provider, func(turn.Event) error { t.Fatal("unexpected output"); return nil }, nil)
+		if !errors.Is(err, turn.ErrToolBlocked) {
+			t.Errorf("%s: %v", tc.line, err)
+		}
+	}
+}

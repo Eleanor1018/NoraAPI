@@ -58,6 +58,8 @@ func terminal(err error) string {
 		return "model_denied"
 	case errors.Is(err, turn.ErrQuota):
 		return "quota"
+	case errors.Is(err, turn.ErrToolBlocked):
+		return "tool_blocked"
 	case errors.Is(err, turn.ErrInvalid):
 		return "invalid"
 	case errors.Is(err, turn.ErrBusy):
@@ -287,6 +289,8 @@ func (c Client) Run(ctx context.Context, req turn.Request, emit turn.Emit) error
 			result = turn.ErrModelDenied
 		case "quota":
 			result = turn.ErrQuota
+		case "tool_blocked":
+			result = turn.ErrToolBlocked
 		case "invalid":
 			result = turn.ErrInvalid
 		case "busy":
