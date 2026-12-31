@@ -19,7 +19,9 @@
 | 第三阶段 | 项目共享额度、角色审计与告警、Runner 部署自动化 |
 | 第四阶段 | 跨网关租约、故障切换、独立的集群扩缩容控制器 |
 
-第一阶段的网关、Runner 与管理台已部署至测试环境，运行 [29b4db4d](https://github.com/Eleanor1018/NoraAPI/tree/29b4db4d)。[空回复回归与公网复测](codex-tool-reliability.md)中 10 次本机命令及最终答复全部匹配，历史空消息仍需追踪。[双项目验收](fleet-acceptance.md)覆盖了两台主机、两端官方 CLI、公网 WSS、撤权和取消。双 Runner 仅在本地使用模拟上游通过，公网转派仍需第二台独立授权实例。
+第一阶段验收基线为 [29b4db4d](https://github.com/Eleanor1018/NoraAPI/tree/29b4db4d)。[空回复回归与公网复测](codex-tool-reliability.md)中 10 次本机命令及最终答复全部匹配，历史空消息仍需追踪。[双项目验收](fleet-acceptance.md)覆盖了两台主机、两端官方 CLI、公网 WSS、撤权和取消。双 Runner 仅在本地使用模拟上游通过，公网转派仍需第二台独立授权实例。
+
+第二阶段已部署 [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58)，包括并发调整和工具拒绝诊断。[Claude](claude-tools.md) 通过隔离的真实 CLI 单次工具往返，线上默认关闭。[Gemini](gemini-tools.md) 和 [Antigravity](antigravity-tools.md) 保持文本模式。接下来需要第二个账号独立授权并完成[公网双实例验收](fleet-acceptance.md#公网双实例验收单)，三家订阅也须分别记录真实账号结果。
 
 实测 Luna 通过指定实例的试调用。测试 Runner 的 Free 登录对 Sol 返回明确的 `modelNotFound`，另一登录直连成功。按实例和模型分别判断可用性。不要从单个账号推断全部订阅权益。试调与明确拒绝记录保留至 Gateway 重启，具体操作见[订阅试调](control-plane.md#逐模型试调与实例变更)。
 
