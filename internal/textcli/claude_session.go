@@ -18,6 +18,7 @@ type claudeSlot struct {
 	closed  bool
 }
 type claudeJob struct {
+	scope string
 	session
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -109,6 +110,14 @@ func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, pub
 	j := slot.pending
 	resume := j != nil
 	if resume {
+		if j.scope != q.Scope {
+			// Distinguish an unrelated new request from a cross-key result.
+			q.Tools = nil
+			if _, err := buildTranscript(q); err != nil {
+				return turn.ErrInvalid
+			}
+			return turn.ErrBusy
+		}
 		text, err := j.match.output(q)
 		if err != nil {
 			return err
@@ -148,7 +157,7 @@ func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, pub
 			return err
 		}
 		life, stop := context.WithTimeout(context.Background(), 10*time.Minute)
-		j = &claudeJob{session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
+		j = &claudeJob{scope: q.Scope, session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
 		slot.pending = j
 		defer func() {
 			if j.expiry == nil {

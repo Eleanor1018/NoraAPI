@@ -100,6 +100,11 @@ func offlineClaudeHandoff(t *testing.T, mode string) {
 		call.Arguments != `{"value":"fixture"}` || text != "" {
 		t.Fatalf("unexpected handoff: err=%v calls=%d requests=%d", err, calls, hits.Load())
 	}
+	other := q
+	other.Scope = strings.Repeat("b", 64)
+	if err := r.RunObserved(ctx, other, emit, []string{sdkModel}, nil); !errors.Is(err, turn.ErrBusy) || hits.Load() != 1 {
+		t.Fatal("foreign conversation was not backpressured", err)
+	}
 	if mode == "close" {
 		r.Close()
 		s, err := r.openSession(sdkModel)
@@ -122,6 +127,10 @@ func offlineClaudeHandoff(t *testing.T, mode string) {
 	c, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": call.Arguments})
 	result, _ := json.Marshal(map[string]string{"type": "function_call_output", "call_id": call.ID, "output": string(marker)})
 	q.Input = append(q.Input, c, result)
+	other.Input = q.Input
+	if err := r.RunObserved(ctx, other, emit, []string{sdkModel}, nil); !errors.Is(err, turn.ErrInvalid) || hits.Load() != 1 {
+		t.Fatal("foreign result was accepted", err)
+	}
 	if mode == "changed-account" {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(r.Binary), "account-changed"), nil, 0600); err != nil {
 			t.Fatal(err)
