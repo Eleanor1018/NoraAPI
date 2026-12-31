@@ -61,6 +61,22 @@ docker compose -f runner.yaml run --rm --no-deps runner -provider codex -verify
 
 在管理台创建容量为 1 的席位，添加同 ID、席位和模型的 Codex 订阅反向 Runner。将独立的实例密钥作为 `NORA_WORKER_KEY` 写入该主机的 `runner.env`，权限 0600。执行 `docker compose -f runner.yaml up -d`，确认实例已连接且账号已核验。停止或更新时保留两个独立数据卷。
 
+### 加州主机的独立登录容器
+
+仅用于实际部署在美国加州的 Linux 主机。每个账号各用一个目录、一份 `.env` 和独立的 Compose 项目名。目录内同时放置 [runner.yaml](runner.yaml)、[runner.california.yaml](runner.california.yaml) 和 [california.timezone](california.timezone)。首次登录前准备空的 `runner.env`。采用此方式时以以下命令替代上面的通用登录步骤，后续始终用同一组项目名与配置文件。
+
+```sh
+california_compose() {
+  docker compose -p nora-codex-second -f runner.yaml -f runner.california.yaml "$@"
+}
+california_compose --profile login run --rm --no-deps login
+# Fill runner.env, verify the account and register the instance before startup.
+california_compose run --rm --no-deps runner -provider codex -verify
+california_compose up -d runner
+```
+
+登录服务仅挂载本项目状态卷和时区文件，不加载 `runner.env`。重新登录先排空、停止当前实例。检查镜像以非特权用户运行，宿主机具备对应时区文件，容器本地时间为 `America/Los_Angeles`，语言为 `en_US.UTF-8`。从同一容器网络核验实际出口、可用地址族和代理配置。环境变量不能改变公网出口，浏览器的网络和语言设置也独立于容器。登录码只在私密终端查看。第二台实例使用不同的实例 ID 和令牌，为该 ID 单独放行反向连接路径。
+
 ## 从客户端验收
 
 为这个席位创建独立项目，签发短期平台 Key，只允许刚才的一个公开模型。将平台 Key 注入本机的 `NORA_CLIENT_KEY` 环境变量。使用[客户端说明](../README.md#用管理台接通-codex)先验证短文本和流式输出，再在仓库执行以下测试。它会消耗该账号额度，使用隔离的本机 CLI 目录，不使用服务器登录文件。

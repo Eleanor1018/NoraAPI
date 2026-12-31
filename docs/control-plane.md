@@ -29,6 +29,7 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 | 操作 | 请求 | 请求体示例或结果 |
 | --- | --- | --- |
 | 新建席位 | `POST /admin/api/seats` | `{"id":"seat-a","capacity":2}` |
+| 修改席位并发 | `PUT /admin/api/seats/{id}/capacity` | `{"expected_capacity":1,"capacity":2}`。成功返回 204 |
 | 新建渠道 | `POST /admin/api/channels` | [直连 API 与模型映射](#渠道与模型)，创建后待验证 |
 | 新建后端 | `POST /admin/api/backends` | 订阅 Runner 可一次注册多个模型，保留单模型接入。成功返回 201 与后端 ID |
 | 更新实例调度 | `PUT /admin/api/workers/{id}/scheduling` | `{"priority":10,"weight":3,"reserve_percent":5}`。成功返回 204，策略可从状态接口的 `scheduling` 回读 |
@@ -37,6 +38,8 @@ go run ./cmd/admin-init -out "$NORA_ADMIN_ACCOUNT_FILE"
 | 签发密钥 | `POST /admin/api/keys` | `{"seat":"seat-a","name":"MacBook Pro"}`。201 响应仅此一次包含 `key` |
 | 编辑密钥权限 | `PUT /admin/api/keys/{id}` | 仅提交要变更的权限字段。成功返回 204 |
 | 吊销密钥 | `DELETE /admin/api/keys/{id}` | 用状态接口返回的 ID，成功返回 204，可重复调用 |
+
+从管理台调整席位并发时，`expected_capacity` 是打开编辑框时看到的旧值，两项均为 1 到 65536 的整数。旧值不符返回 409，刷新后再确认。静态清单中的席位不可在此修改，返回 404。已配置数据库时先持久化再更新调度。扩容会唤醒队列，缩容不取消在途请求，单个 CLI 实例仍然单并发。
 
 新建的反向 Runner 等待同一身份的实例上线。将 `secret` 安全地交给 Runner 作为 `NORA_WORKER_KEY`。直达模式改用 `"connection":"http"` 并提供 `url`。同席位的 Key 共享席位并发上限，各自独立授权和吊销。网关在接收请求和调度出队时检查凭据，已执行的请求仍可完成。清单中由环境变量注入的固定 Key 需在部署侧轮换。
 
@@ -248,6 +251,8 @@ curl -fsSG http://127.0.0.1:8080/admin/api/requests \
 | --- | --- |
 | `status`、`transport` | HTTP 状态和传输结果分别记录。0 代表网关还未写响应头。流在必需终态前结束时可见 `eof` |
 | `outcome`、`reason` | 已完成、失败、未完成、取消、拒绝分别为 `completed`、`failed`、`incomplete`、`cancelled`、`rejected`。原因用固定代码表示。HTTP 200 也可能包含模型失败 |
+| `client_tools_unsupported` | 请求所选路线仅支持文本。网关在派发前拒绝工具请求，检查所选模型和客户端的工具选项 |
+| `runner_tool_blocked` | 已派发，Runner 发现意外工具事件并中断。检查 CLI 版本与工具策略，已收到的部分文字不能作为成功终态 |
 | `selection` | 实际派发的选中原因。`affinity` 原实例，`only` 唯一可选，`quota` 额度保留，`priority` 优先级，`load` 负载或累计用量，`weight` 同层权重 |
 | `affinity_miss` | 原绑定未沿用时记录 `changed` 绑定变化、`offline` 离线、`blocked` 账号或模型不可用、`busy` 忙、`limited` 限速、`draining` 排空。无历史绑定时省略 |
 | `candidates`、`affinity`、`queue_ms` | 路由中已激活的候选实例总数、是否复用会话绑定、调度准入耗时。候选数包含暂时繁忙的实例 |
