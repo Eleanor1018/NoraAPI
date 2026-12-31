@@ -45,15 +45,6 @@ func (r Runner) WithAgyReuse() Runner {
 	return r
 }
 
-func (r Runner) Close() {
-	if r.slot != nil {
-		r.slot.mu.Lock()
-		defer r.slot.mu.Unlock()
-		r.slot.closed = true
-		r.slot.discard()
-	}
-}
-
 func (slot *agySlot) discard() {
 	if slot.idle != nil {
 		slot.idle.Stop()

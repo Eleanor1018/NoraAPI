@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
@@ -96,5 +98,55 @@ func TestNativeSubscriptionText(t *testing.T) {
 				t.Fatal("unexpected dispatch count or retained lease")
 			}
 		})
+	}
+}
+
+type toolAttempt struct{ unexpectedCall bool }
+
+func (s toolAttempt) Run(_ context.Context, _ turn.Request, emit turn.Emit) error {
+	if s.unexpectedCall {
+		return emit(turn.Event{Call: &turn.Call{Name: "private", ID: "never-expose", Arguments: "{}"}})
+	}
+	if err := emit(turn.Event{Delta: "partial"}); err != nil {
+		return err
+	}
+	return turn.ErrToolBlocked
+}
+
+func TestTextRunnerToolBoundaries(t *testing.T) {
+	tokens(t)
+	for _, provider := range []string{"claude", "gemini", "antigravity"} {
+		for _, callFrame := range []bool{false, true} {
+			t.Run(provider, func(t *testing.T) {
+				id := worker.Identity{ID: "home", Provider: provider, Seat: "s", Model: "model", AuthMode: account.Subscription}
+				srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), toolAttempt{callFrame}))
+				defer srv.Close()
+				g := nativeSubscription(t, provider, "model", srv.URL)
+				h := g.Handler(nil)
+				newKey(t, h, "CLIENT", `"models":["model"],"rpm":1`)
+				path, body := "/v1beta/models/model:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"private"}]}]}`
+				if provider == "claude" {
+					path, body = "/v1/messages", `{"stream":true,"model":"model","messages":[{"role":"user","content":"private"}]}`
+				}
+				for _, tc := range []struct {
+					input, reason, outcome string
+					status                 int
+				}{
+					{`{"tools":[{"name":"private"}],` + body[1:], "client_tools_unsupported", telemetry.Rejected, 400},
+					{body, "runner_tool_blocked", telemetry.Failed, map[bool]int{true: 503, false: 200}[callFrame]},
+				} {
+					res := call(h, "POST", path, "CLIENT", tc.input)
+					data := res.Body.String()
+					rows := requestLog(t, h, "?request_id="+res.Header().Get("X-Request-ID"), "private", "never-expose").Items
+					if len(rows) != 1 || rows[0].Reason != tc.reason || rows[0].Outcome != tc.outcome || res.Code != tc.status || strings.Contains(data, "private") || strings.Contains(data, "never-expose") || strings.Contains(data, "message_stop") || strings.Contains(data, "STOP") || (rows[0].Backend == "") != (tc.status == 400) {
+						t.Fatalf("bad classification HTTP %d, %s, %+v", res.Code, data, rows)
+					}
+				}
+				status := g.pool.Status()
+				if status.Queued != 0 || status.Seats[0].Active != 0 || status.Workers[0].Failed != 1 || status.Seats[0].Paused {
+					t.Fatal("tool policy changed pool state")
+				}
+			})
+		}
 	}
 }

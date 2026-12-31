@@ -144,6 +144,7 @@ func (g *Gateway) adminAPI() *http.ServeMux {
 	mux.HandleFunc("GET /admin/api/requests", g.listRequests)
 	mux.HandleFunc("GET /admin/api/metrics", g.metrics)
 	mux.HandleFunc("POST /admin/api/seats", g.createSeat)
+	mux.HandleFunc("PUT /admin/api/seats/{id}/capacity", g.resizeSeat)
 	mux.HandleFunc("POST /admin/api/projects", g.createProject)
 	mux.HandleFunc("PUT /admin/api/projects/{id}", g.updateProject)
 	mux.HandleFunc("POST /admin/api/keys", g.issueKey)

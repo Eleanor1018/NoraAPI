@@ -1,0 +1,218 @@
+package textcli
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+// One process can wait for one client-side result. No HTTP callbacks, gateway
+// credentials or request contexts survive the handoff.
+type claudeSlot struct {
+	mu      sync.Mutex
+	pending *claudeJob
+	closed  bool
+}
+type claudeJob struct {
+	session
+	ctx     context.Context
+	cancel  context.CancelFunc
+	updates chan account.Snapshot
+	events  chan turn.Event
+	result  chan string
+	done    chan struct{}
+	err     error // read after done
+	match   handoff
+	expiry  *time.Timer
+}
+
+func (r Runner) WithClaudeSDK() Runner {
+	if r.Provider == "claude" && r.Home != "" && r.Account != "" && r.Key == "" {
+		r.sdk = &claudeSlot{}
+	}
+	return r
+}
+
+func (r Runner) BeforeRefresh(context.Context) error {
+	if r.sdk != nil {
+		r.sdk.mu.Lock()
+		defer r.sdk.mu.Unlock()
+		if r.sdk.pending != nil {
+			return turn.ErrBusy
+		}
+	}
+	return nil
+}
+
+func (s *claudeSlot) discard() {
+	if j := s.pending; j != nil {
+		s.pending = nil
+		if j.expiry != nil {
+			j.expiry.Stop()
+		}
+		j.cancel()
+		<-j.done
+	}
+}
+
+func (j *claudeJob) send(e turn.Event) error {
+	select {
+	case <-j.ctx.Done():
+		return j.ctx.Err()
+	case j.events <- e:
+		return nil
+	}
+}
+
+func (j *claudeJob) exchange(c turn.Call) (string, error) {
+	if err := j.send(turn.Event{Call: &c}); err != nil {
+		return "", err
+	}
+	select {
+	case <-j.ctx.Done():
+		return "", j.ctx.Err()
+	case text := <-j.result:
+		return text, nil
+	}
+}
+
+func (r Runner) verifyClaude(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	a, err := r.claudeProbe(check, s.dir, s.env)
+	if err != nil {
+		return a, err
+	}
+	if publish != nil {
+		publish(a)
+	}
+	if a.Login != account.Verified || !a.Valid() || a.Blocked() {
+		return a, turn.ErrUnavailable
+	}
+	return a, nil
+}
+
+// RunObserved holds the slot mutex during foreground work. When exchange
+// suspends the CLI, only an exact continuation may consume the pending call.
+func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, publish func(account.Snapshot)) (err error) {
+	slot := r.sdk
+	if slot.closed || !handoffScope.MatchString(q.Scope) || q.ToolChoice != "" && q.ToolChoice != "auto" || ValidateClaudeSDKTools(q.Tools) != nil {
+		return turn.ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	j := slot.pending
+	resume := j != nil
+	if resume {
+		text, err := j.match.output(q)
+		if err != nil {
+			return err
+		}
+		if !j.expiry.Stop() {
+			slot.discard()
+			return turn.ErrInvalid
+		}
+		defer slot.discard()
+		if _, err = r.verifyClaude(ctx, j.session, publish); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case j.result <- text:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-j.done:
+			return turn.ErrUnavailable
+		}
+	} else {
+		plain := q
+		plain.Tools = nil
+		input, err := buildTranscript(plain)
+		if err != nil {
+			return err
+		}
+		s, err := r.openSession(q.Model)
+		if err != nil {
+			return err
+		}
+		a, err := r.verifyClaude(ctx, s, publish)
+		if err != nil {
+			s.close()
+			return err
+		}
+		life, stop := context.WithTimeout(context.Background(), 10*time.Minute)
+		j = &claudeJob{session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
+		slot.pending = j
+		defer func() {
+			if j.expiry == nil {
+				slot.discard()
+			}
+		}()
+		go func() {
+			defer close(j.done)
+			defer stop()
+			defer s.close()
+			j.err = r.runClaudeSDK(life, s, input, q.Tools, j.send, j.exchange, func(line []byte) error {
+				before := a
+				err := claudeSignal(line, &a)
+				if a.Primary != before.Primary || a.Secondary != before.Secondary {
+					// Only deliver observations while serving an attached request.
+					select {
+					case j.updates <- a:
+					case <-life.Done():
+						return life.Err()
+					}
+				}
+				return err
+			})
+		}()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-j.done:
+			if errors.Is(j.err, account.ErrLogin) || errors.Is(j.err, account.ErrMismatch) {
+				return errors.Join(j.err, account.ErrRestartRequired)
+			}
+			return j.err
+		case a := <-j.updates:
+			if publish != nil {
+				publish(a)
+			}
+		case e := <-j.events:
+			if e.Call != nil {
+				if resume {
+					return turn.ErrToolBlocked
+				}
+				j.match, err = checkpoint(q, *e.Call)
+				if err != nil {
+					return err
+				}
+			}
+			if err := emit(e); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if e.Call != nil {
+				j.expiry = time.AfterFunc(15*time.Second, func() {
+					slot.mu.Lock()
+					defer slot.mu.Unlock()
+					if slot.pending == j {
+						slot.discard()
+					}
+				})
+				return nil
+			}
+		}
+	}
+}

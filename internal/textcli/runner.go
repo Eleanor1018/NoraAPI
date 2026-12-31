@@ -23,9 +23,25 @@ import (
 )
 
 type Runner struct {
+	sdk                   *claudeSlot
 	slot                  *agySlot
 	Provider, Binary, Key string
 	Home, Account         string // Dedicated local profile and expected identity for subscription runs.
+}
+
+func (r Runner) Close() {
+	if r.sdk != nil {
+		r.sdk.mu.Lock()
+		r.sdk.closed = true
+		r.sdk.discard()
+		r.sdk.mu.Unlock()
+	}
+	if r.slot != nil {
+		r.slot.mu.Lock()
+		defer r.slot.mu.Unlock()
+		r.slot.closed = true
+		r.slot.discard()
+	}
 }
 
 type session struct {
@@ -161,6 +177,19 @@ func (r Runner) Run(ctx context.Context, q turn.Request, emit turn.Emit) error {
 func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit, models []string, publish func(account.Snapshot)) error {
 	if emit == nil || q.Effort != "" || (r.Provider == "antigravity" && !strings.HasPrefix(q.Model, "gemini-")) {
 		return turn.ErrInvalid
+	}
+	if r.sdk != nil {
+		r.sdk.mu.Lock()
+		defer r.sdk.mu.Unlock()
+		if r.sdk.closed {
+			return turn.ErrUnavailable
+		}
+		if len(q.Tools) > 0 {
+			return r.sdkTurn(ctx, q, emit, publish)
+		}
+		if r.sdk.pending != nil {
+			return turn.ErrBusy
+		}
 	}
 	input, err := buildTranscript(q)
 	if err != nil {
