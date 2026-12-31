@@ -117,6 +117,8 @@ func (w *responseWriter) failure(err error) (transport, outcome, reason string) 
 			return "complete", telemetry.Incomplete, "empty_output"
 		}
 		return "complete", telemetry.Failed, "empty_output"
+	case errors.Is(err, turn.ErrToolBlocked):
+		return "error", telemetry.Failed, "runner_tool_blocked"
 	case errors.Is(err, turn.ErrUpstreamInvalid):
 		return "error", telemetry.Failed, "upstream_invalid_request"
 	case errors.Is(err, turn.ErrInvalid):

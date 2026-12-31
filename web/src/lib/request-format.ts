@@ -86,6 +86,8 @@ const REASON_LABELS: Record<string, string> = {
   queue_timeout: '排队超时',
   rate_limited: '网关限流',
   upstream_rate_limited: '上游限流',
+  client_tools_unsupported: '该模型仅支持文本',
+  runner_tool_blocked: '实例已拦截工具调用',
   empty_output: '无正文或工具调用',
   upstream_error: '上游错误',
   account_unavailable: '账号不可用',
