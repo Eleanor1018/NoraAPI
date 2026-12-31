@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/account"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
@@ -27,10 +28,10 @@ const (
 	sdkName    = "mcp__nora__client"
 )
 
-// A synthetic key and endpoint are injected only in this test launcher.
+// A synthetic credential and endpoint are injected only in this test launcher.
 // Deny all network except this process's HTTP listener, deny keychain
-// access, and confine writes to the temporary process home. No auth probe.
-func offlineClaude(t *testing.T, origin string) (Runner, session) {
+// access, and confine writes to the temporary process home. Only auth status is mocked.
+func offlineClaude(t *testing.T, origin string, apiKey bool) Runner {
 	t.Helper()
 	bin := os.Getenv("NORA_CLAUDE_OFFLINE_CLI")
 	if bin == "" {
@@ -64,22 +65,26 @@ func offlineClaude(t *testing.T, origin string) (Runner, session) {
 	if err := os.Symlink(bin, filepath.Join(root, "claude")); err != nil {
 		t.Fatal(err)
 	}
+	credential := "CLAUDE_CODE_OAUTH_TOKEN"
+	if apiKey {
+		credential = "ANTHROPIC_API_KEY"
+	}
 	script := fmt.Sprintf(`#!/bin/sh
 set -eu
 dir=${0%%/*}
 test -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
-export ANTHROPIC_API_KEY=%q ANTHROPIC_BASE_URL=%q
+case "$*" in *"auth status --json")
+  echo checked >> "$dir/checks"
+  printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"probe@example.invalid","subscriptionType":"max","configDirectory":"%%s"}\n' "$CLAUDE_CONFIG_DIR"
+  exit 0;;
+esac
+export %s=%q ANTHROPIC_BASE_URL=%q
 exec /usr/bin/sandbox-exec -f "$dir/profile.sb" "$dir/claude" "$@"
-`, sdkFakeKey, origin)
+`, credential, sdkFakeKey, origin)
 	if err := os.WriteFile(r.Binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := r.openSession(sdkModel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.close)
-	return r, s
+	return r
 }
 
 func TestClaudeSDKOffline(t *testing.T) {
@@ -97,7 +102,7 @@ func TestClaudeSDKOffline(t *testing.T) {
 					}
 				}
 				raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-				if err != nil || r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != sdkFakeKey ||
+				if err != nil || r.URL.Path != "/v1/messages" || r.Header.Get("Authorization") != "Bearer "+sdkFakeKey || r.Header.Get("X-Api-Key") != "" ||
 					!bytes.Contains(raw, []byte("FIXTURE_INPUT")) || json.Unmarshal(raw, &req) != nil || len(req.Messages) == 0 {
 					t.Error("unexpected upstream request")
 					w.WriteHeader(400)
@@ -125,7 +130,12 @@ func TestClaudeSDKOffline(t *testing.T) {
 				claudeOfflineSSE(w, mode, runnerPath.Load().(string), hit)
 			}))
 			defer origin.Close()
-			r, s := offlineClaude(t, origin.URL)
+			r := offlineClaude(t, origin.URL, false)
+			s, openErr := r.openSession(sdkModel)
+			if openErr != nil {
+				t.Fatal(openErr)
+			}
+			defer s.close()
 			marker := filepath.Join(s.dir, "runner-marker")
 			runnerPath.Store(marker)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -138,7 +148,7 @@ func TestClaudeSDKOffline(t *testing.T) {
 				calls++
 				if (mode != "success" && mode != "cancel") || c.ID != "toolu_fixture" || c.Name != "client" ||
 					c.Arguments != `{"value":"fixture"}` || hits.Load() != 1 {
-					t.Fatal("invalid handoff")
+					return "", errors.New("invalid handoff")
 				}
 				if mode == "cancel" {
 					cancel()
@@ -161,7 +171,7 @@ func TestClaudeSDKOffline(t *testing.T) {
 				}
 				err = readEvents(bytes.NewReader(raw), "claude", emit, nil)
 			} else {
-				err = r.runClaudeSDK(ctx, s, input, []json.RawMessage{json.RawMessage(sdkDeclaration)}, emit, exchange, func([]byte) error { return nil })
+				err = r.runClaudeSDK(ctx, s, input, []json.RawMessage{json.RawMessage(sdkDeclaration)}, emit, exchange, func(line []byte) error { return claudeSignal(line, nil) })
 			}
 			want, wantCalls, wantHits, wantText := turn.ErrToolBlocked, 0, int32(1), ""
 			switch mode {
@@ -223,4 +233,30 @@ func claudeOfflineSSE(w io.Writer, mode, marker string, hit int32) {
 	}
 	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": reason, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 4}})
 	event("message_stop", map[string]any{})
+}
+
+func TestClaudeSDKOfflineRejectsMeteredKey(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != sdkFakeKey || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected credential")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		claudeOfflineSSE(w, "text", "", 1)
+	}))
+	defer origin.Close()
+	r := offlineClaude(t, origin.URL, true)
+	s, err := r.openSession(sdkModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	emit := func(turn.Event) error { return errors.New("unexpected output") }
+	exchange := func(turn.Call) (string, error) { return "", errors.New("unexpected handoff") }
+	err = r.runClaudeSDK(ctx, s, []byte("FIXTURE_INPUT"), []json.RawMessage{json.RawMessage(sdkDeclaration)}, emit, exchange,
+		func(line []byte) error { return claudeSignal(line, nil) })
+	if !errors.Is(err, account.ErrMismatch) {
+		t.Fatal("metered credential not detected", err)
+	}
 }
