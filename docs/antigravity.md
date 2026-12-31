@@ -4,7 +4,7 @@
 
 ## 接入
 
-本机验证环境为 macOS、`agy 1.6.4` 和专用 Google 测试账号。此适配器依赖该版本的配置、事件和用量格式。启动时检查版本，运行中请固定二进制，升级前先排空并重新跑离线验收。Windows 暂不支持这条路径。Linux 上请用独立容器或专用系统账号隔离文件和进程，尚未用真实订阅验收 Linux。
+已在 macOS 和 Linux amd64 上用 `agy 1.6.4` 与独立 Google 登录验证文本请求。此适配器依赖该版本的配置、事件和用量格式。启动时检查版本，运行中请固定二进制，升级前先排空并重新跑离线验收。Windows 暂不支持这条路径。Linux 上请用独立容器或专用系统账号隔离文件和进程。
 
 1. 在独立实例完成官方 `agy login`。使用单独的系统账号或隔离环境，避免读写桌面登录。`NORA_CLI_HOME` 指向这次登录所用的绝对 HOME 目录，权限为 `0700`。需使用官方 CLI 的文件登录方式，目录内的 `.gemini/antigravity-cli/antigravity-oauth-token-unified` 仅限本人读写。只有桌面钥匙串登录的实例不能直接接入。请勿导出或上传令牌。
 2. 在该环境执行 `agy login --status` 和 `agy models`，核对 Google 账号和确切的 Gemini 模型 ID。管理台「添加后端」选择 Runner、Antigravity CLI 和订阅。为实例分配席位，填写同一模型 ID 和连接地址。使用[多模型配置](runner-models.md)时，逐个填写授权的 Gemini 模型 ID。`antigravity` 是保留厂商名，已有同名 API 直连需先改名。
@@ -65,14 +65,36 @@ NORA_ANTIGRAVITY_OFFLINE_CLI="$(command -v agy)" \
   go test -race -count=1 -run 'TestAgy|TestAntigravity' ./internal/textcli
 ```
 
-### Linux 可行性
+## Linux 公网验收
 
-已在 macOS arm64 离线交叉编译 Linux amd64、arm64 的 Runner 和 `internal/textcli` 测试程序。两种架构均得到静态 ELF。此结果只覆盖 Go 程序。Linux 版 `agy` 的可用性、真实登录、凭据续期、工具拦截和用量仍需目标环境逐项验证。
+2026-12-31 UTC，Gateway [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58) 接入 [Linux Runner 6c187269](https://github.com/Eleanor1018/NoraAPI/tree/6c187269)。美国主机的独立非特权容器通过 HTTPS 反向连接，单独席位、并发 1。使用官方 Google 登录，未注入 Google API Key。CLI 列出 8 个 Gemini 档位，只注册并试调了 `gemini-4-hydrogen-low`，开启 `NORA_AGY_REUSE=1`。管理端读到周额度窗口。其他型号、凭据自动续期和长期稳定性尚待验证。
+
+**登录环境。** 容器使用美式英语、加州时区、系统 CA 证书、专属可写卷和临时工作目录。登录时把 HOME 设为专属目录，Runner 运行时用不同的 HOME，通过 `NORA_CLI_HOME` 指向专属目录。浏览器登录只将官方 CLI 的回调端口转发至操作端回环地址。手动模式遇到超时须在 CLI 重新发起授权，授权码只输入本次 CLI。
+
+在空白临时 HOME，限定同一登录链接，测试无标记、仅 macOS、仅 Linux 和两个标记同时存在。Linux 只有后两组被官方 CLI 识别。[隔离逻辑](../internal/textcli/antigravity.go)在 Linux 创建 `.gemini/antigravity-cli/antigravity-oauth-token-unified-session`，macOS 保留 `.gemini/antigravity-unified-session`。标记是本轮临时目录内的空文件，权限 0600。身份与模型仍由官方 CLI 核验。
+
+**公网结果。** 两组使用不同的临时单模型 Key。每组 Responses 流式首轮附 480 行合成数据，要求返回随机标记。续聊按原样带回历史。第二组另用新会话名重发同一份续聊请求。Gemini 两个原生入口分别用独立的短标记验证。以下不含管理端试调。
+
+| 请求 | 网关首字（ms） | 总耗时（ms） | 缓存读取 / 输入 Token |
+| --- | ---: | ---: | ---: |
+| A · Responses 首轮 | 4,183 | 4,285 | 0 / 6,726 |
+| A · 原会话续聊 | 1,759 | 1,886 | 4,671 / 6,873 |
+| A · generateContent | 4,019 | 4,096 | 0 / 474 |
+| B · Responses 首轮 | 3,572 | 3,674 | 0 / 6,725 |
+| B · 原会话续聊 | 2,297 | 2,428 | 4,670 / 6,874 |
+| B · 换会话重发 | 4,173 | 4,224 | 0 / 6,758 |
+| B · streamGenerateContent | 3,916 | 4,018 | 0 / 473 |
+
+七次均正常结束、标记正确、排队 0 ms。两次续聊均命中原实例，合计缓存 9,341 / 13,747（67.95%），网关首字均值 2,028 ms。全组缓存 9,341 / 34,903（26.76%）。首字为网关收到首个有效文本增量的时间，非流式客户端要等完整响应。样本只用于核对链路和缓存计数，未验证远端工具交接。两把临时 Key 已吊销。
+
+### Linux 复测
 
 在已有依赖缓存的 Linux 隔离环境，可先运行不需要官方 CLI 或登录的测试。
 
 ```sh
 GOPROXY=off go test -count=1 -run 'TestAgySharedSubscriptionLifecycle|TestAntigravity(Profile|Probe|Quota)$' ./internal/textcli
 ```
+
+模拟 CLI 的部分测试会创建临时可执行脚本，复测时可在独立断网容器里单独设置可执行的 TMPDIR，常驻实例无需改动。真实 CLI 的断网测试见[工具边界](antigravity-tools.md)。
 
 Linux 路径通过进程组清理子进程，不具备 macOS 的 `sandbox-exec` 规则。需要独立非特权运行环境、专用可写 HOME、允许创建符号链接的临时目录和 `/bin/sh`。真实验收前先核对目标架构上的官方 CLI 版本、文件登录方式与目录权限。在隔离环境内逐项检查登录状态、授权模型和额度，再通过 `-verify`。核验阶段不发推理请求。
