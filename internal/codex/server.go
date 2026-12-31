@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Eleanor1018/NoraAPI/internal/clihome"
 	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -63,7 +64,7 @@ func cliEnv() []string {
 			env = append(env, key+"="+v)
 		}
 	}
-	return env
+	return clihome.Locale(env)
 }
 
 func (r Runner) Run(ctx context.Context, req turn.Request, emit turn.Emit) error {

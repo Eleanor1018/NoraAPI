@@ -112,7 +112,7 @@ func (r Runner) openSession(model string) (session, error) {
 		s.close()
 		return session{}, err
 	}
-	s.env, s.args = env, args
+	s.env, s.args = clihome.Locale(env), args
 	return s, nil
 }
 

@@ -1,0 +1,48 @@
+# Linux overlay for a host in California. Use a separate Compose project
+# per account. Never launch login and runner against the same active volume.
+x-locale: &locale
+  TZ: America/Los_Angeles
+  LANG: en_US.UTF-8
+  LC_ALL: en_US.UTF-8
+  LANGUAGE: en_US:en
+x-zone: &zone
+  type: bind
+  source: /usr/share/zoneinfo/America/Los_Angeles
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  runner:
+    environment: *locale
+    volumes: &mounts
+      - codex_state:/state
+      - <<: *zone
+        target: /etc/localtime
+      - <<: *zone
+        target: /usr/share/zoneinfo/America/Los_Angeles
+      - type: bind
+        source: ./california.timezone
+        target: /etc/timezone
+        read_only: true
+        bind:
+          create_host_path: false
+  login:
+    profiles: [login]
+    image: ${NORA_RUNNER_IMAGE:?set NORA_RUNNER_IMAGE}
+    entrypoint: ["codex"]
+    command: ["-c", "cli_auth_credentials_store=\"file\"", "login", "--device-auth"]
+    environment:
+      <<: *locale
+      CODEX_HOME: /state/codex
+    volumes: *mounts
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    logging: {driver: none}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 256
