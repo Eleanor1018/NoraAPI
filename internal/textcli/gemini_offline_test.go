@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +19,10 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-// Exercise the actual 0.74.1 CLI with synthetic credentials. sandbox-exec
-// denies all network access, including if the CLI changes HTTP libraries.
-func TestGeminiOfflineCLI(t *testing.T) {
+// Keep the real CLI in an OS sandbox. Only a test handler can open a
+// single loopback port. Identity checks stay inside the child process.
+func geminiOfflineRunner(t *testing.T, handler http.Handler) Runner {
+	t.Helper()
 	cli := os.Getenv("NORA_GEMINI_OFFLINE_CLI")
 	if cli == "" || runtime.GOOS != "darwin" {
 		t.Skip("on macOS point NORA_GEMINI_OFFLINE_CLI at bundle/gemini.js")
@@ -30,6 +35,10 @@ func TestGeminiOfflineCLI(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(node)+":/usr/bin:/bin")
 	t.Setenv("HOME", root)
 	t.Setenv("TMPDIR", root)
+	cli, err = filepath.EvalSymlinks(cli)
+	if err != nil || !filepath.IsAbs(cli) || filepath.Base(filepath.Dir(cli)) != "bundle" {
+		t.Fatal("expected an absolute Gemini CLI path")
+	}
 	if err := os.Symlink(cli, filepath.Join(root, "gemini.js")); err != nil {
 		t.Fatal(err)
 	}
@@ -43,20 +52,48 @@ func TestGeminiOfflineCLI(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(r.Home, ".gemini"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	policy := `(version 1)(allow default)(deny network*)
+(deny file-read-data file-write* (subpath "/Users"))
+(allow file-read-data (subpath (param "PACKAGE")))`
+	port := 0
+	if handler != nil {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		port = server.Listener.Addr().(*net.TCPAddr).Port
+		policy += fmt.Sprintf(`(allow network-outbound (remote tcp "localhost:%d"))`, port)
+	}
 	write(r.Binary, `#!/bin/sh
+set -eu
 dir=${0%/*}
-exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' node --require "$dir/mock.cjs" "$dir/gemini.js" "$@"
+script=$(/usr/bin/readlink "$dir/gemini.js")
+bundle=${script%/*}
+exec /usr/bin/sandbox-exec -D "PACKAGE=${bundle%/*}" -p '`+policy+`' node --require "$dir/mock.cjs" "$dir/gemini.js" "$@"
 `)
-	write(filepath.Join(root, "mock.cjs"), geminiHTTPFixture)
+	write(filepath.Join(root, "mock.cjs"), fmt.Sprintf("const port = %d\n", port)+geminiHTTPFixture)
+	return r
+}
+
+const geminiOfflineLogin = `{"access_token":"expired","refresh_token":"offline-fixture","expiry_date":1}`
+
+func geminiFixtureLogin(t *testing.T, r Runner) string {
+	t.Helper()
+	credentials := filepath.Join(r.Home, ".gemini", "oauth_creds.json")
+	if err := os.WriteFile(credentials, []byte(geminiOfflineLogin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return credentials
+}
+
+func TestGeminiOfflineCLI(t *testing.T) {
+	r := geminiOfflineRunner(t, nil)
+	root := filepath.Dir(r.Binary)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	const model = "gemini-2.5-pro"
 	if _, err := r.Probe(ctx, model, nil); !errors.Is(err, account.ErrLogin) {
 		t.Fatalf("missing login: %v", err)
 	}
-	const login = `{"access_token":"expired","refresh_token":"offline-fixture","expiry_date":1}`
-	credentials := filepath.Join(r.Home, ".gemini", "oauth_creds.json")
-	write(credentials, login)
+	credentials := geminiFixtureLogin(t, r)
 	s, err := r.Probe(ctx, model, nil)
 	if err != nil || s.Login != account.Verified || s.Listed == nil || !*s.Listed || s.Allowed != nil || s.Plan != "" {
 		t.Fatalf("authenticated probe: %+v %v", s, err)
@@ -75,7 +112,7 @@ exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' node -
 	if err := r.Run(ctx, req, emit); err != nil || text != "offline-response" {
 		t.Fatalf("text=%q err=%v", text, err)
 	}
-	if data, err := os.ReadFile(credentials); err != nil || string(data) != login {
+	if data, err := os.ReadFile(credentials); err != nil || string(data) != geminiOfflineLogin {
 		t.Fatal("wrote to persistent login")
 	}
 	if entries, err := os.ReadDir(filepath.Join(r.Home, ".gemini")); err != nil || len(entries) != 1 {
@@ -100,14 +137,18 @@ function response(path) {
   return {}
 }
 require('node:https').request = (url, opts, cb) => {
-  const req = new PassThrough()
   if (typeof opts === 'function') cb = opts
+  const path = new URL(url.path || url, 'https://offline.invalid').pathname
+  if (port && path.endsWith(':streamGenerateContent')) {
+    // Send only the body to the loopback fixture with no OAuth headers.
+    return require('node:http').request({host:'127.0.0.1', port, method:'POST', path, agent:false}, cb)
+  }
+  const req = new PassThrough()
   if (cb) req.once('response', cb)
   req.resume()
   req.setTimeout = () => req
   req.abort = () => req.destroy()
   req.once('finish', () => {
-    const path = new URL(url.path || url, 'https://offline.invalid').pathname
     const stream = path.endsWith(':streamGenerateContent')
     if (stream) appendFileSync(__dirname + '/requests','x')
     const content = {role:'model',parts:[{text:'offline-response'}]}
