@@ -34,7 +34,7 @@
 ]
 ```
 
-每个进程最多交接一次。客户端须保留参数字段顺序和表示，避免改写后无法匹配。Runner 在回传前重新核对账号、请求作用域、输入前缀、声明、名称、原 ID 和参数。超时、取消或进程退出时丢弃等待状态，不自动重放。并行调用、连续调用、带先行文本的调用、外部 MCP 和本地内置工具均不在范围内。
+每个进程最多交接一次。参数对象允许键顺序与等价字符转义变化，拒绝重复键。保留数组顺序、数值原始表示和所有字段值。Runner 在回传前重新核对账号、请求作用域、输入前缀、声明、名称、原 ID 和参数。超时、取消或进程退出时丢弃等待状态，不自动重放。并行调用、连续调用、带先行文本的调用、外部 MCP 和本地内置工具均不在范围内。
 
 ## 执行边界
 
@@ -56,6 +56,6 @@ GOPROXY=off NORA_CLAUDE_OFFLINE_CLI="$(command -v claude)" \
 
 [两次 Runner 请求](../internal/textcli/claude_handoff_offline_test.go)各核验一次身份。首轮结束后客户端生成随机文件标记，第二轮上游收到相同 ID 和标记。重放未再调用上游，换账号时未交回结果，关闭等待中的 Runner 后可以重新获取专用目录锁。[协议单测](../internal/textcli/claude_sdk_test.go)另覆盖错序、截断、篡改、拒绝和回执不符。
 
-另用临时测试把[网关场景](../internal/gateway/claude_handoff_test.go)和上述真实 CLI 回环串联。分别用 `Thread-Id` 配合 JSON、`X-Claude-Code-Session-Id` 配合 SSE。每组依次收到工具调用 200、其他 Key 回填 400、原 Key 回填 200、重复回填 400。模拟上游每组仅收到两次请求，SSE 有完整结束帧。请求日志未包含本次检查的标记、调用 ID、提示、模拟密钥或身份。常规测试分别验证网关与 CLI 两段。
+已将含特殊字符的 Messages 参数交接加入[完整网关回归](../internal/textcli/claude_handoff_offline_test.go)，覆盖 JSON 转义后按原 ID 回填。另用临时测试把[网关场景](../internal/gateway/claude_handoff_test.go)和上述真实 CLI 回环串联。分别用 `Thread-Id` 配合 JSON、`X-Claude-Code-Session-Id` 配合 SSE。每组依次收到工具调用 200、其他 Key 回填 400、原 Key 回填 200、重复回填 400。模拟上游每组仅收到两次请求，SSE 有完整结束帧。请求日志未包含本次检查的标记、调用 ID、提示、模拟密钥或身份。常规测试分别验证网关与 CLI 两段。
 
 **证据范围**限于该版真实 CLI 和模拟服务。未使用真实账号，未验证订阅权益、模型权限、计费、公网链路或其他操作系统。SDK 消息格式变化须先重新验证。
