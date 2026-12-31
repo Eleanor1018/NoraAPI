@@ -715,3 +715,19 @@ func (p *Pool) PausedProviders(seat string) []string {
 	}
 	return nil
 }
+
+// SetCapacity applies a committed seat limit to future reservations. Existing
+// leases may exceed the new limit temporarily and must finish normally.
+func (p *Pool) SetCapacity(id string, capacity int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seat := p.seats[id]
+	if seat == nil || capacity < 1 || capacity > 65536 {
+		return
+	}
+	previous := seat.Capacity
+	seat.Capacity = capacity
+	if capacity > previous {
+		p.dispatch()
+	}
+}

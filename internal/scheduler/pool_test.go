@@ -375,3 +375,69 @@ func TestRejectedReservationDoesNotBindAffinity(t *testing.T) {
 		}
 	}
 }
+
+func TestChangeCapacityDuringTraffic(t *testing.T) {
+	p := pool(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ready, done := make(chan string, 3), make(chan error, 3)
+	lease := func(name string) chan struct{} {
+		stop := make(chan struct{})
+		go func() {
+			done <- p.Run(ctx, "a", "m", name, func(id string) error {
+				ready <- id
+				select {
+				case <-stop:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+		}()
+		return stop
+	}
+	next := func() string {
+		select {
+		case id := <-ready:
+			return id
+		case <-ctx.Done():
+			t.Fatal("no reservation")
+			return ""
+		}
+	}
+	queued := func() {
+		for p.Status().Queued != 1 {
+			if ctx.Err() != nil {
+				t.Fatal("no queue")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	first := lease("first")
+	one := next()
+	second := lease("second")
+	queued()
+	p.SetCapacity("a", 2)
+	if two := next(); one == two {
+		t.Fatal("same worker leased twice")
+	}
+	p.SetCapacity("a", 1)
+	if s := p.Status().Seats[0]; s.Active != 2 || s.Capacity != 1 {
+		t.Fatal(s)
+	}
+	third := lease("third")
+	queued()
+	close(first)
+	if err := <-done; err != nil || p.Status().Queued != 1 {
+		t.Fatal("shrink lost queue", err)
+	}
+	close(second)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	next()
+	close(third)
+	if err := <-done; err != nil || p.Status().Seats[0].Active != 0 {
+		t.Fatal("leaked lease", err)
+	}
+}
