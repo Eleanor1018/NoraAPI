@@ -2,6 +2,7 @@ package textcli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,5 +102,55 @@ func TestGeminiToolStats(t *testing.T) {
 		if got := geminiToolStats(json.RawMessage(tc.stats)); got != tc.want {
 			t.Errorf("stats %q: got %v, want %v", tc.stats, got, tc.want)
 		}
+	}
+}
+
+func TestGeminiClientToolsRejectedBeforeLogin(t *testing.T) {
+	// An invalid executable and absent login would fail differently if a
+	// malformed tool-bearing request reached the subscription probe.
+	r := Runner{Provider: "gemini", Home: t.TempDir(), Account: "fixture@example.invalid"}
+	user := turn.TextMessage("user", "hello")
+	call := json.RawMessage(`{"type":"function_call","name":"mark","call_id":"a","arguments":"{}"}`)
+	result := json.RawMessage(`{"type":"function_call_output","call_id":"a","output":"ok"}`)
+	for name, q := range map[string]turn.Request{
+		"declaration":  {Input: []json.RawMessage{user}, Tools: []json.RawMessage{json.RawMessage(`{"type":"function","name":"mark"}`)}},
+		"required":     {Input: []json.RawMessage{user}, ToolChoice: "required"},
+		"unknown":      {Input: []json.RawMessage{user, call}},
+		"out of order": {Input: []json.RawMessage{user, result, call}},
+		"duplicate":    {Input: []json.RawMessage{user, call, call, result}},
+		"replay":       {Input: []json.RawMessage{user, call, result, result}},
+	} {
+		q.Model = "gemini-2.5-pro"
+		err := r.Run(t.Context(), q, func(turn.Event) error { t.Fatal("unexpected output"); return nil })
+		if !errors.Is(err, turn.ErrInvalid) || errors.Is(err, turn.ErrToolBlocked) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestGeminiToolEventsRemainBlocked(t *testing.T) {
+	const use = `{"type":"tool_use","tool_name":"private","tool_id":"a","parameters":{}}` + "\n"
+	const reply = `{"type":"tool_result","tool_id":"a","status":"success","output":"private"}` + "\n"
+	const text = `{"type":"message","role":"assistant","delta":true,"content":"{\"type\":\"tool_use\"}"}` + "\n"
+	const done = `{"type":"result","status":"success","stats":{"tool_calls":0}}` + "\n"
+	for _, stream := range []string{use + reply + text + done, use + use + done, reply + text + done, use, reply, done + reply} {
+		err := readEvents(strings.NewReader(stream), "gemini", func(turn.Event) error {
+			t.Fatal("forwarded tool or later output")
+			return nil
+		}, nil)
+		if err != turn.ErrToolBlocked {
+			t.Errorf("unexpected tool classification: %v", err)
+		}
+	}
+	var got string
+	err := readEvents(strings.NewReader(text+done), "gemini", func(e turn.Event) error {
+		if e.Call != nil {
+			t.Error("parsed a tool from text")
+		}
+		got += e.Delta
+		return nil
+	}, nil)
+	if err != nil || got != `{"type":"tool_use"}` {
+		t.Error("tool-like assistant text did not stay text")
 	}
 }
