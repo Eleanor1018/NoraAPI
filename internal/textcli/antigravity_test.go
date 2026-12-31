@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,9 +40,25 @@ func TestAntigravityProfile(t *testing.T) {
 			t.Fatal("inherited profile")
 		}
 		root := filepath.Join(dir, ".gemini", "antigravity-cli")
+		marker := filepath.Join(dir, ".gemini", "antigravity-unified-session")
+		other := filepath.Join(root, "antigravity-oauth-token-unified-session")
+		want := 1
+		if runtime.GOOS == "linux" {
+			marker, other = other, marker
+			want = 2
+		}
 		files, err := os.ReadDir(root)
-		if err != nil || len(files) != 1 || files[0].Name() != agyCredential || files[0].Type() != os.ModeSymlink {
-			t.Fatal("expected only dedicated login link")
+		if err != nil || len(files) != want {
+			t.Fatal("unexpected files in isolated login directory")
+		}
+		if target, err := os.Readlink(filepath.Join(root, agyCredential)); err != nil || target != r.agyLoginFile() {
+			t.Fatal("expected dedicated login link")
+		}
+		if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() != 0 {
+			t.Fatal("expected private empty session marker")
+		}
+		if _, err := os.Lstat(other); !os.IsNotExist(err) {
+			t.Fatal("unexpected session marker for another platform")
 		}
 		return nil
 	}

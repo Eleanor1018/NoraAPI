@@ -60,11 +60,17 @@ func (r Runner) agyConfig(home string, env, args []string) ([]string, []string, 
 	root := filepath.Join(home, ".gemini")
 	config := filepath.Join(root, "config")
 	auth := filepath.Join(root, "antigravity-cli")
+	// agy 1.6.4 looks for a platform-specific empty marker before
+	// consulting the unified login. Keep the marker local to this turn.
+	marker := filepath.Join(root, "antigravity-unified-session")
+	if runtime.GOOS == "linux" {
+		marker = filepath.Join(auth, agyCredential+"-session")
+	}
 	if os.MkdirAll(filepath.Join(config, "agents"), 0700) != nil ||
 		os.Mkdir(auth, 0700) != nil ||
 		os.WriteFile(filepath.Join(config, "agents", "nora.md"), []byte(agyAgent), 0600) != nil ||
 		os.WriteFile(filepath.Join(config, "hooks.json"), []byte(agyHooks), 0600) != nil ||
-		os.WriteFile(filepath.Join(root, "antigravity-unified-session"), nil, 0600) != nil ||
+		os.WriteFile(marker, nil, 0600) != nil ||
 		os.Symlink(login, filepath.Join(auth, agyCredential)) != nil {
 		return nil, nil, turn.ErrUnavailable
 	}
