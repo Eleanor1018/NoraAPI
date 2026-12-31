@@ -256,6 +256,9 @@ func (r Runner) stream(ctx context.Context, s session, input []byte, emit turn.E
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if errors.Is(err, turn.ErrToolBlocked) {
+		return err
+	}
 	if r.Provider == "gemini" && r.Home != "" && cmd.ProcessState.ExitCode() == 41 {
 		return account.ErrLogin
 	}
@@ -287,6 +290,7 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 	for scanner.Scan() {
 		var msg struct {
 			Type, Status, Role, Content, Severity string
+			ParentTool                            string `json:"parent_tool_use_id"`
 			Delta                                 bool
 			Failed                                *bool `json:"is_error"`
 			Event                                 json.RawMessage
@@ -294,8 +298,22 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 			Usage                                 json.RawMessage
 			Stats                                 json.RawMessage
 		}
-		if done || json.Unmarshal(scanner.Bytes(), &msg) != nil {
+		decodeErr := json.Unmarshal(scanner.Bytes(), &msg)
+		// A CLI may print a success frame even after denying a tool itself.
+		if msg.ParentTool != "" || msg.Type == "tool_use" || msg.Type == "tool_result" {
+			return turn.ErrToolBlocked
+		}
+		if done || decodeErr != nil {
 			return turn.ErrUnavailable
+		}
+		if provider == "claude" {
+			if err := checkClaudeTools(msg.Type, scanner.Bytes()); err != nil {
+				return err
+			}
+		} else if provider == "gemini" && msg.Type == "result" {
+			if err := geminiToolStats(msg.Stats); err != nil {
+				return err
+			}
 		}
 		if msg.Type == "result" {
 			if u := parseResultUsage(provider, msg.Usage, msg.Stats); u != nil {
@@ -318,8 +336,6 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 			// Gemini emits recoverable warnings as error events. A fatal
 			// event can still be followed by a final usage snapshot.
 			failed = failed || msg.Severity != "warning"
-		case "tool_use", "tool_result":
-			return turn.ErrUnavailable
 		case "result":
 			if failed || (provider == "claude" && (msg.Failed == nil || *msg.Failed || msg.Subtype != "success")) || (provider == "gemini" && msg.Status != "success") {
 				return turn.ErrUnavailable
@@ -330,12 +346,22 @@ func readStream(out io.Reader, provider string, emit turn.Emit, observe func([]b
 			}
 		case "stream_event":
 			var event struct {
-				Type  string
-				Delta struct{ Type, Text string }
+				Type    string
+				Message claudeMessage
+				Delta   struct {
+					Type, Text string
+					StopReason string `json:"stop_reason"`
+				}
 				Block struct{ Type string } `json:"content_block"`
 			}
-			if provider != "claude" || json.Unmarshal(msg.Event, &event) != nil || strings.HasSuffix(event.Block.Type, "tool_use") || event.Delta.Type == "input_json_delta" {
+			if provider != "claude" || json.Unmarshal(msg.Event, &event) != nil {
 				return turn.ErrUnavailable
+			}
+			if claudeToolBlock(event.Block.Type) || claudeToolBlock(event.Delta.Type) || claudeToolBlock(event.Delta.StopReason) {
+				return turn.ErrToolBlocked
+			}
+			if err := event.Message.checkTools(); err != nil {
+				return err
 			}
 			if event.Type == "content_block_delta" && event.Delta.Type == "text_delta" {
 				delta = event.Delta.Text
