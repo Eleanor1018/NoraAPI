@@ -59,7 +59,7 @@ func TestClaudeSDKOfflineHandoff(t *testing.T) {
 			}
 			if err != nil || len(data) == 0 || last.Role != "user" || json.Unmarshal(last.Content, &blocks) != nil || len(blocks) != 1 ||
 				blocks[0].Type != "tool_result" || blocks[0].ID != "toolu_fixture" || blocks[0].Error ||
-				len(blocks[0].Content) != 1 || blocks[0].Content[0] != (messageText{"text", string(data)}) {
+				!claudeWireResult(blocks[0].Content, string(data)) {
 				t.Error("client result missing or changed")
 			}
 		default:
@@ -112,5 +112,21 @@ func TestClaudeSDKOfflineHandoff(t *testing.T) {
 	}
 	if err := r.RunObserved(ctx, q, emit, []string{sdkModel}, nil); !errors.Is(err, turn.ErrInvalid) || hits.Load() != 2 || text != "SDK_OK" || calls != 1 {
 		t.Fatalf("unexpected replay: err=%v calls=%d requests=%d", err, calls, hits.Load())
+	}
+}
+
+// The CLI confirms the exact result in its user frame. On the API wire
+// 2.1.309 may append a newline and a separate system reminder. Match the
+// whole first text block, never a substring of the request or a later block.
+func claudeWireResult(parts []messageText, marker string) bool {
+	switch len(parts) {
+	case 1:
+		return parts[0] == (messageText{"text", marker})
+	case 2:
+		reminder := strings.TrimSpace(parts[1].Text)
+		return parts[0] == (messageText{"text", marker + "\n"}) && parts[1].Type == "text" &&
+			strings.HasPrefix(reminder, "<system-reminder>") && strings.HasSuffix(reminder, "</system-reminder>")
+	default:
+		return false
 	}
 }
