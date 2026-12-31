@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,9 +19,9 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
-// Keep the real CLI inside an OS sandbox. A nonzero port opens only the
-// test server on loopback. The fake identity never leaves this process tree.
-func geminiOfflineRunner(t *testing.T, port int) Runner {
+// Keep the real CLI in an OS sandbox. Only a test handler can open a
+// single loopback port. Identity checks stay inside the child process.
+func geminiOfflineRunner(t *testing.T, handler http.Handler) Runner {
 	t.Helper()
 	cli := os.Getenv("NORA_GEMINI_OFFLINE_CLI")
 	if cli == "" || runtime.GOOS != "darwin" {
@@ -33,7 +36,7 @@ func geminiOfflineRunner(t *testing.T, port int) Runner {
 	t.Setenv("HOME", root)
 	t.Setenv("TMPDIR", root)
 	cli, err = filepath.EvalSymlinks(cli)
-	if err != nil || !filepath.IsAbs(cli) {
+	if err != nil || !filepath.IsAbs(cli) || filepath.Base(filepath.Dir(cli)) != "bundle" {
 		t.Fatal("expected an absolute Gemini CLI path")
 	}
 	if err := os.Symlink(cli, filepath.Join(root, "gemini.js")); err != nil {
@@ -52,7 +55,11 @@ func geminiOfflineRunner(t *testing.T, port int) Runner {
 	policy := `(version 1)(allow default)(deny network*)
 (deny file-read-data file-write* (subpath "/Users"))
 (allow file-read-data (subpath (param "PACKAGE")))`
-	if port != 0 {
+	port := 0
+	if handler != nil {
+		server := httptest.NewServer(handler)
+		t.Cleanup(server.Close)
+		port = server.Listener.Addr().(*net.TCPAddr).Port
 		policy += fmt.Sprintf(`(allow network-outbound (remote tcp "localhost:%d"))`, port)
 	}
 	write(r.Binary, `#!/bin/sh
@@ -78,7 +85,7 @@ func geminiFixtureLogin(t *testing.T, r Runner) string {
 }
 
 func TestGeminiOfflineCLI(t *testing.T) {
-	r := geminiOfflineRunner(t, 0)
+	r := geminiOfflineRunner(t, nil)
 	root := filepath.Dir(r.Binary)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
