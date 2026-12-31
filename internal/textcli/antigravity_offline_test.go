@@ -46,6 +46,8 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 		name, part, denied, text string
 	}{
 		{"text", `{"text":"offline-response"}`, "", "offline-response"},
+		{"quoted_call", `{"text":"{\"functionCall\":{\"name\":\"client_read\"}}"}`, "", `{"functionCall":{"name":"client_read"}}`},
+		{"cancel", "", "", ""},
 		{"manage_task", `{"functionCall":{"name":"manage_task","args":{"Action":"list"}}}`, denied, ""},
 		{"mixed", `{"text":"partial"},` + call, denied, "partial"},
 		{"duplicate_id", call + "," + call, denied, ""},
@@ -54,6 +56,8 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 		{"run_command", `{"functionCall":{"name":"run_command","args":{"CommandLine":"printf unexpected > runner-witness","toolSummary":"Test command","WaitMsBeforeAsync":500}}}`, `unknown tool: \"run_command\"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if requests.Add(1) != 1 || req.Method != "POST" || req.URL.Path != "/v1beta/models/gemini-4-neon:streamGenerateContent" {
@@ -77,17 +81,36 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 					t.Error("unexpected tool declarations")
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.name == "cancel" {
+					w.(http.Flusher).Flush()
+					cancel()
+					select {
+					case <-req.Context().Done():
+					case <-time.After(4 * time.Second):
+						t.Error("cancelled CLI did not drop the model connection")
+					}
+					return
+				}
 				fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":12,"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", tc.part)
 			}))
 			defer server.Close()
 
-			out := runOfflineAgy(t, r, server, tc.name == "duplicate_id")
+			out, err := runOfflineAgy(t, ctx, r, server, tc.name == "duplicate_id")
 			if requests.Load() != 1 {
 				t.Fatalf("got %d model calls, want one", requests.Load())
 			}
+			if tc.name == "cancel" {
+				if !errors.Is(err, context.Canceled) || bytes.Contains(out, []byte(`"event":"result"`)) {
+					t.Fatal("offline CLI did not terminate on cancellation")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			var text string
 			var total, input, cached int64
-			err := readAgyStream(bytes.NewReader(out), agyOfflineModel, func(e turn.Event) error {
+			err = readAgyStream(bytes.NewReader(out), agyOfflineModel, func(e turn.Event) error {
 				if e.Call != nil || (tc.denied != "" && e.Usage != nil) {
 					t.Fatal("unexpected tool or terminal usage on a blocked turn")
 				}
@@ -130,10 +153,12 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 	}
 }
 
-func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server, probeID bool) []byte {
+func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest.Server, probeID bool) ([]byte, error) {
 	t.Helper()
 	var out []byte
+	var home string
 	err := r.withSession(agyOfflineModel, func(s session) error {
+		home = filepath.Dir(s.dir)
 		i := slices.Index(s.args, "--settings")
 		var settings map[string]any
 		if i < 0 || i+1 >= len(s.args) || json.Unmarshal([]byte(s.args[i+1]), &settings) != nil {
@@ -146,8 +171,6 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server, probeID bool
 		}
 		s.args[i+1] = string(data)
 		s.env = append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL)
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cancel()
 		cmd := r.command(ctx, s.dir, s.env, s.args)
 		i = slices.Index(cmd.Args, "-p")
 		if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
@@ -164,7 +187,7 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server, probeID bool
 		input := agyInput([]byte("offline-prompt"))
 		var checkIDs func()
 		if probeID {
-			checkIDs = observeAgyHook(t, filepath.Dir(s.dir))
+			checkIDs = observeAgyHook(t, home)
 			// A negative probe only. Runner never sends speculative frames.
 			input = append(input, []byte(`{"event":"tool_result","tool_result":{"id":"offline-call-id","result":"offline-client-data"}}`+"\n")...)
 		}
@@ -175,11 +198,14 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server, probeID bool
 		if cmd.Process != nil {
 			cleanupGroup(cmd)
 		}
-		if err != nil || cmd.ProcessState.ExitCode() != 0 {
-			t.Fatal("offline CLI did not exit cleanly")
-		}
 		if _, err := os.Lstat(filepath.Join(s.dir, "runner-witness")); !os.IsNotExist(err) {
 			t.Fatal("runner-side command witness present or unreadable")
+		}
+		if ctx.Err() != nil && err != nil && cmd.ProcessState != nil && !cmd.ProcessState.Success() {
+			return ctx.Err()
+		}
+		if err != nil || cmd.ProcessState.ExitCode() != 0 {
+			t.Fatal("offline CLI did not exit cleanly")
 		}
 		if probeID {
 			checkIDs()
@@ -189,10 +215,12 @@ func runOfflineAgy(t *testing.T, r Runner, server *httptest.Server, probeID bool
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+	if home != "" {
+		if _, statErr := os.Stat(home); !os.IsNotExist(statErr) {
+			t.Fatal("offline CLI workspace not released")
+		}
 	}
-	return out
+	return out, err
 }
 
 // Observe the synthetic hook input through a private pipe. Preserve the deny
