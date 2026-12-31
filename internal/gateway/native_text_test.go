@@ -150,3 +150,22 @@ func TestTextRunnerToolBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestResponsesEmptyToolsRemainText(t *testing.T) {
+	tokens(t)
+	stub := new(bridgeStub)
+	id := worker.Identity{ID: "home", Provider: "gemini", Seat: "s", Model: "model", AuthMode: account.Subscription}
+	srv := httptest.NewServer(worker.Handler(id, os.Getenv("SECRET"), stub))
+	defer srv.Close()
+	g := nativeSubscription(t, id.Provider, id.Model, srv.URL)
+	h := g.Handler(nil)
+	for _, fields := range []string{`"tools":[]`, `"tools":[  ],"tool_choice":"none"`, `"tools":null,"tool_choice":"auto"`, `"tool_choice":null`} {
+		res := call(h, "POST", "/v1/responses", "KEY", `{"model":"model","input":"question",`+fields+`}`)
+		if res.Code != 200 || !strings.Contains(res.Body.String(), "hello") {
+			t.Fatalf("%s: %d", fields, res.Code)
+		}
+	}
+	if stub.hits.Load() != 4 {
+		t.Fatal("missing text request")
+	}
+}

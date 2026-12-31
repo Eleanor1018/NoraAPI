@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -180,6 +181,21 @@ type admission struct {
 	registry *backend.Registry
 }
 
+// Responses allows empty or null tool inventories. Leave tool_choice
+// validation to the Responses decoder, including explicit auto and none.
+func declaresTools(protocol string, fields map[string]json.RawMessage) bool {
+	if protocol == backend.Responses {
+		raw := fields["tools"]
+		return len(raw) > 0 && string(raw) != "null" && !(raw[0] == '[' && bytes.Equal(bytes.TrimSpace(raw[1:]), []byte("]")))
+	}
+	for _, key := range []string{"tools", "tool_choice", "toolConfig", "tool_config", "mcp_servers"} {
+		if fields[key] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[string]json.RawMessage, countOnly bool) (admission, string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -197,15 +213,8 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	}
 	// A text-only route cannot honor a client tool declaration. Reject it
 	// before charging the key or binding a conversation to a Runner.
-	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && !(route.ClaudeSDK && protocol == backend.Anthropic) {
-		for _, key := range []string{"tools", "tool_choice", "toolConfig", "tool_config", "mcp_servers"} {
-			if fields[key] != nil {
-				if protocol == backend.Responses && ((key == "tool_choice" && (string(fields[key]) == `"none"` || string(fields[key]) == `"auto"`)) || (key == "tools" && string(fields[key]) == "[]")) {
-					continue
-				}
-				return admission{route: route}, "client_tools_unsupported"
-			}
-		}
+	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && !(route.ClaudeSDK && protocol == backend.Anthropic) && declaresTools(protocol, fields) {
+		return admission{route: route}, "client_tools_unsupported"
 	}
 	if k.MaxConcurrency > 0 && k.active >= k.MaxConcurrency {
 		return admission{}, "key_concurrency"
