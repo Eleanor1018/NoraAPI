@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 func TestGeminiProfileIsolation(t *testing.T) {
@@ -77,5 +79,27 @@ func TestGeminiRejectsAmbiguousLogin(t *testing.T) {
 	r := Runner{Home: profile, Account: "test@example.org"}
 	if _, _, err := r.geminiConfig(t.TempDir(), nil, nil); err == nil {
 		t.Fatal("accepted linked profile")
+	}
+}
+
+func TestGeminiToolStats(t *testing.T) {
+	for _, tc := range []struct {
+		stats string
+		want  error
+	}{
+		{"", nil},
+		{`{"input_tokens":3}`, nil},
+		{`{"tool_calls":0}`, nil},
+		{`{"tool_calls":1}`, turn.ErrToolBlocked},
+		{`{"tool_calls":300,"models":{}}`, turn.ErrToolBlocked},
+		{`{"tool_calls":"0"}`, turn.ErrUnavailable},
+		{`{"tool_calls":null}`, turn.ErrUnavailable},
+		{`{"tool_calls":-1}`, turn.ErrUnavailable},
+		{`{"tool_calls":0.5}`, turn.ErrUnavailable},
+		{`[]`, turn.ErrUnavailable},
+	} {
+		if got := geminiToolStats(json.RawMessage(tc.stats)); got != tc.want {
+			t.Errorf("stats %q: got %v, want %v", tc.stats, got, tc.want)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package textcli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,4 +66,29 @@ func (r Runner) geminiConfig(home string, env, args []string) ([]string, []strin
 	env = append(env, "GEMINI_CLI_HOME="+home, "GEMINI_CLI_TRUST_WORKSPACE=true", "NO_BROWSER=true")
 	args = append(args, "--policy", policy, "-p", "Answer the last user message in the supplied JSON conversation. Do not use tools.")
 	return env, args, nil
+}
+
+// Gemini CLI reports cumulative tool activity in stream-json result frames.
+// A successful exit cannot make a tool-bearing turn valid for a text Runner.
+func geminiToolStats(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var stats struct {
+		Calls json.RawMessage `json:"tool_calls"`
+	}
+	if json.Unmarshal(raw, &stats) != nil {
+		return turn.ErrUnavailable
+	}
+	if len(stats.Calls) == 0 {
+		return nil
+	}
+	var calls *uint64
+	if json.Unmarshal(stats.Calls, &calls) != nil || calls == nil {
+		return turn.ErrUnavailable
+	}
+	if *calls != 0 {
+		return turn.ErrToolBlocked
+	}
+	return nil
 }
