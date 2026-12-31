@@ -235,6 +235,9 @@ func claudeOfflineSSE(w io.Writer, mode, marker string, hit int32) {
 		reason = "tool_use"
 		name := sdkName
 		args := `{"value":"fixture"}`
+		if mode == "gateway" {
+			args = `{"value":"雪雁&<>"}`
+		}
 		if mode == "unknown" || mode == "denied" {
 			name = "Write"
 			b, _ := json.Marshal(map[string]string{"file_path": marker, "content": "UNEXPECTED"})

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,13 +20,15 @@ import (
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/gateway"
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
 // The two calls have separate request lifetimes. Only the client handles
 // the file, and the marker is generated after the first call has returned.
 func TestClaudeSDKOfflineHandoff(t *testing.T) {
-	for _, mode := range []string{"resume", "changed-account", "close"} {
+	for _, mode := range []string{"resume", "changed-account", "close", "gateway"} {
 		t.Run(mode, func(t *testing.T) { offlineClaudeHandoff(t, mode) })
 	}
 }
@@ -73,13 +76,20 @@ func offlineClaudeHandoff(t *testing.T, mode string) {
 			t.Error("replayed inference")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		claudeOfflineSSE(w, "success", "", hit)
+		claudeOfflineSSE(w, mode, "", hit)
 	}))
 	defer origin.Close()
 	r := offlineClaude(t, origin.URL, false).WithClaudeSDK()
 	defer r.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	if mode == "gateway" {
+		escapedClaudeGateway(t, ctx, r, clientFile)
+		if hits.Load() != 2 {
+			t.Fatal("wrong upstream count")
+		}
+		return
+	}
 	q := turn.Request{Scope: strings.Repeat("a", 64), Model: sdkModel, Input: []json.RawMessage{turn.TextMessage("user", "FIXTURE_INPUT")},
 		Tools: []json.RawMessage{json.RawMessage(sdkDeclaration)}}
 	var call turn.Call
@@ -165,5 +175,57 @@ func claudeWireResult(parts []messageText, marker string) bool {
 			strings.HasPrefix(reminder, "<system-reminder>") && strings.HasSuffix(reminder, "</system-reminder>")
 	default:
 		return false
+	}
+}
+
+// Exercise the actual JSON round trip. The CLI sends literal HTML characters,
+// whereas the Messages codec escapes them when it encodes the tool input.
+func escapedClaudeGateway(t *testing.T, ctx context.Context, r Runner, clientFile string) {
+	t.Helper()
+	id := worker.Identity{ID: "test", Provider: "claude", Seat: "s", Model: sdkModel, AuthMode: account.Subscription, ClaudeSDK: true}
+	for _, k := range []string{"OPERATOR", "PLATFORM", "INSTANCE"} {
+		t.Setenv(k, rand.Text()+rand.Text())
+	}
+	m := account.Monitor(ctx, r, id.Provider, id.Model, time.Minute)
+	defer m.Close()
+	server := httptest.NewServer(worker.Handler(id, os.Getenv("INSTANCE"), m))
+	defer server.Close()
+	g, err := gateway.Load(strings.NewReader(fmt.Sprintf(`{"admin_env":"OPERATOR","queue_limit":3,"wait_seconds":3,
+ "seats":[{"id":"s","capacity":1,"key_env":"PLATFORM"}],
+ "backends":[{"id":"test","kind":"runner","provider":"claude","model":%q,"seat":"s","protocol":"responses","connection":"http","url":%q,"secret_env":"INSTANCE","auth_mode":"subscription","claude_sdk":true}]}`, sdkModel, server.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch, stop := context.WithCancel(ctx)
+	defer stop()
+	g.Monitor(watch)
+	h := g.Handler(nil)
+	send := func(method, path, key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+os.Getenv(key))
+		req.Header.Set("Thread-Id", "escaped-input")
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	for !strings.Contains(send("GET", "/admin/api/status", "OPERATOR", "").Body.String(), `"healthy":true`) {
+		if ctx.Err() != nil {
+			t.Fatal("runner did not report ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	const prefix = `{"model":"` + sdkModel + `","tools":[{"name":"client","input_schema":{"type":"object","properties":{"value":{"type":"string"}}}}],"messages":[{"role":"user","content":"FIXTURE_INPUT"}`
+	out := send("POST", "/v1/messages", "PLATFORM", prefix+"]}")
+	var reply struct{ Content json.RawMessage }
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &reply) != nil || !bytes.Contains(reply.Content, []byte(`\u0026`)) {
+		t.Fatalf("expected an escaped tool declaration, HTTP %d", out.Code)
+	}
+	marker := rand.Text()
+	if err := os.WriteFile(clientFile, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := prefix + fmt.Sprintf(`,{"role":"assistant","content":%s},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_fixture","content":%q}]}]}`, reply.Content, marker)
+	if result := send("POST", "/v1/messages", "PLATFORM", body); result.Code != 200 || !strings.Contains(result.Body.String(), "SDK_OK") {
+		t.Fatalf("continuation failed, HTTP %d", result.Code)
 	}
 }
