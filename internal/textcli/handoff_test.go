@@ -40,3 +40,25 @@ func TestBindClientResult(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeArgumentIdentity(t *testing.T) {
+	c := turn.Call{ID: "c", Name: "read", Arguments: `{"n":9007199254740993,"list":["雪雁&<>",null,{}]}`}
+	expected, err := callDigest(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Arguments = `{"list":["\u96ea雁\u0026\u003c\u003e",null,{}],"n":9007199254740993}`
+	if got, err := callDigest(c); err != nil || got != expected {
+		t.Fatal("escaped equivalent did not match")
+	}
+	for _, args := range []string{
+		`{"n":9007199254740992,"list":["雪雁&<>",null,{}]}`,
+		`{"n":0,"n":9007199254740993,"list":["雪雁&<>",null,{}]}`,
+		`{"n":9007199254740993,"list":["雪雁&<>",[],{}]}`,
+	} {
+		c.Arguments = args
+		if got, err := callDigest(c); err == nil && got == expected {
+			t.Fatal("accepted changed or ambiguous arguments")
+		}
+	}
+}
