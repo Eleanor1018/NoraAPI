@@ -4,9 +4,9 @@
 
 ## 回环结果
 
-2026-12-31 在 macOS arm64 分别运行本机 `agy 1.6.5` 和 `1.6.6`，两版各 9 组。每组只收到一次模型请求。系统沙箱仅放行测试服务器的回环端口，使用空白临时 HOME、模拟登录文件和模拟 Gemini 凭据。仅在测试进程中切换到本地 Gemini 端点。生产仍固定 [1.6.4](antigravity.md)，本次未取得该版二进制，也未验证真实订阅、额度或 Linux 环境。
+2026-12-31 在断网的 Linux amd64 容器运行[部署固定版本 1.6.4](antigravity.md)，并在 macOS arm64 分别运行 1.6.5 和 1.6.6。每版 9 组全部通过，每组只收到一次模型请求。三版均使用空白临时 HOME、模拟登录文件、模拟 Gemini 凭据和回环上游。Linux 仅保留回环网卡，macOS 沙箱仅放行测试端口。未使用真实订阅或额度。
 
-| 验证项 | 两版的观测结果 |
+| 验证项 | 三版的观测结果 |
 | --- | --- |
 | 文本与仿工具文字 | 普通回答和形似 `functionCall` 的文字都按文本返回。没有生成工具调用。 |
 | 声明和执行前拒绝 | 自定义 agent 配置 `tools: []` 后，模型请求仍含 `manage_task`。该工具被 `PreToolUse` 拒绝。CLI 的 `init.tools` 列出更多工具，不能当作模型声明。 |
@@ -31,4 +31,21 @@ GOPROXY=off NORA_ANTIGRAVITY_OFFLINE_CLI="$(command -v agy)" \
   go test -race -count=1 -run 'TestAgy|TestAntigravity' ./internal/textcli
 ```
 
-未配置该变量时会跳过[真实 CLI 回环](../internal/textcli/antigravity_offline_test.go)。另有[流解析](../internal/textcli/antigravity_stream_test.go)和[复用进程](../internal/textcli/antigravity_process_test.go)的独立回归测试。
+在 Linux 上使用已校验且包含 `/usr/local/bin/agy` 的独立测试镜像。只挂载编译好的测试文件。以下命令适用于 amd64，执行前设置 `AGY_TEST_IMAGE`。
+
+```sh
+(
+  set -eu
+  dir=$(mktemp -d)
+  trap 'rm -f "$dir/probe" && rmdir "$dir"' EXIT
+  GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$dir/probe" ./internal/textcli
+  chmod 755 "$dir/probe"
+  docker run --rm --network none --user 1000:1000 --read-only \
+    --tmpfs /tmp:mode=1777,size=512m --cap-drop ALL --security-opt no-new-privileges \
+    --log-driver none -v "$dir/probe:/offline:ro" --entrypoint /offline \
+    -e NORA_ANTIGRAVITY_OFFLINE_CLI=/usr/local/bin/agy "${AGY_TEST_IMAGE:?}" \
+    -test.run '^TestAntigravityOfflineCLI$' -test.v
+)
+```
+
+未配置 CLI 路径时会跳过[真实 CLI 回环](../internal/textcli/antigravity_offline_test.go)。另有[流解析](../internal/textcli/antigravity_stream_test.go)和[复用进程](../internal/textcli/antigravity_process_test.go)的独立回归测试。
