@@ -17,6 +17,7 @@ const (
 	ClaudeSDKMaxOutput = 8192
 )
 
+var sdkCallID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var sdkToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
 
 type claudeSDKTool struct {
@@ -104,7 +105,7 @@ func (m *claudeMCP) initialize() error {
 // The MCP request ID and the CLI control ID are separate from tool_use_id.
 func (m *claudeMCP) control(id string, req claudeControl) error {
 	rpc := req.Message
-	if id == "" || m.ids[id] || req.Subtype != "mcp_message" || req.Server != claudeSDKHost || rpc.JSONRPC != "2.0" {
+	if id == "" || id == "nora-init" || m.ids[id] || req.Subtype != "mcp_message" || req.Server != claudeSDKHost || rpc.JSONRPC != "2.0" {
 		return turn.ErrToolBlocked
 	}
 	m.ids[id] = true
@@ -130,7 +131,7 @@ func (m *claudeMCP) control(id string, req claudeControl) error {
 		return m.respond(id, *rpc.ID, map[string]any{"tools": []claudeSDKTool{m.tool}})
 	case 4:
 		if rpc.Method != "tools/call" || rpc.ID == nil || *rpc.ID != 2 || rpc.Params.Name != m.tool.Name ||
-			rpc.Params.Meta.ToolID == "" || len(rpc.Params.Arguments) == 0 || rpc.Params.Arguments[0] != '{' {
+			!sdkCallID.MatchString(rpc.Params.Meta.ToolID) || len(rpc.Params.Arguments) == 0 || rpc.Params.Arguments[0] != '{' {
 			return turn.ErrToolBlocked
 		}
 		m.call = &turn.Call{ID: rpc.Params.Meta.ToolID, Name: m.tool.Name, Arguments: string(rpc.Params.Arguments)}
