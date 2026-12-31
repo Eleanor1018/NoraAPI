@@ -210,3 +210,36 @@ func TestAgySharedSubscriptionLifecycle(t *testing.T) {
 	run("gemini-test", nil)
 	run("gemini-other", turn.ErrUnavailable)
 }
+
+// Missing credentials would produce a login error if an unsupported client
+// request reached the subscription process.
+func TestAgyRejectsClientToolsBeforeLogin(t *testing.T) {
+	r := agyFixture(t).WithAgyReuse()
+	defer r.Close()
+	if err := os.Remove(r.agyLoginFile()); err != nil {
+		t.Fatal(err)
+	}
+	call := json.RawMessage(`{"type":"function_call","call_id":"one","name":"client_read","arguments":"{}"}`)
+	result := json.RawMessage(`{"type":"function_call_output","call_id":"one","output":"private"}`)
+	q := agyQuestion()
+	for _, tc := range []struct {
+		name           string
+		history, tools []json.RawMessage
+	}{
+		{"declaration", nil, []json.RawMessage{json.RawMessage(`{"type":"function","name":"client_read","parameters":{"type":"object"}}`)}},
+		{"unsolicited", []json.RawMessage{result}, nil},
+		{"reordered", []json.RawMessage{result, call}, nil},
+		{"replayed", []json.RawMessage{call, result, result}, nil},
+		{"completed", []json.RawMessage{call, result}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := q
+			req.Input = append(req.Input, tc.history...)
+			req.Tools = tc.tools
+			err := r.Run(t.Context(), req, func(turn.Event) error { t.Fatal("unexpected event"); return nil })
+			if !errors.Is(err, turn.ErrInvalid) || errors.Is(err, turn.ErrToolBlocked) || r.slot.p != nil {
+				t.Fatal("client tools reached Runner", err)
+			}
+		})
+	}
+}
