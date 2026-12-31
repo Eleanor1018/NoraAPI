@@ -1,6 +1,6 @@
 # 网关与调度平台核心能力
 
-2026-12-30 更新 · 初始基线 [f5a715d](https://github.com/Eleanor1018/NoraAPI/tree/f5a715d) · [架构约束](architecture.md)
+2026-12-31 更新 · 初始基线 [f5a715d](https://github.com/Eleanor1018/NoraAPI/tree/f5a715d) · [架构约束](architecture.md)
 
 ## 交付目标
 
@@ -15,7 +15,7 @@
 | 批次 | 并行交付 |
 | --- | --- |
 | 第一阶段 | [订阅模型可用性与实例管理、Codex 工具可靠性、多设备和多实例调度验收](architecture.md#27第一阶段交付与验收) |
-| 第二阶段 | Claude 与 Google 订阅的本机工具交接可行性及兼容实现、运维诊断。不能在执行前可靠拦截的后端仍只开放文本 |
+| 第二阶段 | [Claude、Gemini、Antigravity 订阅的本机工具交接与运维诊断、真实双 Runner 验收](architecture.md#28第二阶段交付与验收)。无法安全交接时仅开放文本 |
 | 第三阶段 | 项目共享额度、角色审计与告警、Runner 部署自动化 |
 | 第四阶段 | 跨网关租约、故障切换、独立的集群扩缩容控制器 |
 
