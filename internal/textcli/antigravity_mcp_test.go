@@ -3,6 +3,7 @@ package textcli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -87,5 +88,71 @@ func TestAgyMCPNoImplicitGrant(t *testing.T) {
 	q.Scope = ""
 	if err := r.Run(t.Context(), q, emit); err != turn.ErrInvalid {
 		t.Fatal("missing scope accepted")
+	}
+}
+
+func TestAgyMCPOrderedReceipts(t *testing.T) {
+	hook := func(id, step int) []byte {
+		return []byte(strings.NewReplacer("orig-id", fmt.Sprintf("call-%d", id), `"stepIdx":2`, fmt.Sprintf(`"stepIdx":%d`, step)).Replace(preToolEvent))
+	}
+	next := func(m *agyMCP, n int) {
+		t.Helper()
+		if !m.authorize(hook(n, n*2)) {
+			t.Fatal("denied step", n)
+		}
+		c, ok := m.take("run_tests", "c", nil)
+		if !ok || c.ID != fmt.Sprintf("call-%d", n) || !m.complete(fmt.Sprint(n)) {
+			t.Fatal("lost receipt", n)
+		}
+	}
+	newBridge := func() *agyMCP { return &agyMCP{tools: []clientTool{{Name: "run_tests"}}} }
+	for name, input := range map[string][]byte{
+		"duplicate_id":     hook(1, 4),
+		"step_replay":      hook(2, 2),
+		"same_model_batch": hook(2, 3),
+		"switched_thread":  []byte(strings.ReplaceAll(string(hook(2, 4)), `"c"`, `"elsewhere"`)),
+		"undeclared":       []byte(strings.ReplaceAll(string(hook(2, 4)), "run_tests", "not_declared")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newBridge()
+			next(m, 1)
+			if m.authorize(input) || m.authorize(hook(3, 6)) {
+				t.Fatal("invalid sequence accepted")
+			}
+		})
+	}
+	m := newBridge()
+	for n := 1; n <= turn.MaxAgyCalls; n++ {
+		next(m, n)
+	}
+	args := agyArguments{ServerName: "nora", ToolName: "run_tests"}
+	if m.confirm("c", 4, args, "2") || m.confirm("c", 2, args, "2") {
+		t.Fatal("accepted reordered receipts")
+	}
+	for n := 1; n <= turn.MaxAgyCalls; n++ {
+		if m.validEnd(true) || !m.confirm("c", 2*n, args, fmt.Sprint(n)) {
+			t.Fatal("invalid receipt checkpoint", n)
+		}
+	}
+	if !m.validEnd(true) || m.authorize(hook(99, 200)) || m.validEnd(true) {
+		t.Fatal("call limit")
+	}
+}
+
+func TestAgyMCPConcurrentCalls(t *testing.T) {
+	m := &agyMCP{tools: []clientTool{{Name: "run_tests"}}}
+	if !m.authorize([]byte(preToolEvent)) {
+		t.Fatal("hook")
+	}
+	// Only one HTTP handler may reach exchange for an approved call.
+	results := make(chan bool, 2)
+	for range 2 {
+		go func() {
+			_, ok := m.take("run_tests", "c", nil)
+			results <- ok
+		}()
+	}
+	if (<-results) == (<-results) || m.complete("receipt") || m.validEnd(true) {
+		t.Fatal("did not fail closed on overlap")
 	}
 }

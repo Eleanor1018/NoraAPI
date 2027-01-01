@@ -81,7 +81,9 @@ func (m *agyMCP) authorize(raw []byte) bool {
 	call := turn.Call{ID: hook.ToolCall.ID, Name: hook.ToolCall.Args.ToolName, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
 	digest, err := callDigest(call)
 	if err != nil || slices.ContainsFunc(m.steps, func(s agyStep) bool {
-		return !s.returned || hook.StepIdx <= s.index || s.id == call.ID
+		// agy may serialize a model's parallel batch. Two independent
+		// invocations have an intervening model step, even with no text.
+		return !s.returned || hook.StepIdx-s.index < 2 || s.id == call.ID
 	}) {
 		m.blocked = true
 		return false
