@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -74,6 +76,10 @@ func offlineMCP(t *testing.T, tc agyMCPCase) {
 		t.Fatal(err)
 	}
 	defer stop()
+	profile, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), ".gemini", "config", "agents", "nora.md"))
+	if err != nil || !bytes.Contains(profile, []byte(fmt.Sprintf("at most %d calls", turn.MaxAgyCalls))) {
+		t.Fatal("missing client tool budget")
+	}
 	cmd := offlineAgyCommand(t, ctx, r, s, server)
 	if runtime.GOOS == "darwin" {
 		// Permit only the second, authenticated loopback port for MCP.

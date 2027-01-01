@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -204,7 +205,10 @@ func (m *agyMCP) configure(s *session) error {
 		return turn.ErrInvalid
 	}
 	agent := strings.Replace(agyAgent, "Answer with text only", "Answer with an optional client function", 1)
-	agent = strings.Replace(agent, "Do not call tools.", "Use only the declared client functions. For each call use call_mcp_tool with ServerName nora, ToolName equal to the function name, and Arguments as a JSON object. Call one function at a time. Wait for its actual result before continuing. Function declarations: "+string(bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`))), 1)
+	instructions := fmt.Sprintf("Use only the declared client functions. For each call use call_mcp_tool with ServerName nora, ToolName equal to the function name, and Arguments as a JSON object. "+
+		"Call one function at a time. Wait for its actual result before continuing. Make at most %d calls in total, then answer with the results available. Function declarations: %s",
+		turn.MaxAgyCalls, bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`)))
+	agent = strings.Replace(agent, "Do not call tools.", instructions, 1)
 	for name, data := range map[string][]byte{"mcp_config.json": cfg, "agents/nora.md": []byte(agent), "hooks.json": []byte(agyToolHooks)} {
 		if os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
 			return turn.ErrUnavailable
