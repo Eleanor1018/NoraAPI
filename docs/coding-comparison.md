@@ -2,6 +2,8 @@
 
 2027-01-01 UTC，经同一把已有的 NoraAPI Key 和同一公网 `POST /v1/responses` 流式入口，依次运行 `gpt-5.6-luna`（`reasoning.effort=low`）、`gemini-4-hydrogen-low` 和 `gemini-helium-low`。后两者由模型 ID 选档。每个模型只跑一组，档位名称相似不代表厂商分配了相同的推理预算。
 
+后续[原生工具复测](coding-mcp.md)记录了启用 MCP 后的工具回填、续聊性能和额度变化。
+
 ## 任务和验收
 
 为 NoraAPI 控制台实现独立的 JavaScript 函数 `summarize(rows)`。取 [Hydrogen](data/hydrogen-20270101.csv) 和 [Helium](data/helium-20270101.csv) 共 40 条脱敏记录，补上已知的成功流式状态，用作相同输入。每个模型有单独的目录和线程，四轮保持各自的 `Thread-Id`，逐字携带此前的助手回复。每轮要求完整源码，三个模型看到相同的四条用户指令，期间没有重试或人为修补。
@@ -43,7 +45,7 @@
 另起线程，向三个模型提供同一无参数函数 `run_tests`，目标是各自的第四轮源码。要求调用一次并原样返回只在工具结果中提供的随机回执。各轮的离线验收不计为模型调用工具。
 
 - Luna 成功发起一次调用。客户端确实重新运行了 30 项测试，按调用 ID 回填后模型准确复述回执。两次 HTTP 请求的客户端用时合计 2.64 秒。第一次未上报 Token，第二次缓存 0 / 256。
-- Hydrogen、Helium 均在派发前收到 HTTP 400 和 `client_tools_unsupported`，实际执行次数为 0。该结论限于当前 [Antigravity Runner](antigravity-tools.md)，不代表模型在其他客户端中的能力。
+- Hydrogen、Helium 均在派发前收到 HTTP 400 和 `client_tools_unsupported`，实际执行次数为 0。该结论限于基线时的 [Antigravity Runner](antigravity-tools.md)，不代表模型在其他客户端中的能力。
 
 ## 订阅额度
 

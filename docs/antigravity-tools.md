@@ -15,7 +15,7 @@
 - 每个工具任务使用临时 HOME、独立 CLI 进程和仅监听回环地址的 [MCP HTTP 端点](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。仅为本任务生成随机认证头，拒绝浏览器 Origin、额外服务器和未声明的工具。代理只提供声明及回传，不在远端执行用户函数。
 - 受限钩子通过私有管道接收 `PreToolUse`。检查会话、步骤、声明名和参数，保留原生调用 ID。MCP `tools/call` 还要独立匹配会话与参数。JSON-RPC 请求号仅用于回复 CLI，不能当作客户端调用 ID。普通回答不会被解析成工具请求。
 - 网关按作用域和调用 ID 摘要绑定原注册实例。回填核对原始历史、参数、登录身份和单次使用状态。CLI 的工具完成事件、步骤、回执和回答终态都必须吻合。工具阶段的模型前言不会混入回填历史。取消、超时或失败回收进程，等待期间其他任务不能复用该槽位。
-- 真实 CLI 与模拟上游在 Linux 1.6.4 断网容器、macOS 1.6.7 受限环境中分别验证了原生 ID 和随机回执。生产版本仍锁定 1.6.4。复测入口为 `TestAntigravityOfflineCLIMCP`，与下文回环使用相同环境。线上结果与原先的[编程基线](coding-comparison.md)分开记录。
+- 真实 CLI 与模拟上游在 Linux 1.6.4 断网容器、macOS 1.6.7 受限环境中分别验证了原生 ID 和随机回执。生产版本仍锁定 1.6.4。复测入口为 `TestAntigravityOfflineCLIMCP`，与下文回环使用相同环境。[线上结果](coding-mcp.md)与原先的[编程基线](coding-comparison.md)分开记录。
 
 ## 默认文本模式的既有对照
 
