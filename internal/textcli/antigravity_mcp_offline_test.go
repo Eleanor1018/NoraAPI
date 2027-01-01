@@ -39,7 +39,7 @@ func offlineMCP(t *testing.T, abort bool) {
 	p := &agyMCPFixture{t: t, pending: make(chan struct{}), answer: make(chan string, 1)}
 	server := httptest.NewServer(http.HandlerFunc(p.serveModel))
 	defer server.Close()
-	bridge := &agyMCP{tool: clientTool{Name: "mark", Description: "Test tool", Schema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}}}`)}, exchange: func(c turn.Call) (string, error) {
+	bridge := &agyMCP{tools: []clientTool{{Name: "mark", Description: "Test tool", Schema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}}}`)}}, exchange: func(c turn.Call) (string, error) {
 		if c.ID != "fixture-id" || c.Name != "mark" || c.Arguments != `{"value":"x"}` || p.calls.Add(1) != 1 {
 			t.Error("wrong call")
 			return "", turn.ErrToolBlocked

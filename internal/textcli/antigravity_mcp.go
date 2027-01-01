@@ -22,7 +22,7 @@ import (
 // One private, short-lived MCP endpoint per job. The CLI supplies the
 // original model call ID via PreToolUse, not via its JSON-RPC request ID.
 type agyMCP struct {
-	tool                          clientTool
+	tools                         []clientTool
 	token, host                   string
 	exchange                      func(turn.Call) (string, error)
 	mu                            sync.Mutex
@@ -60,11 +60,11 @@ func (m *agyMCP) authorize(raw []byte) bool {
 		hook.HookEventName != "PreToolUse" || hook.ConversationID == "" ||
 		hook.ConversationID != hook.RootConversationID || hook.StepIdx <= 0 ||
 		hook.ToolCall.Name != "call_mcp_tool" || !sdkCallID.MatchString(hook.ToolCall.ID) ||
-		hook.ToolCall.Args.ServerName != "nora" || hook.ToolCall.Args.ToolName != m.tool.Name {
+		hook.ToolCall.Args.ServerName != "nora" || !slices.ContainsFunc(m.tools, func(t clientTool) bool { return t.Name == hook.ToolCall.Args.ToolName }) {
 		m.blocked = true
 		return false
 	}
-	call := turn.Call{ID: hook.ToolCall.ID, Name: m.tool.Name, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
+	call := turn.Call{ID: hook.ToolCall.ID, Name: hook.ToolCall.Args.ToolName, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
 	if _, err := callDigest(call); err != nil {
 		m.blocked = true
 		return false
@@ -131,7 +131,7 @@ func (m *agyMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "initialize":
 		res["result"] = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{"tools": struct{}{}}, "serverInfo": map[string]string{"name": "nora", "version": "1.0"}}
 	case "tools/list":
-		res["result"] = map[string]any{"tools": []clientTool{m.tool}}
+		res["result"] = map[string]any{"tools": m.tools}
 	case "tools/call":
 		c, ok := m.take(rpc.Params.Name, rpc.Params.Meta.Conversation, rpc.Params.Arguments)
 		if !ok {
@@ -161,12 +161,22 @@ func (m *agyMCP) configure(s *session) error {
 	}}})
 	// Only a validated name is interpolated in policy. The schema is MCP data,
 	// never a command, agent front matter or a configuration fragment.
-	decl, err := json.Marshal(m.tool)
+	if len(m.tools) == 0 || len(m.tools) > turn.MaxAgyTools {
+		return turn.ErrInvalid
+	}
+	var allow []string
+	for _, t := range m.tools {
+		if !sdkToolName.MatchString(t.Name) || strings.Contains(t.Name, "__") {
+			return turn.ErrInvalid
+		}
+		allow = append(allow, "mcp(nora/"+t.Name+")")
+	}
+	decl, err := json.Marshal(m.tools)
 	if err != nil {
 		return turn.ErrInvalid
 	}
 	agent := strings.Replace(agyAgent, "Answer with text only", "Answer with an optional client function", 1)
-	agent = strings.Replace(agent, "Do not call tools.", "The only available client function is on the nora MCP server. When needed use call_mcp_tool with ServerName nora, ToolName "+m.tool.Name+" and Arguments as a JSON object. Wait for its actual result before replying. Function declaration: "+string(bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`))), 1)
+	agent = strings.Replace(agent, "Do not call tools.", "Use only the declared client functions. For each call use call_mcp_tool with ServerName nora, ToolName equal to the function name, and Arguments as a JSON object. Call one function at a time. Wait for its actual result before continuing. Function declarations: "+string(bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`))), 1)
 	for name, data := range map[string][]byte{"mcp_config.json": cfg, "agents/nora.md": []byte(agent), "hooks.json": []byte(agyToolHooks)} {
 		if os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
 			return turn.ErrUnavailable
@@ -177,7 +187,8 @@ func (m *agyMCP) configure(s *session) error {
 		return turn.ErrUnavailable
 	}
 	s.args = slices.Clone(s.args)
-	s.args[i+1] = `{"allowNonWorkspaceAccess":false,"toolPermission":"request-review","permissions":{"allow":["mcp(nora/` + m.tool.Name + `)"],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)"]}}`
+	allowed, _ := json.Marshal(allow)
+	s.args[i+1] = `{"allowNonWorkspaceAccess":false,"toolPermission":"request-review","permissions":{"allow":` + string(allowed) + `,"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)"]}}`
 	return nil
 }
 
@@ -215,11 +226,11 @@ func (m *agyMCP) validEnd(done bool) bool {
 	return !m.blocked && done == m.returned && done == (m.call.ID != "")
 }
 
-func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tool clientTool, job *toolJob) error {
+func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tools []clientTool, job *toolJob) error {
 	if job.agy == nil || !job.agy.current(r) || s.lock == nil {
 		return turn.ErrUnavailable
 	}
-	s.bridge = &agyMCP{tool: tool, exchange: job.exchange}
+	s.bridge = &agyMCP{tools: tools, exchange: job.exchange}
 	stop, err := s.bridge.start(ctx, &s)
 	if err != nil {
 		return err
