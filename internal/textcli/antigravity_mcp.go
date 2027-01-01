@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -22,15 +23,27 @@ import (
 // One private, short-lived MCP endpoint per job. The CLI supplies the
 // original model call ID via PreToolUse, not via its JSON-RPC request ID.
 type agyMCP struct {
-	tool                          clientTool
-	token, host                   string
-	exchange                      func(turn.Call) (string, error)
-	mu                            sync.Mutex
-	conversation                  string
-	call                          turn.Call
-	step                          int
-	dispatched, returned, blocked bool
-	output                        string
+	tools       []clientTool
+	token, host string
+	exchange    func(turn.Call) (string, error)
+	releaseHook func() error
+
+	mu                  sync.Mutex
+	conversation        string
+	pending             turn.Call
+	dispatched, blocked bool
+	steps               []agyStep
+	confirmed           int
+}
+
+// The stdout stream and local MCP endpoint run independently. Keep a
+// bounded receipt per step until stdout has verified the ordered results.
+// Neither arguments nor outputs need to remain in the receipt list.
+type agyStep struct {
+	id           string
+	index        int
+	call, output [sha256.Size]byte
+	returned     bool
 }
 
 type agyArguments struct {
@@ -56,35 +69,51 @@ func (m *agyMCP) authorize(raw []byte) bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.blocked || m.call.ID != "" || json.Unmarshal(raw, &hook) != nil ||
+	if m.blocked || len(m.steps) >= turn.MaxAgyCalls || json.Unmarshal(raw, &hook) != nil ||
+		(m.conversation != "" && m.conversation != hook.ConversationID) ||
 		hook.HookEventName != "PreToolUse" || hook.ConversationID == "" ||
 		hook.ConversationID != hook.RootConversationID || hook.StepIdx <= 0 ||
 		hook.ToolCall.Name != "call_mcp_tool" || !sdkCallID.MatchString(hook.ToolCall.ID) ||
-		hook.ToolCall.Args.ServerName != "nora" || hook.ToolCall.Args.ToolName != m.tool.Name {
+		hook.ToolCall.Args.ServerName != "nora" || !slices.ContainsFunc(m.tools, func(t clientTool) bool { return t.Name == hook.ToolCall.Args.ToolName }) {
 		m.blocked = true
 		return false
 	}
-	call := turn.Call{ID: hook.ToolCall.ID, Name: m.tool.Name, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
-	if _, err := callDigest(call); err != nil {
+	call := turn.Call{ID: hook.ToolCall.ID, Name: hook.ToolCall.Args.ToolName, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
+	digest, err := callDigest(call)
+	if err != nil || slices.ContainsFunc(m.steps, func(s agyStep) bool {
+		return !s.returned || hook.StepIdx <= s.index || s.id == call.ID
+	}) {
 		m.blocked = true
 		return false
 	}
-	m.conversation, m.step, m.call = hook.ConversationID, hook.StepIdx, call
+	m.conversation, m.pending, m.dispatched = hook.ConversationID, call, false
+	m.steps = append(m.steps, agyStep{id: call.ID, index: hook.StepIdx, call: digest})
 	return true
 }
 
 func (m *agyMCP) take(name, conversation string, args json.RawMessage) (turn.Call, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c := turn.Call{ID: m.call.ID, Name: name, Arguments: argsOrEmpty(args)}
-	a, err := callDigest(c)
-	b, _ := callDigest(m.call)
-	if err != nil || m.blocked || m.dispatched || c.ID == "" || conversation != m.conversation || a != b {
+	digest, err := callDigest(turn.Call{ID: m.pending.ID, Name: name, Arguments: argsOrEmpty(args)})
+	if err != nil || m.blocked || m.dispatched || len(m.steps) == 0 || conversation != m.conversation || digest != m.steps[len(m.steps)-1].call {
 		m.blocked = true
 		return turn.Call{}, false
 	}
 	m.dispatched = true
-	return m.call, true
+	return m.pending, true
+}
+
+func (m *agyMCP) complete(value string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.blocked || !m.dispatched || m.pending.ID == "" || (m.releaseHook != nil && m.releaseHook() != nil) {
+		m.blocked = true
+		return false
+	}
+	step := &m.steps[len(m.steps)-1]
+	step.output, step.returned = sha256.Sum256([]byte(value)), true
+	m.pending = turn.Call{}
+	return true
 }
 
 // agy negotiates the streamable HTTP JSON subset. No browser clients,
@@ -131,7 +160,7 @@ func (m *agyMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "initialize":
 		res["result"] = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{"tools": struct{}{}}, "serverInfo": map[string]string{"name": "nora", "version": "1.0"}}
 	case "tools/list":
-		res["result"] = map[string]any{"tools": []clientTool{m.tool}}
+		res["result"] = map[string]any{"tools": m.tools}
 	case "tools/call":
 		c, ok := m.take(rpc.Params.Name, rpc.Params.Meta.Conversation, rpc.Params.Arguments)
 		if !ok {
@@ -139,13 +168,10 @@ func (m *agyMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		value, err := m.exchange(c)
-		if err != nil || r.Context().Err() != nil {
+		if err != nil || r.Context().Err() != nil || !m.complete(value) {
 			w.WriteHeader(503)
 			return
 		}
-		m.mu.Lock()
-		m.returned, m.output = true, value
-		m.mu.Unlock()
 		res["result"] = map[string]any{"content": []map[string]string{{"type": "text", "text": value}}}
 	default:
 		res["error"] = map[string]any{"code": -32601, "message": "Method not found"}
@@ -161,12 +187,22 @@ func (m *agyMCP) configure(s *session) error {
 	}}})
 	// Only a validated name is interpolated in policy. The schema is MCP data,
 	// never a command, agent front matter or a configuration fragment.
-	decl, err := json.Marshal(m.tool)
+	if len(m.tools) == 0 || len(m.tools) > turn.MaxAgyTools {
+		return turn.ErrInvalid
+	}
+	var allow []string
+	for _, t := range m.tools {
+		if !sdkToolName.MatchString(t.Name) || strings.Contains(t.Name, "__") {
+			return turn.ErrInvalid
+		}
+		allow = append(allow, "mcp(nora/"+t.Name+")")
+	}
+	decl, err := json.Marshal(m.tools)
 	if err != nil {
 		return turn.ErrInvalid
 	}
 	agent := strings.Replace(agyAgent, "Answer with text only", "Answer with an optional client function", 1)
-	agent = strings.Replace(agent, "Do not call tools.", "The only available client function is on the nora MCP server. When needed use call_mcp_tool with ServerName nora, ToolName "+m.tool.Name+" and Arguments as a JSON object. Wait for its actual result before replying. Function declaration: "+string(bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`))), 1)
+	agent = strings.Replace(agent, "Do not call tools.", "Use only the declared client functions. For each call use call_mcp_tool with ServerName nora, ToolName equal to the function name, and Arguments as a JSON object. Call one function at a time. Wait for its actual result before continuing. Function declarations: "+string(bytes.ReplaceAll(decl, []byte("@"), []byte(`\u0040`))), 1)
 	for name, data := range map[string][]byte{"mcp_config.json": cfg, "agents/nora.md": []byte(agent), "hooks.json": []byte(agyToolHooks)} {
 		if os.WriteFile(filepath.Join(dir, name), data, 0600) != nil {
 			return turn.ErrUnavailable
@@ -177,7 +213,8 @@ func (m *agyMCP) configure(s *session) error {
 		return turn.ErrUnavailable
 	}
 	s.args = slices.Clone(s.args)
-	s.args[i+1] = `{"allowNonWorkspaceAccess":false,"toolPermission":"request-review","permissions":{"allow":["mcp(nora/` + m.tool.Name + `)"],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)"]}}`
+	allowed, _ := json.Marshal(allow)
+	s.args[i+1] = `{"allowNonWorkspaceAccess":false,"toolPermission":"request-review","permissions":{"allow":` + string(allowed) + `,"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)"]}}`
 	return nil
 }
 
@@ -204,22 +241,29 @@ func (m *agyMCP) start(ctx context.Context, s *session) (func(), error) {
 func (m *agyMCP) confirm(conversation string, step int, params agyArguments, output string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c := turn.Call{ID: m.call.ID, Name: params.ToolName, Arguments: argsOrEmpty(params.Arguments)}
-	a, err := callDigest(c)
-	b, _ := callDigest(m.call)
-	return err == nil && a == b && !m.blocked && m.returned && m.conversation == conversation && m.step == step && params.ServerName == "nora" && output == m.output
+	if m.blocked || m.confirmed >= len(m.steps) || m.conversation != conversation || params.ServerName != "nora" {
+		return false
+	}
+	expected := m.steps[m.confirmed]
+	digest, err := callDigest(turn.Call{ID: expected.id, Name: params.ToolName, Arguments: argsOrEmpty(params.Arguments)})
+	if err != nil || !expected.returned || expected.index != step || expected.call != digest || expected.output != sha256.Sum256([]byte(output)) {
+		return false
+	}
+	m.confirmed++
+	return true
 }
+
 func (m *agyMCP) validEnd(done bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.blocked && done == m.returned && done == (m.call.ID != "")
+	return !m.blocked && m.confirmed == len(m.steps) && done == (m.confirmed > 0)
 }
 
-func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tool clientTool, job *toolJob) error {
+func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tools []clientTool, job *toolJob) error {
 	if job.agy == nil || !job.agy.current(r) || s.lock == nil {
 		return turn.ErrUnavailable
 	}
-	s.bridge = &agyMCP{tool: tool, exchange: job.exchange}
+	s.bridge = &agyMCP{tools: tools, exchange: job.exchange}
 	stop, err := s.bridge.start(ctx, &s)
 	if err != nil {
 		return err

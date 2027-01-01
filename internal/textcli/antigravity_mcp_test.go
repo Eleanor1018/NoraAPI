@@ -16,7 +16,7 @@ const toolRPC = `{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name"
 func TestAgyMCPLocalBinding(t *testing.T) {
 	var calls int
 	fixture := func() *agyMCP {
-		return &agyMCP{host: "127.0.0.1:1234", token: "test", tool: clientTool{Name: "run_tests"}, exchange: func(c turn.Call) (string, error) {
+		return &agyMCP{host: "127.0.0.1:1234", token: "test", tools: []clientTool{{Name: "run_tests"}}, exchange: func(c turn.Call) (string, error) {
 			if c.ID != "orig-id" || c.Arguments != "{}" || c.Name != "run_tests" {
 				t.Fatal("wrong external call")
 			}

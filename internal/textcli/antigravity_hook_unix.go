@@ -13,7 +13,7 @@ import (
 
 // The command is constant. No shell expansion of user-controlled commands.
 // Only one invocation can own the private response pipe. Others are denied.
-const agyToolHooks = `{"guard":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","timeout":5,"command":"deny='{\"decision\":\"deny\",\"reason\":\"not a permitted client call\"}'; if (set -C; : > \"$HOME/.nora-once\") 2>/dev/null; then IFS= read -r msg || :; printf '%s\\n' \"$msg\" > \"$HOME/.nora-hook\" && IFS= read -r answer < \"$HOME/.nora-answer\" && deny=\"$answer\"; fi; printf '%s\\n' \"$deny\""}]}]}}`
+const agyToolHooks = `{"guard":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","timeout":5,"command":"deny='{\"decision\":\"deny\",\"reason\":\"not a permitted client call\"}'; if (set -C; : > \"$HOME/.nora-busy\") 2>/dev/null; then IFS= read -r msg || :; printf '%s\\n' \"$msg\" > \"$HOME/.nora-hook\" && IFS= read -r answer < \"$HOME/.nora-answer\" && deny=\"$answer\"; fi; printf '%s\\n' \"$deny\""}]}]}}`
 
 func hookPipe(home, name string) (*os.File, error) {
 	path := filepath.Join(home, name)
@@ -41,16 +41,23 @@ func (m *agyMCP) startHook(home string) (func(), error) {
 		hold.Close()
 		return nil, turn.ErrUnavailable
 	}
+	// The hook uses only shell builtins. Release its exclusive marker
+	// only when the client supplied a result for this exact call.
+	m.releaseHook = func() error { return os.Remove(filepath.Join(home, ".nora-busy")) }
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		scan := bufio.NewScanner(in)
 		scan.Buffer(make([]byte, 8192), maxStreamFrame)
-		decision := "{\"decision\":\"deny\"}\n"
-		if scan.Scan() && m.authorize(scan.Bytes()) {
-			decision = "{\"decision\":\"allow\"}\n"
+		for scan.Scan() {
+			if !m.authorize(scan.Bytes()) {
+				_, _ = out.WriteString("{\"decision\":\"deny\"}\n")
+				return
+			}
+			if _, err := out.WriteString("{\"decision\":\"allow\"}\n"); err != nil {
+				return
+			}
 		}
-		_, _ = out.WriteString(decision)
 	}()
 	return func() { hold.Close(); <-done; in.Close(); out.Close() }, nil
 }

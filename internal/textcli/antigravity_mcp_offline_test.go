@@ -23,11 +23,13 @@ import (
 // The real CLI is the only MCP client. Use a synthetic profile, two loopback
 // ports and the production bridge that waits for an independent client receipt.
 func TestAntigravityOfflineCLIMCP(t *testing.T) {
-	t.Run("receipt", func(t *testing.T) { offlineMCP(t, false) })
-	t.Run("cancel", func(t *testing.T) { offlineMCP(t, true) })
+	t.Run("receipt", func(t *testing.T) { offlineMCP(t, 1, false) })
+	t.Run("chain", func(t *testing.T) { offlineMCP(t, 2, false) })
+	t.Run("cancel", func(t *testing.T) { offlineMCP(t, 1, true) })
+	t.Run("cancel_second", func(t *testing.T) { offlineMCP(t, 2, true) })
 }
 
-func offlineMCP(t *testing.T, abort bool) {
+func offlineMCP(t *testing.T, steps int, abort bool) {
 	r := offlineAgyFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -36,15 +38,18 @@ func offlineMCP(t *testing.T, abort bool) {
 		t.Fatal(err)
 	}
 	defer s.close()
-	p := &agyMCPFixture{t: t, pending: make(chan struct{}), answer: make(chan string, 1)}
+	schema := json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}}}`)
+	tools := []clientTool{{Name: "mark", Description: "First test tool", Schema: schema},
+		{Name: "verify", Description: "Second test tool", Schema: schema}}
+	p := &agyMCPFixture{t: t, steps: steps, pending: make(chan turn.Call), answer: make(chan string, 1)}
 	server := httptest.NewServer(http.HandlerFunc(p.serveModel))
 	defer server.Close()
-	bridge := &agyMCP{tool: clientTool{Name: "mark", Description: "Test tool", Schema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}}}`)}, exchange: func(c turn.Call) (string, error) {
-		if c.ID != "fixture-id" || c.Name != "mark" || c.Arguments != `{"value":"x"}` || p.calls.Add(1) != 1 {
-			t.Error("wrong call")
-			return "", turn.ErrToolBlocked
+	bridge := &agyMCP{tools: tools[:steps], exchange: func(c turn.Call) (string, error) {
+		select {
+		case p.pending <- c:
+		case <-ctx.Done():
+			return "", ctx.Err()
 		}
-		close(p.pending)
 		select {
 		case receipt := <-p.answer:
 			p.receipt.Store(receipt)
@@ -77,31 +82,37 @@ func offlineMCP(t *testing.T, abort bool) {
 			_ = cmd.Wait()
 		}
 	}()
-	select {
-	case <-p.pending:
-	case <-ctx.Done():
-		t.Fatal("CLI failed to reach MCP")
-	}
-
-	if p.requests.Load() != 1 {
-		t.Fatal("CLI continued before the client responded")
-	}
-	if abort {
-		cancel()
-		if cmd.Wait() == nil || p.requests.Load() != 1 || p.calls.Load() != 1 || bytes.Contains(stdout.data.Bytes(), []byte(`"event":"result"`)) {
-			t.Fatal("cancelled handoff completed")
+	var receipt string
+	for n := 1; n <= steps; n++ {
+		select {
+		case c := <-p.pending:
+			if c.ID != fmt.Sprintf("fixture-id-%d", n) || c.Name != tools[n-1].Name || c.Arguments != fmt.Sprintf(`{"value":"x%d"}`, n) {
+				t.Fatal("wrong native call", n)
+			}
+		case <-ctx.Done():
+			t.Fatal("CLI failed to reach MCP at step", n)
 		}
-		return
+		if int(p.requests.Load()) != n {
+			t.Fatal("CLI continued before the client responded")
+		}
+		if abort && n == steps {
+			cancel()
+			if cmd.Wait() == nil || int(p.requests.Load()) != n || bytes.Contains(stdout.data.Bytes(), []byte(`"event":"result"`)) {
+				t.Fatal("cancelled handoff completed")
+			}
+			return
+		}
+		receipt = rand.Text()
+		p.answer <- receipt
 	}
-	receipt := rand.Text()
-	p.answer <- receipt
-	if err := cmd.Wait(); err != nil || p.requests.Load() != 2 || p.calls.Load() != 1 {
-		t.Fatalf("CLI err=%v model requests=%d MCP calls=%d", err, p.requests.Load(), p.calls.Load())
+	if err := cmd.Wait(); err != nil || int(p.requests.Load()) != steps+1 {
+		t.Fatalf("CLI err=%v model requests=%d", err, p.requests.Load())
 	}
 	out := stdout.data.Bytes()
 	if bytes.Contains(out, []byte("fixture-id")) || !bytes.Contains(out, []byte(`"output":"`+receipt+`"`)) {
 		t.Fatal("recheck stdout ID visibility and tool result")
 	}
+	// Parse after CLI exit to exercise a lagging stdout consumer.
 	a := newAgyStream(bytes.NewReader(out), s.model)
 	a.bridge = bridge
 	var text string
@@ -110,7 +121,7 @@ func offlineMCP(t *testing.T, abort bool) {
 	}
 	lines := bytes.Split(bytes.TrimSpace(out), []byte{'\n'})
 	var terminal agyEvent
-	if json.Unmarshal(lines[len(lines)-1], &terminal) != nil || terminal.Event != "result" || terminal.Result.Status != "SUCCESS" || terminal.Result.Turns != 1 || terminal.Result.Response != "before\nafter\n" {
+	if json.Unmarshal(lines[len(lines)-1], &terminal) != nil || terminal.Event != "result" || terminal.Result.Status != "SUCCESS" || terminal.Result.Turns != 1 || terminal.Result.Response != strings.Repeat("before\n", steps)+"after\n" {
 		t.Fatal("unexpected terminal result or visible text")
 	}
 }
@@ -118,10 +129,11 @@ func offlineMCP(t *testing.T, abort bool) {
 type agyMCPFixture struct {
 	t *testing.T
 
-	requests, calls atomic.Int32
-	pending         chan struct{}
-	answer          chan string
-	receipt         atomic.Value
+	steps    int
+	requests atomic.Int32
+	pending  chan turn.Call
+	answer   chan string
+	receipt  atomic.Value
 }
 
 func (p *agyMCPFixture) serveModel(w http.ResponseWriter, r *http.Request) {
@@ -150,23 +162,25 @@ func (p *agyMCPFixture) serveModel(w http.ResponseWriter, r *http.Request) {
 	if !slices.Equal(names, []string{"call_mcp_tool", "list_resources", "manage_task", "read_resource"}) {
 		p.t.Error("unexpected model tool declarations")
 	}
-	var parts string
-	switch p.requests.Add(1) {
-	case 1:
-		parts = `{"text":"before"},{"functionCall":{"id":"fixture-id","name":"call_mcp_tool","args":{"ServerName":"nora","ToolName":"mark","Arguments":{"value":"x"}}}}`
-	case 2:
-		if len(req.Contents) != 3 || len(req.Contents[2].Parts) != 1 {
+	n := int(p.requests.Add(1))
+	if n > p.steps+1 {
+		p.t.Error("unexpected model retry")
+		return
+	}
+	if n > 1 {
+		if len(req.Contents) != 2*n-1 || len(req.Contents[2*n-2].Parts) != 1 {
 			p.t.Error("missing function response")
 			return
 		}
-		reply := req.Contents[2].Parts[0].FunctionResponse
-		if reply.ID != "fixture-id" || reply.Name != "call_mcp_tool" || reply.Response.Output != p.receipt.Load() {
+		reply := req.Contents[2*n-2].Parts[0].FunctionResponse
+		if reply.ID != fmt.Sprintf("fixture-id-%d", n-1) || reply.Name != "call_mcp_tool" || reply.Response.Output != p.receipt.Load() {
 			p.t.Error("lost function ID or changed client receipt")
 		}
-		parts = `{"text":"after"}`
-	default:
-		p.t.Error("unexpected model retry")
-		return
+	}
+	parts := `{"text":"after"}`
+	if n <= p.steps {
+		name := []string{"mark", "verify"}[n-1]
+		parts = fmt.Sprintf(`{"text":"before"},{"functionCall":{"id":"fixture-id-%d","name":"call_mcp_tool","args":{"ServerName":"nora","ToolName":"%s","Arguments":{"value":"x%d"}}}}`, n, name, n)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":12,"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", parts)

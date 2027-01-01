@@ -69,6 +69,13 @@ func (s *toolSlot) discard() {
 	}
 }
 
+// Called with the slot locked. Only an emitted, timed handoff outlives the request.
+func (s *toolSlot) finishTurn() {
+	if s.pending != nil && s.pending.expiry == nil {
+		s.discard()
+	}
+}
+
 func (j *toolJob) send(e turn.Event) error {
 	select {
 	case <-j.ctx.Done():
@@ -119,13 +126,8 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tool, err := clientToolDeclaration(q.Tools)
-	if err != nil {
-		return err
-	}
 	j := slot.pending
-	resume := j != nil
-	if resume {
+	if j != nil {
 		if j.scope != q.Scope {
 			// Distinguish an unrelated new request from a cross-key result.
 			q.Tools = nil
@@ -142,7 +144,10 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			slot.discard()
 			return turn.ErrInvalid
 		}
-		defer slot.discard()
+		// A later native call may suspend the same job again. Clear the
+		// previous timer only after proving its callback cannot run.
+		j.expiry = nil
+		defer slot.finishTurn()
 		if j.agy != nil && !j.agy.current(r) {
 			return turn.ErrUnavailable
 		}
@@ -160,6 +165,17 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			return turn.ErrUnavailable
 		}
 	} else {
+		// Resumes validate the entire original declaration set via the
+		// checkpoint. Only the first dispatch needs to parse it.
+		var tools []clientTool
+		if r.Provider == "antigravity" {
+			tools, err = agyDeclarations(q.Tools)
+		} else {
+			_, err = clientToolDeclaration(q.Tools)
+		}
+		if err != nil {
+			return err
+		}
 		plain := q
 		plain.Tools = nil
 		input, err := buildTranscript(plain)
@@ -194,17 +210,13 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			j.agy = &agyProcess{binary: r.Binary, home: r.Home, account: r.Account, login: login}
 		}
 		slot.pending = j
-		defer func() {
-			if j.expiry == nil {
-				slot.discard()
-			}
-		}()
+		defer slot.finishTurn()
 		go func() {
 			defer close(j.done)
 			defer stop()
 			defer s.close()
 			if r.Provider == "antigravity" {
-				j.err = r.runAgyTool(life, s, input, tool, j)
+				j.err = r.runAgyTool(life, s, input, tools, j)
 				return
 			}
 			j.err = r.runClaudeSDK(life, s, input, q.Tools, j.send, j.exchange, func(line []byte) error {
@@ -237,7 +249,7 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			}
 		case e := <-j.events:
 			if e.Call != nil {
-				if resume {
+				if j.agy == nil && j.match.items != 0 {
 					return turn.ErrToolBlocked
 				}
 				j.match, err = checkpoint(q, *e.Call)
