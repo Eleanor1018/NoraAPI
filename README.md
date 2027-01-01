@@ -94,7 +94,7 @@ flowchart LR
 
 **调度与订阅**　工作实例可以配置[优先级、权重和订阅额度保留线](docs/control-plane.md#实例调度)。使用日志显示选路和转派原因。一个专用登录可以[授权多个模型](docs/runner-models.md)，共用同一个 Runner 的容量。
 
-**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，Antigravity Runner 使用 [Google 订阅](docs/antigravity.md)。三者均支持 Responses 纯文本。订阅模式还开放[原生文本入口](docs/native-protocols.md)，Claude 对应 Messages，Gemini 和 Antigravity 对应 generateContent。Claude Code 2.1.309 可单独启用 [Messages 单函数交接](docs/claude-tools.md)，默认关闭，已用真实 CLI 和模拟上游验证。[Antigravity](docs/antigravity-tools.md) 可在双端显式启用 Responses 流式单函数交接。[Gemini CLI](docs/gemini-tools.md) 订阅后端只接收文本。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
+**兼容范围**　Codex Runner 使用实验性 App Server 协议，支持 Responses、Anthropic Messages 和 Gemini generateContent 的文本、流式输出和每轮一个客户端工具调用。Claude、Gemini Runner 支持[专用订阅登录](deploy/README.md#接入-claude-和-gemini-订阅)或独立 API Key，Antigravity Runner 使用 [Google 订阅](docs/antigravity.md)。三者均支持 Responses 纯文本。订阅模式还开放[原生文本入口](docs/native-protocols.md)，Claude 对应 Messages，Gemini 和 Antigravity 对应 generateContent。Claude Code 2.1.309 可单独启用 [Messages 单函数交接](docs/claude-tools.md)，默认关闭，已用真实 CLI 和模拟上游验证。[Antigravity](docs/antigravity-tools.md) 可在双端显式启用 Responses 流式多函数串行交接。[Gemini CLI](docs/gemini-tools.md) 订阅后端只接收文本。完整原生工具事件走对应的直连 API。暂不支持通用协议互转、托管搜索、服务端会话存储或多网关协调。示例只面向本人或具有独立授权的席位。
 
 ## 验证
 
