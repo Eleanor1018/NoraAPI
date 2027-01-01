@@ -65,14 +65,18 @@ func buildTranscript(req turn.Request) ([]byte, error) {
 		}
 		msgs = append(msgs, msg)
 	}
+	return encodeTranscript(transcriptTask, req.Instructions, msgs)
+}
+
+func encodeTranscript(task, instructions string, msgs []message) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	err := enc.Encode(struct {
-		Task         string    `json:"task"`
+		Task         string    `json:"task,omitempty"`
 		Instructions string    `json:"instructions,omitempty"`
 		Messages     []message `json:"messages"`
-	}{transcriptTask, req.Instructions, msgs})
+	}{task, instructions, msgs})
 	if err != nil {
 		return nil, turn.ErrInvalid
 	}

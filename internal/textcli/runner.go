@@ -156,6 +156,9 @@ func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(a
 		if r.slot.closed {
 			return a, turn.ErrUnavailable
 		}
+		if p := r.slot.p; p != nil && p.current(r) {
+			return r.probeAgyProcess(ctx, p, models, publish)
+		}
 		r.slot.discard()
 	}
 	err = r.withSession("", func(s session) error {
@@ -191,12 +194,12 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 			return turn.ErrBusy
 		}
 	}
+	if r.slot != nil {
+		return r.runAgy(ctx, q, emit)
+	}
 	input, err := buildTranscript(q)
 	if err != nil {
 		return err
-	}
-	if r.slot != nil {
-		return r.runAgy(ctx, q, input, emit)
 	}
 	return r.withSession(q.Model, func(s session) error {
 		if r.Provider == "antigravity" {

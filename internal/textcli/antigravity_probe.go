@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,19 @@ func (r Runner) agyIdentity(ctx context.Context, s session) error {
 
 func sameAgyLogin(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size()
+}
+
+// The caller holds the slot mutex. Probe the locked private home with the
+// usual independent CLI commands. Neither refresh nor preemption grants the
+// idle process more time. A foreground turn always verifies login again.
+func (r Runner) probeAgyProcess(ctx context.Context, p *agyProcess, models []string, publish func(account.Snapshot)) (account.Snapshot, error) {
+	a, err := r.agyProbe(ctx, p.session, models, publish)
+	preempted := ctx.Err() == context.Canceled && err == context.Canceled
+	if !p.current(r) || !slices.Contains(models, p.model) ||
+		(!preempted && (err != nil || !a.CanDispatchModel(r.Provider, p.model))) {
+		r.slot.discard()
+	}
+	return a, err
 }
 
 func (r Runner) agyProbe(ctx context.Context, s session, models []string, publish func(account.Snapshot)) (account.Snapshot, error) {

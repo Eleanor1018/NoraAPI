@@ -3,6 +3,7 @@ package textcli
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"os"
@@ -24,18 +25,24 @@ type agySlot struct {
 
 type agyProcess struct {
 	session
-	cmd        *exec.Cmd
-	cancel     context.CancelFunc
-	in         io.WriteCloser
-	stream     *agyStream
-	login      os.FileInfo
-	checkpoint agyCheckpoint
+	cmd                   *exec.Cmd
+	cancel                context.CancelFunc
+	in                    io.WriteCloser
+	stream                *agyStream
+	login                 os.FileInfo
+	binary, home, account string
+	checkpoint            agyCheckpoint
 }
 
 type agyCheckpoint struct {
-	scope, choice  string
 	items          int
 	history, reply [sha256.Size]byte
+}
+
+type agyPrompt struct {
+	input []byte
+	next  agyCheckpoint
+	reuse bool
 }
 
 func (r Runner) WithAgyReuse() Runner {
@@ -72,33 +79,52 @@ func (slot *agySlot) expireAfter(d time.Duration) {
 	slot.idle = timer
 }
 
-// The same scope is only a hint. Require the full prior transcript, the
-// exact visible assistant reply, and a single new user message.
-func (c agyCheckpoint) continuation(q turn.Request) []byte {
-	n := c.items
-	if c.scope != q.Scope || q.ToolChoice != c.choice || len(q.Input) != n+2 {
-		return nil
+// Hash the original, length-delimited items in one pass. A matching prefix
+// was validated on an earlier turn. Re-parsing it would also lose distinctions
+// such as the boundary between two input_text parts. Never retain the text.
+func (c agyCheckpoint) prepare(q turn.Request) (agyPrompt, error) {
+	h := sha256.New()
+	var size [8]byte
+	write := func(raw []byte) {
+		binary.BigEndian.PutUint64(size[:], uint64(len(raw)))
+		h.Write(size[:])
+		h.Write(raw)
 	}
-	answer, err := parseInputItem(q.Input[n])
-	if err != nil || answer.Role != "assistant" || sha256.Sum256([]byte(answer.Content)) != c.reply {
-		return nil
+	write([]byte(q.Scope))
+	write([]byte(q.Model))
+	write([]byte(q.ToolChoice))
+	write([]byte(q.Instructions))
+	match := c.items > 0 && len(q.Input) == c.items+2 && len(q.Tools) == 0 && q.Effort == ""
+	for i, raw := range q.Input {
+		if match && i == c.items {
+			match = [sha256.Size]byte(h.Sum(nil)) == c.history
+		}
+		write(raw)
 	}
-	last, err := parseInputItem(q.Input[n+1])
-	if err != nil || last.Role != "user" {
-		return nil
+	next := agyCheckpoint{items: len(q.Input), history: [sha256.Size]byte(h.Sum(nil))}
+	if match {
+		answer, err := parseInputItem(q.Input[c.items])
+		if err == nil && answer.Role == "assistant" && sha256.Sum256([]byte(answer.Content)) == c.reply {
+			last, err := parseInputItem(q.Input[c.items+1])
+			if err == nil && last.Role == "user" {
+				// The CLI already has the task and the unchanged instructions.
+				input, err := encodeTranscript("", "", []message{last})
+				return agyPrompt{input: input, next: next, reuse: true}, err
+			}
+		}
 	}
-	prefix := q
-	prefix.Input = q.Input[:n]
-	history, err := buildTranscript(prefix)
-	if err != nil || sha256.Sum256(history) != c.history {
-		return nil
+	input, err := buildTranscript(q)
+	return agyPrompt{input: input, next: next}, err
+}
+
+// A copied Runner may have switched profiles while sharing the slot. Bind
+// the running process to its original profile and the same login file.
+func (p *agyProcess) current(r Runner) bool {
+	if r.Provider != "antigravity" || r.Key != "" || r.Binary != p.binary || r.Home != p.home || r.Account != p.account {
+		return false
 	}
-	q.Input = q.Input[n+1:]
-	delta, err := buildTranscript(q)
-	if err != nil {
-		return nil
-	}
-	return delta
+	login, err := os.Lstat(r.agyLoginFile())
+	return err == nil && sameAgyLogin(login, p.login)
 }
 
 func (r Runner) startAgy(ctx context.Context, model string) (*agyProcess, error) {
@@ -107,7 +133,10 @@ func (r Runner) startAgy(ctx context.Context, model string) (*agyProcess, error)
 		return nil, err
 	}
 	live, cancel := context.WithCancel(context.Background())
-	p := &agyProcess{session: s, cancel: cancel, cmd: r.command(live, s.dir, s.env, s.args)}
+	p := &agyProcess{
+		session: s, cancel: cancel, cmd: r.command(live, s.dir, s.env, s.args),
+		binary: r.Binary, home: r.Home, account: r.Account,
+	}
 	defer func() {
 		if p.cmd.Process == nil {
 			cancel()
@@ -122,6 +151,9 @@ func (r Runner) startAgy(ctx context.Context, model string) (*agyProcess, error)
 		return nil, err
 	}
 	p.login = login
+	if !p.current(r) {
+		return nil, turn.ErrUnavailable
+	}
 	p.in, err = p.cmd.StdinPipe()
 	if err != nil {
 		return nil, turn.ErrUnavailable
@@ -143,7 +175,7 @@ func validScope(scope string) bool {
 	return err == nil
 }
 
-func (r Runner) runAgy(ctx context.Context, q turn.Request, input []byte, emit turn.Emit) error {
+func (r Runner) runAgy(ctx context.Context, q turn.Request, emit turn.Emit) error {
 	slot := r.slot
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
@@ -151,7 +183,10 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, input []byte, emit t
 		return turn.ErrUnavailable
 	}
 	if slot.idle != nil {
-		slot.idle.Stop()
+		// Its callback may be waiting behind a probe holding this mutex.
+		if !slot.idle.Stop() {
+			slot.discard()
+		}
 		slot.idle = nil
 	}
 	r.slot = nil
@@ -167,22 +202,25 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, input []byte, emit t
 			slot.discard()
 		}
 	}()
+	var prev agyCheckpoint
+	if p := slot.p; p != nil && p.current(r) {
+		prev = p.checkpoint
+	}
+	prompt, err := prev.prepare(q)
+	if err != nil {
+		return err
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	send := input
-	if p := slot.p; p != nil {
-		login, err := os.Lstat(r.agyLoginFile())
-		delta := p.checkpoint.continuation(q)
-		if err != nil || p.model != q.Model || delta == nil || !sameAgyLogin(login, p.login) {
-			slot.discard()
-		} else {
-			if err := r.agyIdentity(probeCtx, p.session); err != nil {
-				return err
-			}
-			send = delta
+	if prompt.reuse {
+		if err := r.agyIdentity(probeCtx, slot.p.session); err != nil {
+			return err
 		}
-	}
-	if slot.p == nil {
+		if !slot.p.current(r) {
+			return turn.ErrUnavailable
+		}
+	} else {
+		slot.discard()
 		p, err := r.startAgy(probeCtx, q.Model)
 		if err != nil {
 			return err
@@ -196,7 +234,7 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, input []byte, emit t
 			keep = false
 		}
 	}()
-	if _, err := p.in.Write(agyInput(send)); err != nil {
+	if _, err := p.in.Write(agyInput(prompt.input)); err != nil {
 		return turn.ErrUnavailable
 	}
 	reply, err := p.stream.next(emit)
@@ -206,7 +244,8 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, input []byte, emit t
 	if err != nil {
 		return err
 	}
-	p.checkpoint = agyCheckpoint{scope: q.Scope, choice: q.ToolChoice, items: len(q.Input), history: sha256.Sum256(input), reply: sha256.Sum256([]byte(reply))}
+	p.checkpoint = prompt.next
+	p.checkpoint.reply = sha256.Sum256([]byte(reply))
 	keep = true
 	return nil
 }
