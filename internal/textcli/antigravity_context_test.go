@@ -49,6 +49,72 @@ func BenchmarkAgyPrompt(b *testing.B) {
 	}
 }
 
+// Spread the same text over many ordinary messages below the per-item
+// normalization limit. Re-encode the retained prefix outside the timer.
+func BenchmarkAgyReserializedHistory(b *testing.B) {
+	q := agyQuestion()
+	text := strings.Repeat("func example() string { return \"@example\" }\n", 200)
+	q.Input[0] = turn.TextMessage("user", text)
+	for range 8 {
+		q.Input = append(q.Input, turn.TextMessage("assistant", text), turn.TextMessage("user", text))
+	}
+	first, err := (agyCheckpoint{}).prepare(q)
+	if err != nil {
+		b.Fatal(err)
+	}
+	prev := first.next
+	prev.reply = sha256.Sum256([]byte("ok"))
+	for _, tc := range []struct {
+		name            string
+		reorder, escape bool
+	}{
+		{"original", false, false},
+		{"reordered", true, false},
+		{"escaped", false, true},
+		{"reordered-escaped", true, true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			req := q
+			req.Input = slices.Clone(q.Input)
+			var historyBytes int
+			for i, raw := range q.Input {
+				if tc.reorder {
+					// Map encoding sorts both message and content-part fields.
+					var obj map[string]any
+					if err := json.Unmarshal(raw, &obj); err != nil {
+						b.Fatal(err)
+					}
+					encoded, err := json.Marshal(obj)
+					if err != nil {
+						b.Fatal(err)
+					}
+					raw = encoded
+				}
+				if tc.escape {
+					raw = bytes.ReplaceAll(raw, []byte("@"), []byte(`\u0040`))
+				}
+				if !bytes.Equal(agyHistoryItem(raw), q.Input[i]) || bytes.Equal(raw, q.Input[i]) != (!tc.reorder && !tc.escape) {
+					b.Fatal("unexpected fixture encoding")
+				}
+				req.Input[i] = raw
+				historyBytes += len(raw)
+			}
+			req = followAgy(req, "Add a test.")
+			b.ReportAllocs()
+			var size int
+			for b.Loop() {
+				prompt, err := prev.prepare(req)
+				if err != nil || !prompt.reuse {
+					b.Fatal("lost equivalent history", err)
+				}
+				size = len(agyInput(prompt.input))
+			}
+			b.ReportMetric(float64(historyBytes), "history-B/op")
+			b.ReportMetric(float64(size), "stdin-B/op")
+		})
+	}
+}
+
 func TestAgyPromptDelta(t *testing.T) {
 	q := agyQuestion()
 	q.Instructions = "preserve this rule"
