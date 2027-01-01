@@ -23,14 +23,21 @@ import (
 // The real CLI is the only MCP client. Use a synthetic profile, two loopback
 // ports and the production bridge that waits for an independent client receipt.
 func TestAntigravityOfflineCLIMCP(t *testing.T) {
-	t.Run("receipt", func(t *testing.T) { offlineMCP(t, 1, false) })
-	t.Run("chain", func(t *testing.T) { offlineMCP(t, 2, false) })
-	t.Run("limit", func(t *testing.T) { offlineMCP(t, turn.MaxAgyCalls, false) })
-	t.Run("cancel", func(t *testing.T) { offlineMCP(t, 1, true) })
-	t.Run("cancel_second", func(t *testing.T) { offlineMCP(t, 2, true) })
+	t.Run("receipt", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: 1}) })
+	t.Run("chain", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: 2}) })
+	t.Run("limit", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: turn.MaxAgyCalls}) })
+	t.Run("cancel", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: 1, abort: true}) })
+	t.Run("cancel_second", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: 2, abort: true}) })
+	t.Run("deny_batch", func(t *testing.T) { offlineMCP(t, agyMCPCase{steps: 1, batch: true}) })
 }
 
-func offlineMCP(t *testing.T, steps int, abort bool) {
+type agyMCPCase struct {
+	steps        int // Number of independent calls expected at the client.
+	abort, batch bool
+}
+
+func offlineMCP(t *testing.T, tc agyMCPCase) {
+	steps := tc.steps
 	r := offlineAgyFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -42,10 +49,13 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 	schema := json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}}}`)
 	tools := []clientTool{{Name: "mark", Description: "First test tool", Schema: schema},
 		{Name: "verify", Description: "Second test tool", Schema: schema}}
-	p := &agyMCPFixture{t: t, steps: steps, pending: make(chan turn.Call), answer: make(chan string, 1)}
+	p := &agyMCPFixture{t: t, agyMCPCase: tc, pending: make(chan turn.Call), answer: make(chan string, 1)}
 	server := httptest.NewServer(http.HandlerFunc(p.serveModel))
 	defer server.Close()
-	bridge := &agyMCP{tools: tools[:min(len(tools), steps)], exchange: func(c turn.Call) (string, error) {
+	if steps == 1 && !tc.batch {
+		tools = tools[:1]
+	}
+	bridge := &agyMCP{tools: tools, exchange: func(c turn.Call) (string, error) {
 		select {
 		case p.pending <- c:
 		case <-ctx.Done():
@@ -96,7 +106,7 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 		if int(p.requests.Load()) != n {
 			t.Fatal("CLI continued before the client responded")
 		}
-		if abort && n == steps {
+		if tc.abort && n == steps {
 			cancel()
 			if cmd.Wait() == nil || int(p.requests.Load()) != n || bytes.Contains(stdout.data.Bytes(), []byte(`"event":"result"`)) {
 				t.Fatal("cancelled handoff completed")
@@ -116,6 +126,14 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 	// Parse after CLI exit to exercise a lagging stdout consumer.
 	a := newAgyStream(bytes.NewReader(out), s.model)
 	a.bridge = bridge
+	if tc.batch {
+		// The CLI can serialize a parallel batch and then report SUCCESS
+		// despite one denied hook. It must never produce a client answer.
+		if _, err := a.next(func(turn.Event) error { t.Fatal("batch produced output"); return nil }); err != turn.ErrToolBlocked {
+			t.Fatal("parallel batch was not blocked", err)
+		}
+		return
+	}
 	var text string
 	if _, err := a.next(func(e turn.Event) error { text += e.Delta; return nil }); err != nil || text != "after\n" {
 		t.Fatal("tool stream did not resume", err)
@@ -130,7 +148,7 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 type agyMCPFixture struct {
 	t *testing.T
 
-	steps    int
+	agyMCPCase
 	requests atomic.Int32
 	pending  chan turn.Call
 	answer   chan string
@@ -169,7 +187,11 @@ func (p *agyMCPFixture) serveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n > 1 {
-		if len(req.Contents) != 2*n-1 || len(req.Contents[2*n-2].Parts) != 1 {
+		want := 1
+		if p.batch {
+			want = 2
+		}
+		if len(req.Contents) != 2*n-1 || len(req.Contents[2*n-2].Parts) != want {
 			p.t.Error("missing function response")
 			return
 		}
@@ -182,6 +204,9 @@ func (p *agyMCPFixture) serveModel(w http.ResponseWriter, r *http.Request) {
 	if n <= p.steps {
 		name := []string{"mark", "verify"}[(n-1)%2]
 		parts = fmt.Sprintf(`{"text":"before"},{"functionCall":{"id":"fixture-id-%d","name":"call_mcp_tool","args":{"ServerName":"nora","ToolName":"%s","Arguments":{"value":"x%d"}}}}`, n, name, n)
+		if p.batch {
+			parts += `,{"functionCall":{"id":"fixture-id-2","name":"call_mcp_tool","args":{"ServerName":"nora","ToolName":"verify","Arguments":{"value":"x2"}}}}`
+		}
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[%s]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":12,"promptTokenCount":20,"candidatesTokenCount":3,"totalTokenCount":23}}`+"\n\n", parts)
