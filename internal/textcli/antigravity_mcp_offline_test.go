@@ -8,42 +8,27 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-
-	"github.com/Eleanor1018/NoraAPI/internal/turn"
 	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 // The real CLI is the only MCP client. Use a synthetic profile, two loopback
 // ports and the production bridge that waits for an independent client receipt.
 func TestAntigravityOfflineCLIMCP(t *testing.T) {
-	cli := os.Getenv("NORA_ANTIGRAVITY_OFFLINE_CLI")
-	if cli == "" {
-		t.Skip("point NORA_ANTIGRAVITY_OFFLINE_CLI at the agy executable to test")
-	}
-	if runtime.GOOS == "linux" {
-		ifaces, err := net.Interfaces()
-		_, dockerErr := os.Stat("/.dockerenv")
-		if dockerErr != nil || os.Geteuid() == 0 || err != nil || len(ifaces) != 1 || ifaces[0].Flags&net.FlagLoopback == 0 {
-			t.Fatal("run as non-root in a disposable Docker container with --network none")
-		}
-	}
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("PATH", "/usr/bin:/bin")
-	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
-		t.Setenv(name, "")
-	}
-	r := agyFixture(t)
-	r.Binary = cli
+	t.Run("receipt", func(t *testing.T) { offlineMCP(t, false) })
+	t.Run("cancel", func(t *testing.T) { offlineMCP(t, true) })
+}
+
+func offlineMCP(t *testing.T, abort bool) {
+	r := offlineAgyFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	s, err := r.openSession(agyOfflineModel)
@@ -73,23 +58,11 @@ func TestAntigravityOfflineCLIMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	i := slices.Index(s.args, "--settings")
-	s.args[i+1] = strings.Replace(s.args[i+1], "{", `{"modelProvider":"gemini",`, 1)
-	cmd := r.command(ctx, s.dir, append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL), s.args)
+	cmd := offlineAgyCommand(t, ctx, r, s, server)
 	if runtime.GOOS == "darwin" {
+		// Permit only the second, authenticated loopback port for MCP.
 		i := slices.Index(cmd.Args, "-p")
-		if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
-			t.Fatal("missing agy sandbox")
-		}
-		cmd.Args[i+1] += fmt.Sprintf(`
-(deny network*)
-(allow network-bind network-inbound (local tcp "localhost:*"))
-(allow network-outbound (remote tcp "localhost:%d"))
-(allow network-outbound (remote tcp "localhost:%s"))
-(deny mach-lookup)
-(deny file-read-data file-write* (subpath "/Users"))
-(allow file-read-data (literal (param "AGY")))
-`, server.Listener.Addr().(*net.TCPAddr).Port, strings.Split(bridge.host, ":")[1])
+		cmd.Args[i+1] += fmt.Sprintf("\n(allow network-outbound (remote tcp \"localhost:%s\"))\n", strings.Split(bridge.host, ":")[1])
 	}
 	cmd.Stdin = bytes.NewReader(agyInput([]byte("offline-prompt")))
 	var stdout probeBuffer
@@ -112,6 +85,13 @@ func TestAntigravityOfflineCLIMCP(t *testing.T) {
 
 	if p.requests.Load() != 1 {
 		t.Fatal("CLI continued before the client responded")
+	}
+	if abort {
+		cancel()
+		if cmd.Wait() == nil || p.requests.Load() != 1 || p.calls.Load() != 1 || bytes.Contains(stdout.data.Bytes(), []byte(`"event":"result"`)) {
+			t.Fatal("cancelled handoff completed")
+		}
+		return
 	}
 	receipt := rand.Text()
 	p.answer <- receipt
