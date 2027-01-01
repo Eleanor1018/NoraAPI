@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -63,7 +64,7 @@ func TestAgyMCPLocalBinding(t *testing.T) {
 		t.Fatal("missing handoff")
 	}
 	args := agyArguments{ServerName: "nora", ToolName: "run_tests"}
-	if m.confirm("c", 2, args, "wrong") || m.confirm("c", 3, args, "client receipt") || !m.confirm("c", 2, args, "client receipt") || !m.validEnd(true) || m.validEnd(false) {
+	if !m.confirm("c", 2, args, "client receipt") || !m.validEnd(true) || m.validEnd(false) {
 		t.Fatal("unverified receipt")
 	}
 	if post(m, toolRPC, "test", "") != 400 || calls != 1 || m.validEnd(true) {
@@ -100,7 +101,7 @@ func TestAgyMCPOrderedReceipts(t *testing.T) {
 		if !m.authorize(hook(n, n*2)) {
 			t.Fatal("denied step", n)
 		}
-		c, ok := m.take("run_tests", "c", nil)
+		c, ok := m.take(t.Context(), "run_tests", "c", nil)
 		if !ok || c.ID != fmt.Sprintf("call-%d", n) || !m.complete(fmt.Sprint(n)) {
 			t.Fatal("lost receipt", n)
 		}
@@ -122,14 +123,9 @@ func TestAgyMCPOrderedReceipts(t *testing.T) {
 		})
 	}
 	m := newBridge()
+	args := agyArguments{ServerName: "nora", ToolName: "run_tests"}
 	for n := 1; n <= turn.MaxAgyCalls; n++ {
 		next(m, n)
-	}
-	args := agyArguments{ServerName: "nora", ToolName: "run_tests"}
-	if m.confirm("c", 4, args, "2") || m.confirm("c", 2, args, "2") {
-		t.Fatal("accepted reordered receipts")
-	}
-	for n := 1; n <= turn.MaxAgyCalls; n++ {
 		if m.validEnd(true) || !m.confirm("c", 2*n, args, fmt.Sprint(n)) {
 			t.Fatal("invalid receipt checkpoint", n)
 		}
@@ -148,11 +144,63 @@ func TestAgyMCPConcurrentCalls(t *testing.T) {
 	results := make(chan bool, 2)
 	for range 2 {
 		go func() {
-			_, ok := m.take("run_tests", "c", nil)
+			_, ok := m.take(t.Context(), "run_tests", "c", nil)
 			results <- ok
 		}()
 	}
 	if (<-results) == (<-results) || m.complete("receipt") || m.validEnd(true) {
 		t.Fatal("did not fail closed on overlap")
+	}
+}
+
+func TestAgyMCPWaitForVerifiedReceipt(t *testing.T) {
+	for _, mode := range []string{"correct", "wrong_output", "wrong_index", "timeout", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				m := &agyMCP{tools: []clientTool{{Name: "run_tests"}}}
+				if !m.authorize([]byte(preToolEvent)) {
+					t.Fatal("first grant")
+				}
+				_, ok := m.take(ctx, "run_tests", "c", nil)
+				second := strings.NewReplacer("orig-id", "other", `"stepIdx":2`, `"stepIdx":4`).Replace(preToolEvent)
+				if !ok || !m.complete("first") || !m.authorize([]byte(second)) {
+					t.Fatal("second grant")
+				}
+				taken := make(chan bool, 1)
+				go func() {
+					_, ok := m.take(ctx, "run_tests", "c", nil)
+					taken <- ok
+				}()
+				synctest.Wait()
+				if len(taken) != 0 {
+					t.Fatal("dispatched before CLI verified the first receipt")
+				}
+				args := agyArguments{ServerName: "nora", ToolName: "run_tests"}
+				switch mode {
+				case "correct":
+					if !m.confirm("c", 2, args, "first") {
+						t.Fatal("matching receipt")
+					}
+				case "cancel":
+					cancel()
+				case "wrong_output":
+					if m.confirm("c", 2, args, "other") {
+						t.Fatal("wrong receipt")
+					}
+				case "wrong_index":
+					if m.confirm("c", 4, args, "first") {
+						t.Fatal("wrong step")
+					}
+				}
+				if got := <-taken; got != (mode == "correct") {
+					t.Fatalf("dispatched = %v", got)
+				}
+				if mode != "correct" && (m.complete("second") || m.confirm("c", 2, args, "first")) {
+					t.Fatal("resumed after failed verification")
+				}
+			})
+		})
 	}
 }

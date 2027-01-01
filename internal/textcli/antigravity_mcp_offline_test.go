@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,7 +89,12 @@ func offlineMCP(t *testing.T, tc agyMCPCase) {
 	}
 	cmd.Stdin = bytes.NewReader(agyInput([]byte("offline-prompt")))
 	var stdout probeBuffer
-	cmd.Stdout = &stdout
+	// Mirror production: parse DONE concurrently with the independent MCP
+	// endpoint. Keep draining stdout even if a denied batch ends parsing.
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	cmd.Stdout = io.MultiWriter(&stdout, writer)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +104,15 @@ func offlineMCP(t *testing.T, tc agyMCPCase) {
 		if cmd.ProcessState == nil {
 			_ = cmd.Wait()
 		}
+	}()
+	var text string
+	parsed := make(chan error, 1)
+	go func() {
+		a := newAgyStream(reader, s.model)
+		a.bridge = bridge
+		_, err := a.next(func(e turn.Event) error { text += e.Delta; return nil })
+		_, _ = io.Copy(io.Discard, reader)
+		parsed <- err
 	}()
 	var receipt string
 	for n := 1; n <= steps; n++ {
@@ -129,20 +144,18 @@ func offlineMCP(t *testing.T, tc agyMCPCase) {
 	if bytes.Contains(out, []byte("fixture-id")) || !bytes.Contains(out, []byte(`"output":"`+receipt+`"`)) {
 		t.Fatal("recheck stdout ID visibility and tool result")
 	}
-	// Parse after CLI exit to exercise a lagging stdout consumer.
-	a := newAgyStream(bytes.NewReader(out), s.model)
-	a.bridge = bridge
+	writer.Close()
+	parseErr := <-parsed
 	if tc.batch {
 		// The CLI can serialize a parallel batch and then report SUCCESS
 		// despite one denied hook. It must never produce a client answer.
-		if _, err := a.next(func(turn.Event) error { t.Fatal("batch produced output"); return nil }); err != turn.ErrToolBlocked {
-			t.Fatal("parallel batch was not blocked", err)
+		if parseErr != turn.ErrToolBlocked || text != "" {
+			t.Fatal("parallel batch was not blocked", parseErr)
 		}
 		return
 	}
-	var text string
-	if _, err := a.next(func(e turn.Event) error { text += e.Delta; return nil }); err != nil || text != "after\n" {
-		t.Fatal("tool stream did not resume", err)
+	if parseErr != nil || text != "after\n" {
+		t.Fatal("tool stream did not resume", parseErr)
 	}
 	lines := bytes.Split(bytes.TrimSpace(out), []byte{'\n'})
 	var terminal agyEvent

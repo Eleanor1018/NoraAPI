@@ -35,6 +35,7 @@ type agyMCP struct {
 	dispatched, blocked bool
 	steps               []agyStep
 	confirmed           int
+	receipt             chan struct{}
 }
 
 // The stdout stream and local MCP endpoint run independently. Keep a
@@ -94,7 +95,7 @@ func (m *agyMCP) authorize(raw []byte) bool {
 	return true
 }
 
-func (m *agyMCP) take(name, conversation string, args json.RawMessage) (turn.Call, bool) {
+func (m *agyMCP) take(ctx context.Context, name, conversation string, args json.RawMessage) (turn.Call, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	digest, err := callDigest(turn.Call{ID: m.pending.ID, Name: name, Arguments: argsOrEmpty(args)})
@@ -103,6 +104,26 @@ func (m *agyMCP) take(name, conversation string, args json.RawMessage) (turn.Cal
 		return turn.Call{}, false
 	}
 	m.dispatched = true
+	// The CLI can start the next RPC before the stdout reader has verified
+	// its previous DONE event. Reserve this RPC but withhold the client call.
+	if receipt := m.receipt; receipt != nil {
+		m.mu.Unlock()
+		verified := false
+		select {
+		case <-receipt:
+			verified = true
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+		m.mu.Lock()
+		if !verified {
+			m.blocked = true
+		}
+	}
+	if ctx.Err() != nil || m.blocked || m.confirmed != len(m.steps)-1 {
+		m.blocked = true
+		return turn.Call{}, false
+	}
 	return m.pending, true
 }
 
@@ -114,6 +135,7 @@ func (m *agyMCP) complete(value string) bool {
 		return false
 	}
 	step := &m.steps[len(m.steps)-1]
+	m.receipt = make(chan struct{})
 	step.output, step.returned = sha256.Sum256([]byte(value)), true
 	m.pending = turn.Call{}
 	return true
@@ -165,7 +187,7 @@ func (m *agyMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		res["result"] = map[string]any{"tools": m.tools}
 	case "tools/call":
-		c, ok := m.take(rpc.Params.Name, rpc.Params.Meta.Conversation, rpc.Params.Arguments)
+		c, ok := m.take(r.Context(), rpc.Params.Name, rpc.Params.Meta.Conversation, rpc.Params.Arguments)
 		if !ok {
 			w.WriteHeader(400)
 			return
@@ -247,12 +269,20 @@ func (m *agyMCP) start(ctx context.Context, s *session) (func(), error) {
 func (m *agyMCP) confirm(conversation string, step int, params agyArguments, output string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.blocked || m.confirmed >= len(m.steps) || m.conversation != conversation || params.ServerName != "nora" {
+	if m.receipt == nil {
+		m.blocked = true
+		return false
+	}
+	close(m.receipt)
+	m.receipt = nil
+	if m.blocked || m.conversation != conversation || params.ServerName != "nora" {
+		m.blocked = true
 		return false
 	}
 	expected := m.steps[m.confirmed]
 	digest, err := callDigest(turn.Call{ID: expected.id, Name: params.ToolName, Arguments: argsOrEmpty(params.Arguments)})
 	if err != nil || !expected.returned || expected.index != step || expected.call != digest || expected.output != sha256.Sum256([]byte(output)) {
+		m.blocked = true
 		return false
 	}
 	m.confirmed++
