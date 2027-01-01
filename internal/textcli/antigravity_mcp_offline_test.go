@@ -25,6 +25,7 @@ import (
 func TestAntigravityOfflineCLIMCP(t *testing.T) {
 	t.Run("receipt", func(t *testing.T) { offlineMCP(t, 1, false) })
 	t.Run("chain", func(t *testing.T) { offlineMCP(t, 2, false) })
+	t.Run("limit", func(t *testing.T) { offlineMCP(t, turn.MaxAgyCalls, false) })
 	t.Run("cancel", func(t *testing.T) { offlineMCP(t, 1, true) })
 	t.Run("cancel_second", func(t *testing.T) { offlineMCP(t, 2, true) })
 }
@@ -44,7 +45,7 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 	p := &agyMCPFixture{t: t, steps: steps, pending: make(chan turn.Call), answer: make(chan string, 1)}
 	server := httptest.NewServer(http.HandlerFunc(p.serveModel))
 	defer server.Close()
-	bridge := &agyMCP{tools: tools[:steps], exchange: func(c turn.Call) (string, error) {
+	bridge := &agyMCP{tools: tools[:min(len(tools), steps)], exchange: func(c turn.Call) (string, error) {
 		select {
 		case p.pending <- c:
 		case <-ctx.Done():
@@ -86,7 +87,7 @@ func offlineMCP(t *testing.T, steps int, abort bool) {
 	for n := 1; n <= steps; n++ {
 		select {
 		case c := <-p.pending:
-			if c.ID != fmt.Sprintf("fixture-id-%d", n) || c.Name != tools[n-1].Name || c.Arguments != fmt.Sprintf(`{"value":"x%d"}`, n) {
+			if c.ID != fmt.Sprintf("fixture-id-%d", n) || c.Name != tools[(n-1)%len(tools)].Name || c.Arguments != fmt.Sprintf(`{"value":"x%d"}`, n) {
 				t.Fatal("wrong native call", n)
 			}
 		case <-ctx.Done():
@@ -179,7 +180,7 @@ func (p *agyMCPFixture) serveModel(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := `{"text":"after"}`
 	if n <= p.steps {
-		name := []string{"mark", "verify"}[n-1]
+		name := []string{"mark", "verify"}[(n-1)%2]
 		parts = fmt.Sprintf(`{"text":"before"},{"functionCall":{"id":"fixture-id-%d","name":"call_mcp_tool","args":{"ServerName":"nora","ToolName":"%s","Arguments":{"value":"x%d"}}}}`, n, name, n)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
