@@ -107,7 +107,7 @@ func (stream *agyStream) readOne(emit turn.Emit, finished func()) error {
 
 func (a *agyStream) next(emit turn.Emit) (string, error) {
 	var text strings.Builder
-	toolDone, before := false, 0
+	toolDone, before, active := false, 0, 0
 	for a.scanner.Scan() {
 		var e agyEvent
 		if a.limited.N == 0 || json.Unmarshal(a.scanner.Bytes(), &e) != nil {
@@ -130,13 +130,17 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 				if a.bridge == nil || s.Type != "tool" || s.ToolInfo == nil || s.ToolName != "call_mcp_tool" || s.ToolInfo.Name != s.ToolName {
 					return "", turn.ErrToolBlocked
 				}
+				if s.Index <= 0 || (active != 0 && active != s.Index) {
+					return "", turn.ErrToolBlocked
+				}
 				switch s.State {
 				case "ACTIVE":
+					active = s.Index
 				case "DONE":
 					if !a.bridge.confirm(a.id, s.Index, s.ToolInfo.Parameters, s.ToolInfo.Output) {
 						return "", turn.ErrToolBlocked
 					}
-					toolDone, before = true, text.Len()
+					toolDone, before, active = true, text.Len(), 0
 				default:
 					return "", turn.ErrToolBlocked
 				}
@@ -171,7 +175,7 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 				return "", turn.ErrUnavailable
 			}
 			if a.bridge != nil {
-				if !a.bridge.validEnd(toolDone) || strings.TrimSpace(r.Response[before:]) == "" {
+				if active != 0 || !a.bridge.validEnd(toolDone) || strings.TrimSpace(r.Response[before:]) == "" {
 					return "", turn.ErrToolBlocked
 				}
 				if err := emit(turn.Event{Delta: r.Response[before:]}); err != nil {
