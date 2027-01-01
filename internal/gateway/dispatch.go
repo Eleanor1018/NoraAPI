@@ -90,11 +90,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 			return nil
 		}
-		routing := scheduler.Routing{Seat: seat, Model: model, Project: a.key.Project,
+		routing := scheduler.Routing{Seat: seat, Model: model, Project: a.key.Project, Require: a.require,
 			Thread:   a.key.session(responses.SessionHint(r.Header)),
 			Affinity: a.key.session(responses.ReuseHint(r.Header)),
 		}
-		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.ClaudeSDK) {
+		if route.Kind == scheduler.Runner {
+			routing.Workload = runnerWorkload(protocol, fields, r.PathValue("operation"), len(body))
+		}
+		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.Provider == "claude") {
 			session := runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
 			routing.Thread, routing.Affinity = session, session
 			if session != "" {
@@ -173,4 +176,29 @@ func foreground(fields map[string]json.RawMessage, protocol string) bool {
 		fields["store"] = json.RawMessage("false")
 	}
 	return true
+}
+
+// Group only similar work. Compare generation options exactly, without
+// retaining raw settings or forwarding a client-supplied cache key.
+func runnerWorkload(protocol string, fields map[string]json.RawMessage, operation string, size int) scheduler.Workload {
+	w := scheduler.Workload{Protocol: protocol, Stream: string(fields["stream"]) == "true", Tools: declaresTools(protocol, fields)}
+	switch {
+	case size > 64<<10:
+		w.Size = 2
+	case size > 4<<10:
+		w.Size = 1
+	}
+	if protocol == backend.Gemini {
+		w.Stream = strings.HasSuffix(operation, ":streamGenerateContent")
+	}
+	for _, key := range []string{"reasoning", "output_config", "thinking", "generationConfig", "generation_config"} {
+		if raw := fields[key]; len(raw) > 0 {
+			h := sha256.New()
+			h.Write(w.Options[:])
+			h.Write([]byte(key))
+			h.Write(raw)
+			h.Sum(w.Options[:0])
+		}
+	}
+	return w
 }

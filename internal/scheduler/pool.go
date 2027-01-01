@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -79,11 +80,21 @@ type thread struct {
 // Routing is supplied by the gateway after authorization. Only Thread
 // serializes requests. Affinity never grants access or blocks an idle peer.
 type Routing struct {
+	// ResultID is supplied by the client. CallID receives the ID actually
+	// emitted by the Runner during this synchronous dispatch.
+	ResultID             string
+	CallID               *string
+	Require              Capability
+	Workload             Workload
 	Seat, Model, Project string
 	Thread, Affinity     string
 }
 
 type ticket struct {
+	reply    *callKey
+	owner    *handoff
+	require  Capability
+	workload Workload
 	thread
 	retired         []string // Only populated on retirement while queued.
 	round           uint64
@@ -113,6 +124,8 @@ type Pool struct {
 	routes   map[route][]*Worker
 	active   map[thread]bool
 	affinity *simplelru.LRU[thread, binding]
+	handoffs *simplelru.LRU[callKey, *handoff]
+	latency  *simplelru.LRU[series, *recent]
 	credits  map[route]map[*Worker]int64
 	queue    []*ticket
 	rates    map[string]*rate.Limiter
@@ -121,7 +134,9 @@ type Pool struct {
 // New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, binding](16384, nil)
-	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
+	handoffs, _ := simplelru.NewLRU[callKey, *handoff](16384, nil)
+	latency, _ := simplelru.NewLRU[series, *recent](4096, nil)
+	p := &Pool{handoffs: handoffs, latency: latency, start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
 		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache, credits: map[route]map[*Worker]int64{}}
 	p.Extend(seats, workers)
 	return p
@@ -191,7 +206,10 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
 	key := route{r.Seat, r.Model}
-	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project}
+	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload, require: r.Require}
+	if r.ResultID != "" && t.session != "" {
+		t.reply = &callKey{t.thread, sha256.Sum256([]byte(r.ResultID))}
+	}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -206,13 +224,19 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	if err != nil {
 		return err
 	}
-	started, finished := false, false
+	var started time.Time
+	finished := false
 	defer func() {
+		emitted := finished && err == nil && ctx.Err() == nil && t.session != "" && r.CallID != nil && *r.CallID != ""
+		var id [sha256.Size]byte
+		if emitted {
+			id = sha256.Sum256([]byte(*r.CallID))
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
 		successful := finished && err == nil
-		dispatched := started && !errors.Is(err, turn.ErrLocalInvalid)
+		dispatched := !started.IsZero() && !errors.Is(err, turn.ErrLocalInvalid)
 		if record != nil && !dispatched {
 			record.Backend, record.Affinity = "", false
 			record.Selection, record.AffinityMiss = "", ""
@@ -221,6 +245,9 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 			successful = finished && record.Outcome == telemetry.Completed
 			if successful {
 				w.Completed++
+				if err == nil && ctx.Err() == nil {
+					p.observeFirst(t, record, started)
+				}
 			} else {
 				w.Failed++
 			}
@@ -231,6 +258,12 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		}
 		if dispatched && w.ModelChecks != nil {
 			w.observeDenial(p.seats[r.Seat], r.Model, err)
+		}
+		if dispatched && t.owner != nil {
+			t.owner.used = true
+		}
+		if successful && emitted {
+			p.publishCall(t, id)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
 		if dispatched && t.sticky.session != "" {
@@ -258,7 +291,7 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		}
 		return rejected
 	}
-	started = true
+	started = time.Now()
 	err = run(t.worker.ID)
 	finished = true
 	return err
@@ -313,8 +346,11 @@ func (p *Pool) commitLease(t *ticket) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := t.worker
-	if w.registered != t.registration || w.Pending {
+	if w.registered != t.registration || w.Pending || !w.supports(t.require) {
 		return "model_unavailable", turn.ErrModel
+	}
+	if t.owner != nil && !t.owner.valid(time.Now()) {
+		return "invalid_request", turn.ErrInvalid
 	}
 	if w.AuthMode == account.Subscription && slices.Contains(p.seats[t.seat].PausedProviders, w.Provider) {
 		return "seat_paused", turn.ErrBusy
@@ -369,10 +405,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	// a ticket to another credential. Reject a withdrawn route even while
 	// a stream from the same session is still running.
 	changed := queued && t.cutoff != p.revision
-	if changed {
-		retained := false
+	if changed || t.require != 0 {
+		retained := !changed
 		for _, w := range workers {
-			if w.published <= t.cutoff {
+			if !w.supports(t.require) {
+				t.candidates--
+			} else if !changed || w.published <= t.cutoff {
 				retained = true
 			} else if t.rebound(w) {
 				t.candidates--
@@ -396,6 +434,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if p.active[t.thread] {
 		return false
 	}
+	if t.reply != nil {
+		workers = p.pin(t, workers)
+		if t.err != nil {
+			return true
+		}
+	}
 	prior, _ := p.affinity.Peek(t.sticky)
 	t.miss = ""
 	if prior.worker != nil {
@@ -412,6 +456,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			continue
 		}
 		preferred := w == prior.worker && w.registered == prior.registration
+		if !w.supports(t.require) {
+			if preferred {
+				t.miss = "capability"
+			}
+			continue
+		}
 		skip := p.unavailable(w, t.model, now)
 		switch skip {
 		case "offline":
@@ -475,9 +525,14 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if len(peers) == 0 || s.Active >= s.Capacity {
 		return false
 	}
-	best, reason := p.pick(t.route, peers)
+	best, reason := p.fastest(t, peers, now), "latency"
+	if best == nil {
+		best, reason = p.pick(t.route, peers)
+	}
 	t.affinity = best == prior.worker && best.registered == prior.registration
-	if t.affinity {
+	if t.owner != nil {
+		reason, t.miss = "handoff", ""
+	} else if t.affinity {
 		reason = "affinity"
 	} else if len(peers) == 1 && second != nil {
 		_, reason = compareRank(best, second, now)

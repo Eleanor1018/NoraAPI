@@ -1,0 +1,110 @@
+package scheduler
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/telemetry"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+)
+
+func waitingTool(t *testing.T) (*Pool, Routing) {
+	t.Helper()
+	p := mixedRunners()
+	p.Extend(nil, []Worker{{ID: "other", Seat: "s", Model: "m", Provider: "antigravity", AntigravityMCP: true}})
+	listed := true
+	p.ObserveRunner("other", &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: &listed}, true)
+	var id string
+	r := Routing{Seat: "s", Model: "m", Thread: "scope", Affinity: "scope", Require: AntigravityMCP, CallID: &id}
+	err := p.Schedule(t.Context(), r, nil, nil, func(worker string) error {
+		if worker != "mcp" {
+			t.Fatal(worker)
+		}
+		id = "private-call"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.CallID = nil
+	r.ResultID = id
+	return p, r
+}
+
+func TestToolReturnStaysOnEmittingRegistration(t *testing.T) {
+	p, r := waitingTool(t)
+	wrong := r
+	wrong.Thread = "other-scope"
+	if err := p.Schedule(t.Context(), wrong, nil, nil, accept); err != turn.ErrInvalid {
+		t.Fatal("foreign result accepted", err)
+	}
+	p.Drain("mcp", true)
+	if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrUnavailable {
+		t.Fatal("result spilled onto idle replica", err)
+	}
+	if err := p.Run(t.Context(), "s", "m", "scope", accept); err != nil {
+		t.Fatal("text affinity change", err)
+	}
+	p.Drain("mcp", false)
+	if err := p.Schedule(t.Context(), r, nil, func(string) error { return turn.ErrInvalid }, accept); err != turn.ErrInvalid {
+		t.Fatal(err)
+	}
+	var rec telemetry.Record
+	if err := p.Schedule(t.Context(), r, &rec, nil, accept); err != nil || rec.Backend != "mcp" || rec.Selection != "handoff" || rec.Candidates != 1 {
+		t.Fatal(err, rec)
+	}
+	if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+		t.Fatal("duplicate reply", err)
+	}
+}
+
+func TestHandoffExpiryAndRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, r := waitingTool(t)
+		if err := p.Schedule(t.Context(), r, nil, func(string) error { time.Sleep(16 * time.Second); return nil }, accept); err != turn.ErrInvalid {
+			t.Fatal("expired while authorizing", err)
+		}
+		p, r = waitingTool(t)
+		p.Drain("mcp", true)
+		p.ChangeRunner("mcp", &Worker{Model: "m", RunnerRevision: 2, AntigravityMCP: true})
+		p.Drain("mcp", false)
+		listed := true
+		p.ObserveRunner("mcp", &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: &listed}, true)
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrModel {
+			t.Fatal("rotated registration accepted old reply", err)
+		}
+	})
+}
+
+func TestCodexHistoryAndBusyHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := pool(2)
+		r := Routing{Seat: "a", Model: "m", Thread: "scope", Affinity: "scope", ResultID: "unknown"}
+		var id string
+		r.CallID = &id
+		if err := p.Schedule(t.Context(), r, nil, nil, func(string) error { id = "actual"; return nil }); err != nil {
+			t.Fatal("stateless history", err)
+		}
+		r.CallID = nil
+		r.ResultID = id
+		done := make(chan error, 1)
+		var rec telemetry.Record
+		p.SetPolicy("a1", Policy{Weight: 1, Priority: 1})
+		err := p.Run(t.Context(), "a", "m", "busy", func(string) error {
+			go func() { done <- p.Schedule(t.Context(), r, &rec, nil, accept) }()
+			synctest.Wait()
+			if p.Status().Queued != 1 {
+				t.Fatal("busy result moved to peer")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || rec.Backend != "a1" || rec.Selection != "handoff" || !rec.Affinity {
+			t.Fatal(err, rec)
+		}
+	})
+}
