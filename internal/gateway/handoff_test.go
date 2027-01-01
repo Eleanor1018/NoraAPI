@@ -87,6 +87,14 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 	receipt := rand.Text()
 	history = append(history, terminal.Response.Output[0], json.RawMessage(`{"type":"function_call_output","call_id":"`+callID+`","output":"`+receipt+`"}`))
 	send("wrong-scope", 400)
+	history = append(history, turn.TextMessage("user", "extra"))
+	send(thread, 400)
+	history[3] = history[2]
+	send(thread, 400)
+	history = history[:3]
+	history[1], history[2] = history[2], history[1]
+	send(thread, 400)
+	history[1], history[2] = history[2], history[1]
 	g.pool.Drain("east", true)
 	send(thread, 503)
 	g.pool.Drain("east", false)

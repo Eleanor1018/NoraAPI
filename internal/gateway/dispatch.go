@@ -100,10 +100,15 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.Provider == "claude") {
 			session := runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
 			routing.Thread, routing.Affinity = session, session
-			routing.ResultID = runnerResult(protocol, fields)
-			if a.require != 0 && session == "" || routing.ResultID != "" && route.Provider != "codex" && a.require == 0 {
-				out.deny(r, "invalid_request")
-				return
+			if route.Provider == "codex" && session != "" {
+				routing.ResultID = runnerResult(protocol, fields)
+			} else if route.Provider != "codex" && (protocol == backend.Responses || protocol == backend.Anthropic) {
+				id, valid := nativeResult(protocol, fields)
+				if !valid || (a.require != 0 && session == "") || (id != "" && a.require == 0) {
+					out.deny(r, "invalid_request")
+					return
+				}
+				routing.ResultID = id
 			}
 			if session != "" {
 				r = backend.WithRunnerScope(r, session)

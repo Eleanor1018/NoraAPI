@@ -34,8 +34,10 @@ func TestAntigravityMixedToolGrants(t *testing.T) {
 	if code := send(body); code != 400 {
 		t.Fatal("no tool grant", code)
 	}
-	if code := send(strings.Replace(body, "tools", "Tools", 1)); code != 400 {
-		t.Fatal("ambiguous tool declaration", code)
+	for _, alias := range []string{"Tools", "toolſ"} {
+		if code := send(strings.Replace(body, "tools", alias, 1)); code != 400 {
+			t.Fatal("ambiguous tool declaration", code)
+		}
 	}
 	secret := os.Getenv("SECRET") + "-other"
 	add := `{"kind":"runner","seat":"s","id":"mcp","model":"model","protocol":"responses","provider":"antigravity","auth_mode":"subscription","antigravity_mcp":true,"connection":"reverse","secret":"` + secret + `"}`

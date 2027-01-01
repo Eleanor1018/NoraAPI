@@ -217,9 +217,8 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	// second spelling bypass a tool requirement or change the reply ID.
 	if route.Kind == scheduler.Runner {
 		for k := range fields {
-			switch canonical := strings.ToLower(k); canonical {
-			case "tools", "input", "messages", "stream", "contents":
-				if k != canonical {
+			for _, canonical := range []string{"tools", "input", "messages", "stream", "contents"} {
+				if k != canonical && strings.EqualFold(k, canonical) {
 					return admission{route: route}, "invalid_request"
 				}
 			}

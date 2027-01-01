@@ -65,3 +65,78 @@ func tailItem(raw json.RawMessage, dst any) bool {
 	}
 	return json.Unmarshal(item, dst) == nil
 }
+
+// Claude and Antigravity suspend one call and only accept one appended pair.
+// Reject a missing, parallel or trailing result before it can be mistaken
+// for a fresh tool request and be sent to another available replica.
+func nativeResult(protocol string, fields map[string]json.RawMessage) (string, bool) {
+	var pending, reply string
+	observe := func(kind, id string) bool {
+		if reply != "" {
+			return false
+		}
+		switch kind {
+		case "function_call", "tool_use":
+			if pending != "" || id == "" {
+				return false
+			}
+			pending = id
+		case "function_call_output", "tool_result":
+			if pending == "" || pending != id {
+				return false
+			}
+			reply = id
+		case "custom_tool_call", "custom_tool_call_output", "additional_tools":
+			return false
+		default:
+			return pending == ""
+		}
+		return true
+	}
+	var valid bool
+	switch protocol {
+	case backend.Responses:
+		type item struct {
+			Type string
+			ID   string `json:"call_id"`
+		}
+		valid = visitItems(fields["input"], func(in item) bool {
+			return observe(in.Type, in.ID)
+		})
+	case backend.Anthropic:
+		type message struct{ Content json.RawMessage }
+		type block struct {
+			Type, ID string
+			Ref      string `json:"tool_use_id"`
+		}
+		valid = visitItems(fields["messages"], func(in message) bool {
+			if len(in.Content) > 0 && in.Content[0] == '"' {
+				return observe("text", "")
+			}
+			return visitItems(in.Content, func(b block) bool {
+				if b.Type == "tool_result" {
+					return observe(b.Type, b.Ref)
+				}
+				return observe(b.Type, b.ID)
+			})
+		})
+	}
+	return reply, valid && pending == reply
+}
+
+func visitItems[T any](raw json.RawMessage, visit func(T) bool) bool {
+	if len(raw) == 0 || raw[0] != '[' {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return false
+	}
+	for dec.More() {
+		var item T
+		if dec.Decode(&item) != nil || !visit(item) {
+			return false
+		}
+	}
+	return true
+}
