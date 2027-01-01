@@ -1,0 +1,14 @@
+model,group,stage,instance,selection,status,outcome,reason,queue_ms,gateway_first_ms,gateway_ms,client_first_ms,client_ms,input_tokens,cached_tokens,output_tokens,tool_executions,verified
+gemini-4-hydrogen-low,review-short,inspect_submission,agy-A,only,200,completed,,0,5361,5362,,5418.3,,,,1,
+gemini-4-hydrogen-low,review-short,run_tests,agy-A,handoff,200,completed,,0,2393,2394,,2464.3,,,,1,
+gemini-4-hydrogen-low,review-short,answer,agy-A,handoff,200,completed,,0,1562,1886,1833.8,1970.8,3408,0,258,0,True
+gemini-4-hydrogen-low,review-long,inspect_submission,agy-A,only,200,completed,,0,4440,4440,,4511.1,,,,1,
+gemini-4-hydrogen-low,review-long,run_tests,agy-A,handoff,200,completed,,0,2560,2561,,2635.4,,,,1,
+gemini-4-hydrogen-low,review-long,answer,agy-A,handoff,200,completed,,0,2041,2401,2115.2,2476.7,15354,5979,265,0,True
+gemini-helium-low,review-short,inspect_submission,agy-A,only,503,failed,upstream_unavailable,0,,4684,,4859.9,,,,0,
+gemini-helium-low,review-retry,inspect_submission,agy-A,only,200,completed,,0,4198,4199,,4328.8,,,,1,
+gemini-helium-low,review-retry,run_tests,agy-A,handoff,200,completed,,0,1640,1640,,1716.3,,,,1,
+gemini-helium-low,review-retry,answer,agy-A,handoff,200,completed,,0,2024,2371,2087.8,2484.9,3375,0,241,0,True
+gemini-helium-low,review-long,inspect_submission,agy-A,only,200,completed,,0,3847,3847,,3952.5,,,,1,
+gemini-helium-low,review-long,run_tests,agy-A,handoff,200,completed,,0,2587,2588,,2676.8,,,,1,
+gemini-helium-low,review-long,answer,agy-A,handoff,200,completed,,0,2411,2785,2516.2,2872.7,15668,6190,265,0,True
