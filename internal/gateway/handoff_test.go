@@ -1,0 +1,119 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Eleanor1018/NoraAPI/internal/account"
+	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
+	"github.com/Eleanor1018/NoraAPI/internal/worker"
+)
+
+func TestAntigravityBoundToolReturn(t *testing.T) {
+	tokens(t)
+	g, err := Load(strings.NewReader(bootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := g.Handler(nil)
+	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":2}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	const callID = "private-call"
+	var calls atomic.Int32
+	for _, name := range []string{"east", "west"} {
+		id := worker.Identity{ID: name, Seat: "s", Model: "m", Provider: "antigravity", AuthMode: account.Subscription, AntigravityMCP: true}
+		secret := os.Getenv("SECRET") + name
+		runner := fleetRunner(func(_ context.Context, r turn.Request, emit turn.Emit) error {
+			calls.Add(1)
+			if name != "east" || len(r.Scope) != 64 || len(r.Tools) != 1 || r.Model != "m" {
+				return turn.ErrInvalid
+			}
+			if len(r.Input) == 1 {
+				return emit(turn.Event{Call: &turn.Call{ID: callID, Name: "run_tests", Arguments: "{}"}})
+			}
+			var result struct{ Output string }
+			if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &result) != nil {
+				return turn.ErrInvalid
+			}
+			return emit(turn.Event{Delta: result.Output})
+		})
+		srv := httptest.NewServer(worker.Handler(id, secret, runner))
+		t.Cleanup(srv.Close)
+		add := `{"id":"` + name + `","seat":"s","provider":"antigravity","kind":"runner","protocol":"responses","connection":"http","url":"` + srv.URL + `","model":"m","secret":"` + secret + `","antigravity_mcp":true}`
+		if call(h, "POST", "/admin/api/backends", "ADMIN", add).Code != 201 {
+			t.Fatal("register", name)
+		}
+		listed := true
+		g.pool.ObserveRunner(name, &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: &listed}, true)
+	}
+	newKey(t, h, "CLIENT", `"models":["m"]`)
+	history := []json.RawMessage{turn.TextMessage("user", "Use run_tests once")}
+	send := func(thread string, want int) string {
+		t.Helper()
+		raw, _ := json.Marshal(history)
+		body := `{"model":"m","stream":true,"tools":[{"type":"function","name":"run_tests","parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}],"input":` + string(raw) + `}`
+		r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+os.Getenv("CLIENT"))
+		r.Header.Set("Thread-Id", thread)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, r)
+		if out.Code != want {
+			t.Fatalf("HTTP %d want %d", out.Code, want)
+		}
+		return out.Body.String()
+	}
+	const thread = "private-thread"
+	first := send(thread, 200)
+	var terminal struct {
+		Type     string
+		Response struct{ Output []json.RawMessage }
+	}
+	for line := range strings.SplitSeq(first, "\n") {
+		if data, ok := strings.CutPrefix(line, "data: "); ok && json.Unmarshal([]byte(data), &terminal) == nil && terminal.Type == "response.completed" {
+			break
+		}
+	}
+	if terminal.Type != "response.completed" || len(terminal.Response.Output) != 1 || !strings.Contains(string(terminal.Response.Output[0]), callID) {
+		t.Fatal("missing tool handoff")
+	}
+	receipt := rand.Text()
+	history = append(history, terminal.Response.Output[0], json.RawMessage(`{"type":"function_call_output","call_id":"`+callID+`","output":"`+receipt+`"}`))
+	send("wrong-scope", 400)
+	g.pool.Drain("east", true)
+	send(thread, 503)
+	g.pool.Drain("east", false)
+	if !strings.Contains(send(thread, 200), receipt) {
+		t.Fatal("lost client receipt")
+	}
+	send(thread, 400)
+	if calls.Load() != 2 {
+		t.Fatal("unexpected dispatch count", calls.Load())
+	}
+	rows := requestLog(t, h, "?outcome=completed", receipt, callID, thread, "run_tests").Items
+	if len(rows) != 2 || rows[0].Backend != "east" || rows[0].Selection != "handoff" || rows[1].Candidates != 2 {
+		t.Fatal(rows)
+	}
+}
+
+func TestLatestToolResult(t *testing.T) {
+	for _, tc := range []struct{ protocol, body, want string }{
+		{backend.Responses, `{"input":[{"type":"function_call_output","call_id":"past"},{"type":"message"}]}`, ""},
+		{backend.Responses, `{"input":[{"type":"custom_tool_call_output","call_id":"new"}]}`, "new"},
+		{backend.Anthropic, `{"messages":[{"content":[{"type":"tool_result","tool_use_id":"new"}]}]}`, "new"},
+		{backend.Gemini, `{"contents":[{"parts":[{"functionResponse":{"id":"new"}}]}]}`, "new"},
+		{backend.Gemini, `{"contents":[{"parts":[{"function_response":{"id":"new"}}]}]}`, "new"},
+	} {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(tc.body), &fields) != nil || runnerResult(tc.protocol, fields) != tc.want {
+			t.Fatal(tc)
+		}
+	}
+}

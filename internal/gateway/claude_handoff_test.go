@@ -65,7 +65,9 @@ func TestClaudeSDKMessages(t *testing.T) {
 		{"KEY", "same", strings.Replace(input, `"tools"`, `"metadata":{},"tools"`, 1), "invalid_request_error", 400},
 		{"KEY", "same", input, `"id":"call_A"`, 200},
 		{"CLIENT", "same", input + pair, "invalid_request_error", 400},
+		{"KEY", "same", input + strings.ReplaceAll(pair, "call_A", "call_B"), "invalid_request_error", 400},
 		{"KEY", "same", input + pair, "done", 200},
+		{"KEY", "same", input + pair, "invalid_request_error", 400},
 	} {
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(tc.msg+"]}"))
 		req.Header.Set("X-API-Key", os.Getenv(tc.key))
@@ -78,8 +80,8 @@ func TestClaudeSDKMessages(t *testing.T) {
 	}
 	stub.mu.Lock()
 	defer stub.mu.Unlock()
-	if len(stub.scopes) != 3 || stub.scopes[0] == stub.scopes[1] || stub.scopes[2] != stub.scopes[0] {
-		t.Fatalf("scope isolation across keys failed")
+	if len(stub.scopes) != 2 || stub.scopes[0] != stub.scopes[1] {
+		t.Fatal("an unbound or repeated result reached the Runner")
 	}
 	for _, broken := range []string{strings.Replace(config, `"claude"`, `"gemini"`, 1), strings.Replace(config, `"subscription"`, `"api_key"`, 1)} {
 		if _, err := Load(strings.NewReader(broken)); err == nil {
