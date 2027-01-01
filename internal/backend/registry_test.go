@@ -99,3 +99,25 @@ func TestNativeIngressMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestToolCapabilitiesArePerRunner(t *testing.T) {
+	for _, provider := range []string{"claude", "antigravity"} {
+		r := NewRegistry()
+		e := Endpoint{Execute: func(http.ResponseWriter, *http.Request, []byte, *telemetry.Record) error { return nil }}
+		plain := Route{Kind: "runner", Provider: provider, Protocol: Responses, AuthMode: "subscription", UpstreamModel: "m"}
+		tools := plain
+		tools.ClaudeSDK, tools.AntigravityMCP = provider == "claude", provider == "antigravity"
+		if r.Register("tools", "s", "m", tools, e) != nil || r.Register("plain", "s", "m", plain, e) != nil {
+			t.Fatal("mixed capability replicas rejected")
+		}
+		policy, ok := r.Resolve("s", "m")
+		if !ok || policy != plain || r.PublishedTarget("s", "m", "tools", policy).Route != tools || r.PublishedTarget("s", "m", "plain", policy).Route != plain {
+			t.Fatal("capability lost or applied to all replicas")
+		}
+		wrong := tools
+		wrong.UpstreamModel = "other"
+		if r.Register("wrong", "s", "m", wrong, e) == nil {
+			t.Fatal("model remapped")
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Eleanor1018/NoraAPI/internal/auth"
@@ -176,6 +177,7 @@ type keyBudget struct {
 // Keep the immutable routing snapshot with the key reservation. A queued
 // request must not inherit a replacement channel's upstream or credentials.
 type admission struct {
+	require  scheduler.Capability
 	key      *accessKey
 	route    backend.Route
 	registry *backend.Registry
@@ -211,10 +213,33 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 	if route.Kind == scheduler.API && !foreground(fields, protocol) {
 		return admission{}, "invalid_request"
 	}
+	// The Runner decoders accept case-insensitive struct keys. Do not let a
+	// second spelling bypass a tool requirement or change the reply ID.
+	if route.Kind == scheduler.Runner {
+		for k := range fields {
+			switch canonical := strings.ToLower(k); canonical {
+			case "tools", "input", "messages", "stream", "contents":
+				if k != canonical {
+					return admission{route: route}, "invalid_request"
+				}
+			}
+		}
+	}
 	// A text-only route cannot honor a client tool declaration. Reject it
 	// before charging the key or binding a conversation to a Runner.
-	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && !(route.ClaudeSDK && protocol == backend.Anthropic) && declaresTools(protocol, fields) {
-		return admission{route: route}, "client_tools_unsupported"
+	var require scheduler.Capability
+	if route.Kind == scheduler.Runner && route.Provider != "codex" && route.Provider != "" && declaresTools(protocol, fields) {
+		switch {
+		case route.Provider == "claude" && protocol == backend.Anthropic:
+			require = scheduler.ClaudeSDK
+		case route.Provider == "antigravity" && protocol == backend.Responses && string(fields["stream"]) == "true":
+			require = scheduler.AntigravityMCP
+		default:
+			return admission{route: route}, "client_tools_unsupported"
+		}
+		if !g.pool.Supports(k.Seat, model, require) {
+			return admission{route: route}, "client_tools_unsupported"
+		}
 	}
 	if k.MaxConcurrency > 0 && k.active >= k.MaxConcurrency {
 		return admission{}, "key_concurrency"
@@ -228,7 +253,7 @@ func (g *Gateway) admit(digest auth.Digest, model, protocol string, fields map[s
 		}
 	}
 	k.active++
-	return admission{k, route, g.backends}, ""
+	return admission{key: k, route: route, registry: g.backends, require: require}, ""
 }
 
 func (g *Gateway) dispatchTarget(a admission, digest auth.Digest, model, protocol, id string) (*backend.Target, string) {
@@ -244,6 +269,9 @@ func (g *Gateway) dispatchTarget(a admission, digest auth.Digest, model, protoco
 	prior := a.registry.Target(a.key.Seat, model, id)
 	if target == nil || route != a.route || (prior != nil && prior != target) {
 		return nil, "model_unavailable"
+	}
+	if a.require == scheduler.ClaudeSDK && !target.ClaudeSDK || a.require == scheduler.AntigravityMCP && !target.AntigravityMCP {
+		return nil, "client_tools_unsupported"
 	}
 	return target, a.key.recheck(live)
 }

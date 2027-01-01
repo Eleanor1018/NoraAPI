@@ -90,14 +90,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			}
 			return nil
 		}
-		routing := scheduler.Routing{Seat: seat, Model: model, Project: a.key.Project,
+		routing := scheduler.Routing{Seat: seat, Model: model, Project: a.key.Project, Require: a.require,
 			Thread:   a.key.session(responses.SessionHint(r.Header)),
 			Affinity: a.key.session(responses.ReuseHint(r.Header)),
 		}
 		if route.Kind == scheduler.Runner {
 			routing.Workload = runnerWorkload(protocol, fields, r.PathValue("operation"), len(body))
 		}
-		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.ClaudeSDK) {
+		if route.Kind == scheduler.Runner && (route.Provider == "codex" || route.Provider == "antigravity" || route.Provider == "claude") {
 			session := runnerScope(digest, a.key, protocol, model, responses.ReuseHint(r.Header))
 			routing.Thread, routing.Affinity = session, session
 			if session != "" {

@@ -79,12 +79,14 @@ type thread struct {
 // Routing is supplied by the gateway after authorization. Only Thread
 // serializes requests. Affinity never grants access or blocks an idle peer.
 type Routing struct {
+	Require              Capability
 	Workload             Workload
 	Seat, Model, Project string
 	Thread, Affinity     string
 }
 
 type ticket struct {
+	require  Capability
 	workload Workload
 	thread
 	retired         []string // Only populated on retirement while queued.
@@ -195,7 +197,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
 	key := route{r.Seat, r.Model}
-	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload}
+	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload, require: r.Require}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -321,7 +323,7 @@ func (p *Pool) commitLease(t *ticket) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := t.worker
-	if w.registered != t.registration || w.Pending {
+	if w.registered != t.registration || w.Pending || !w.supports(t.require) {
 		return "model_unavailable", turn.ErrModel
 	}
 	if w.AuthMode == account.Subscription && slices.Contains(p.seats[t.seat].PausedProviders, w.Provider) {
@@ -377,10 +379,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	// a ticket to another credential. Reject a withdrawn route even while
 	// a stream from the same session is still running.
 	changed := queued && t.cutoff != p.revision
-	if changed {
-		retained := false
+	if changed || t.require != 0 {
+		retained := !changed
 		for _, w := range workers {
-			if w.published <= t.cutoff {
+			if !w.supports(t.require) {
+				t.candidates--
+			} else if !changed || w.published <= t.cutoff {
 				retained = true
 			} else if t.rebound(w) {
 				t.candidates--
@@ -420,6 +424,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			continue
 		}
 		preferred := w == prior.worker && w.registered == prior.registration
+		if !w.supports(t.require) {
+			if preferred {
+				t.miss = "capability"
+			}
+			continue
+		}
 		skip := p.unavailable(w, t.model, now)
 		switch skip {
 		case "offline":

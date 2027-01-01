@@ -147,6 +147,9 @@ func (r *Registry) Remove(id string) {
 }
 
 func (route Route) policy() Route {
+	// Tool handoff is an instance capability, not a route-wide grant.
+	// Keep the actual flags on each immutable Target for the lease recheck.
+	route.ClaudeSDK, route.AntigravityMCP = false, false
 	if route.Kind == "api" {
 		route.UpstreamModel = ""
 	}
