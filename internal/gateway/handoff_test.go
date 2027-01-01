@@ -40,7 +40,7 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 				return emit(turn.Event{Call: &turn.Call{ID: callID, Name: "run_tests", Arguments: "{}"}})
 			}
 			var result struct{ Output string }
-			if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &result) != nil {
+			if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &result) != nil || len(result.Output) > 8192 {
 				return turn.ErrInvalid
 			}
 			return emit(turn.Event{Delta: result.Output})
@@ -98,11 +98,17 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 	g.pool.Drain("east", true)
 	send(thread, 503)
 	g.pool.Drain("east", false)
+	// A rejected checkpoint never reached the suspended CLI. The client can
+	// correct the payload once, with the original ID and remaining deadline.
+	good := history[2]
+	history[2] = json.RawMessage(`{"type":"function_call_output","call_id":"` + callID + `","output":"` + strings.Repeat("x", 8193) + `"}`)
+	send(thread, 400)
+	history[2] = good
 	if !strings.Contains(send(thread, 200), receipt) {
 		t.Fatal("lost client receipt")
 	}
 	send(thread, 400)
-	if calls.Load() != 2 {
+	if calls.Load() != 3 {
 		t.Fatal("unexpected dispatch count", calls.Load())
 	}
 	rows := requestLog(t, h, "?outcome=completed", receipt, callID, thread, "run_tests").Items

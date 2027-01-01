@@ -180,3 +180,30 @@ func TestReplyQueuedBeforeCallRelease(t *testing.T) {
 		}
 	})
 }
+
+func TestRejectedCheckpointPreservesOnlyOriginalWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, r := waitingTool(t)
+		time.Sleep(12 * time.Second)
+		reject := func(string) error { return turn.ErrInvalid }
+		if err := p.Schedule(t.Context(), r, nil, nil, reject); err != turn.ErrInvalid {
+			t.Fatal(err)
+		}
+		if _, finish := p.TryModelCheck("mcp", "m", 1); finish != nil {
+			t.Fatal("rejection released the suspended slot")
+		}
+		time.Sleep(4 * time.Second)
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+			t.Fatal("rejection extended the tool deadline", err)
+		}
+
+		p, r = waitingTool(t)
+		lost := func(string) error { return turn.ErrUnavailable }
+		if err := p.Schedule(t.Context(), r, nil, nil, lost); err != turn.ErrUnavailable {
+			t.Fatal(err)
+		}
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+			t.Fatal("ambiguous delivery allowed a replay", err)
+		}
+	})
+}

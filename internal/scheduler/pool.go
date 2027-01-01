@@ -260,7 +260,11 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		if dispatched && w.ModelChecks != nil {
 			w.observeDenial(p.seats[r.Seat], r.Model, err)
 		}
-		if dispatched && t.owner != nil {
+		// A native Runner rejects an invalid checkpoint before delivering
+		// the result. Keep its original deadline and reservation. A lost
+		// transport is ambiguous and must still consume the handoff.
+		rejected := t.require != 0 && err == turn.ErrInvalid
+		if dispatched && t.owner != nil && !rejected {
 			t.owner.used = true
 			w.waitingUntil = time.Time{}
 		}
