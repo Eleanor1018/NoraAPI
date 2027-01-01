@@ -49,13 +49,17 @@ func (p *Pool) pin(t *ticket, workers []*Worker) []*Worker {
 	return []*Worker{h.worker}
 }
 
-func (p *Pool) publishCall(t *ticket, id [sha256.Size]byte) {
+func (p *Pool) observeCall(t *ticket, id [sha256.Size]byte, delivered bool) {
 	key := callKey{t.thread, id}
 	now := time.Now()
 	h := &handoff{binding: binding{t.worker, t.registration}, expires: now.Add(handoffLifetime)}
 	if t.require != 0 {
-		// The CLI enforces its own earlier deadline and full checkpoint.
+		// The Runner may be waiting even if the client disconnected
+		// before the final frame. Reserve capacity but do not grant a reply.
 		t.worker.waitingUntil = h.expires
+	}
+	if !delivered {
+		return
 	}
 	if old, ok := p.handoffs.Peek(key); ok && now.Before(old.expires) && old.binding != h.binding {
 		// Two instances emitted the same ID for the same conversation.

@@ -228,9 +228,10 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	var started time.Time
 	finished := false
 	defer func() {
-		emitted := finished && err == nil && ctx.Err() == nil && t.session != "" && r.CallID != nil && *r.CallID != ""
+		observed := t.session != "" && r.CallID != nil && *r.CallID != ""
+		delivered := observed && finished && err == nil && ctx.Err() == nil
 		var id [sha256.Size]byte
-		if emitted {
+		if delivered {
 			id = sha256.Sum256([]byte(*r.CallID))
 		}
 		p.mu.Lock()
@@ -274,8 +275,8 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 				w.waitingUntil = time.Time{}
 			}
 		}
-		if successful && emitted {
-			p.publishCall(t, id)
+		if observed {
+			p.observeCall(t, id, successful && delivered)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
 		if dispatched && t.sticky.session != "" {

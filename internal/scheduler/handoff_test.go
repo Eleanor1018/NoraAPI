@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -239,6 +240,43 @@ func TestCodexExplicitHistoryRetry(t *testing.T) {
 			if err := p.Schedule(t.Context(), r, &rec, nil, accept); err != nil || rec.Backend != "a2" || rec.Selection == "handoff" {
 				t.Fatal("blocked explicit Codex history", failure, err, rec)
 			}
+		}
+	})
+}
+
+func TestCancelledToolFrameReservesRunnerWithoutPublishing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mixedRunners()
+		p.Extend(nil, []Worker{{ID: "other", Seat: "s", Model: "m", Provider: "antigravity", AntigravityMCP: true}})
+		listed := true
+		p.ObserveRunner("other", &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: &listed}, true)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := Routing{Seat: "s", Model: "m", Thread: "scope", Affinity: "scope", Require: AntigravityMCP, CallID: new(string)}
+		err := p.Schedule(ctx, r, nil, nil, func(id string) error {
+			if id != "mcp" {
+				t.Fatal(id)
+			}
+			*r.CallID = "undelivered"
+			cancel()
+			return ctx.Err()
+		})
+		if err != context.Canceled {
+			t.Fatal(err)
+		}
+		r.ResultID, r.CallID = *r.CallID, nil
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+			t.Fatal("published an incomplete call", err)
+		}
+		r.ResultID = ""
+		var rec telemetry.Record
+		if err := p.Schedule(t.Context(), r, &rec, nil, accept); err != nil || rec.Backend != "other" {
+			t.Fatal("leased a potentially suspended runner", err, rec.Backend)
+		}
+		p.Drain("other", true)
+		time.Sleep(16 * time.Second)
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != nil {
+			t.Fatal("cancelled handoff leaked", err)
 		}
 	})
 }
