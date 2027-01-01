@@ -124,6 +124,8 @@ NORA_ANTIGRAVITY_OFFLINE_CLI="$(command -v agy)" \
 
 逐次数据见 [Helium](data/helium-20270101.csv) 和 [Hydrogen](data/hydrogen-20270101.csv)。
 
+另见[三模型编程任务对照](coding-comparison.md)，包括四轮代码修改、原生工具回传、输出速度和订阅额度。
+
 ### Linux 复测
 
 在已有依赖缓存的 Linux 隔离环境，可先运行不需要官方 CLI 或登录的测试。
