@@ -111,3 +111,16 @@ func TestAgyToolRejectionPrecedesSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyMCPIncompleteStepCannotEndAsText(t *testing.T) {
+	const data = `{"event":"init","conversation_id":"one","init":{"model":"gemini-test"}}
+{"event":"step_update","step_update":{"conversation_id":"one","step_type":"agent_response","state":"DONE","text_delta":"preamble"}}
+{"event":"step_update","step_update":{"conversation_id":"one","step_index":2,"step_type":"tool","state":"ACTIVE","tool_name":"call_mcp_tool","tool_info":{"name":"call_mcp_tool"}}}
+{"event":"result","result":{"conversation_id":"one","status":"SUCCESS","num_turns":1,"response":"preamble"}}
+`
+	a := newAgyStream(strings.NewReader(data), "gemini-test")
+	a.bridge = &agyMCP{}
+	if _, err := a.next(func(turn.Event) error { t.Fatal("leaked tool preamble"); return nil }); err != turn.ErrToolBlocked {
+		t.Fatal("accepted incomplete tool step", err)
+	}
+}
