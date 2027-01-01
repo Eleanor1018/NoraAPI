@@ -24,6 +24,8 @@ const SELECTION_LABELS: Record<string, string> = {
   weight: '加权轮询',
   load: '负载均衡',
   quota: '余量保护',
+  latency: '近期首字更快',
+  handoff: '工具结果回传',
   only: '唯一可用实例',
 }
 
@@ -34,6 +36,7 @@ const AFFINITY_MISS_LABELS: Record<string, string> = {
   limited: '原实例受限流',
   changed: '原绑定已变更',
   blocked: '原实例账号不可用',
+  capability: '原实例不支持所需工具',
 }
 
 export function formatSelection(value: string): string {
