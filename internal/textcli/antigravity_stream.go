@@ -26,8 +26,14 @@ type agyEvent struct {
 		Conversation string `json:"conversation_id"`
 		Type         string `json:"step_type"`
 		State        string
-		Delta        string    `json:"text_delta"`
-		ToolInfo     *struct{} `json:"tool_info"`
+		Delta        string `json:"text_delta"`
+		Index        int    `json:"step_index"`
+		ToolName     string `json:"tool_name"`
+		ToolInfo     *struct {
+			Name       string
+			Parameters agyArguments
+			Output     string
+		} `json:"tool_info"`
 	} `json:"step_update"`
 	Result struct {
 		Conversation     string `json:"conversation_id"`
@@ -75,6 +81,7 @@ type agyStream struct {
 	id, model string
 	turns     int
 	usage     agyCounters
+	bridge    *agyMCP
 }
 
 func newAgyStream(out io.Reader, model string) *agyStream {
@@ -98,6 +105,7 @@ func readAgyStream(out io.Reader, model string, emit turn.Emit, finished func())
 
 func (a *agyStream) next(emit turn.Emit) (string, error) {
 	var text strings.Builder
+	toolDone, before := false, 0
 	for a.scanner.Scan() {
 		var e agyEvent
 		if a.limited.N == 0 || json.Unmarshal(a.scanner.Bytes(), &e) != nil {
@@ -117,7 +125,20 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 			// A denied tool can produce ERROR followed by SUCCESS. Classify
 			// the step before checking its state or emitting any text.
 			if s.Type == "tool" || s.ToolInfo != nil {
-				return "", turn.ErrToolBlocked
+				if a.bridge == nil || toolDone || s.Type != "tool" || s.ToolInfo == nil || s.ToolName != "call_mcp_tool" || s.ToolInfo.Name != s.ToolName {
+					return "", turn.ErrToolBlocked
+				}
+				switch s.State {
+				case "ACTIVE":
+				case "DONE":
+					if !a.bridge.confirm(a.id, s.Index, s.ToolInfo.Parameters, s.ToolInfo.Output) {
+						return "", turn.ErrToolBlocked
+					}
+					toolDone, before = true, text.Len()
+				default:
+					return "", turn.ErrToolBlocked
+				}
+				continue
 			}
 			if s.State != "ACTIVE" && s.State != "DONE" {
 				return "", turn.ErrUnavailable
@@ -133,6 +154,11 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 					return "", turn.ErrUnavailable
 				}
 				text.WriteString(s.Delta)
+				// A preamble must not become part of the exact call + result
+				// history. Emit the answer on the attached return request only.
+				if a.bridge != nil && !toolDone {
+					continue
+				}
 				if err := emit(turn.Event{Delta: s.Delta}); err != nil {
 					return "", err
 				}
@@ -141,6 +167,16 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 			r := e.Result
 			if a.id == "" || r.Conversation != a.id || r.Status != "SUCCESS" || r.Turns != a.turns+1 || text.Len() == 0 || r.Response != text.String() {
 				return "", turn.ErrUnavailable
+			}
+			if a.bridge != nil {
+				if !a.bridge.validEnd(toolDone) || strings.TrimSpace(r.Response[before:]) == "" {
+					return "", turn.ErrToolBlocked
+				}
+				if !toolDone {
+					if err := emit(turn.Event{Delta: r.Response}); err != nil {
+						return "", err
+					}
+				}
 			}
 			if u := r.Usage.delta(a.usage, a.turns == 0); u != nil {
 				if err := emit(turn.Event{Usage: u}); err != nil {
