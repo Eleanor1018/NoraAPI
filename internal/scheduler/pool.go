@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"sync"
@@ -79,6 +80,10 @@ type thread struct {
 // Routing is supplied by the gateway after authorization. Only Thread
 // serializes requests. Affinity never grants access or blocks an idle peer.
 type Routing struct {
+	// ResultID is supplied by the client. CallID receives the ID actually
+	// emitted by the Runner during this synchronous dispatch.
+	ResultID             string
+	CallID               *string
 	Require              Capability
 	Workload             Workload
 	Seat, Model, Project string
@@ -86,6 +91,8 @@ type Routing struct {
 }
 
 type ticket struct {
+	reply    *callKey
+	owner    *handoff
 	require  Capability
 	workload Workload
 	thread
@@ -117,6 +124,7 @@ type Pool struct {
 	routes   map[route][]*Worker
 	active   map[thread]bool
 	affinity *simplelru.LRU[thread, binding]
+	handoffs *simplelru.LRU[callKey, *handoff]
 	latency  *simplelru.LRU[series, *recent]
 	credits  map[route]map[*Worker]int64
 	queue    []*ticket
@@ -126,8 +134,9 @@ type Pool struct {
 // New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, binding](16384, nil)
+	handoffs, _ := simplelru.NewLRU[callKey, *handoff](16384, nil)
 	latency, _ := simplelru.NewLRU[series, *recent](4096, nil)
-	p := &Pool{latency: latency, start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
+	p := &Pool{handoffs: handoffs, latency: latency, start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
 		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache, credits: map[route]map[*Worker]int64{}}
 	p.Extend(seats, workers)
 	return p
@@ -198,6 +207,9 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	start := time.Now()
 	key := route{r.Seat, r.Model}
 	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload, require: r.Require}
+	if r.ResultID != "" && t.session != "" {
+		t.reply = &callKey{t.thread, sha256.Sum256([]byte(r.ResultID))}
+	}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -215,6 +227,11 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	var started time.Time
 	finished := false
 	defer func() {
+		emitted := finished && err == nil && ctx.Err() == nil && t.session != "" && r.CallID != nil && *r.CallID != ""
+		var id [sha256.Size]byte
+		if emitted {
+			id = sha256.Sum256([]byte(*r.CallID))
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
@@ -241,6 +258,12 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		}
 		if dispatched && w.ModelChecks != nil {
 			w.observeDenial(p.seats[r.Seat], r.Model, err)
+		}
+		if dispatched && t.owner != nil {
+			t.owner.used = true
+		}
+		if successful && emitted {
+			p.publishCall(t, id)
 		}
 		// Reservations serialize turns, but only dispatch establishes affinity.
 		if dispatched && t.sticky.session != "" {
@@ -326,6 +349,9 @@ func (p *Pool) commitLease(t *ticket) (string, error) {
 	if w.registered != t.registration || w.Pending || !w.supports(t.require) {
 		return "model_unavailable", turn.ErrModel
 	}
+	if t.owner != nil && !t.owner.valid(time.Now()) {
+		return "invalid_request", turn.ErrInvalid
+	}
 	if w.AuthMode == account.Subscription && slices.Contains(p.seats[t.seat].PausedProviders, w.Provider) {
 		return "seat_paused", turn.ErrBusy
 	}
@@ -407,6 +433,12 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	}
 	if p.active[t.thread] {
 		return false
+	}
+	if t.reply != nil {
+		workers = p.pin(t, workers)
+		if t.err != nil {
+			return true
+		}
 	}
 	prior, _ := p.affinity.Peek(t.sticky)
 	t.miss = ""
@@ -498,7 +530,9 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 		best, reason = p.pick(t.route, peers)
 	}
 	t.affinity = best == prior.worker && best.registered == prior.registration
-	if t.affinity {
+	if t.owner != nil {
+		reason, t.miss = "handoff", ""
+	} else if t.affinity {
 		reason = "affinity"
 	} else if len(peers) == 1 && second != nil {
 		_, reason = compareRank(best, second, now)

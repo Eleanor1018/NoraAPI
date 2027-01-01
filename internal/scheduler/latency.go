@@ -52,7 +52,7 @@ func (r *recent) median(now time.Time) (int64, bool) {
 // first content and age samples from that event, even for a long stream.
 // Cached follow-ups and tool replies are not evidence about new sessions.
 func (p *Pool) observeFirst(t *ticket, rec *telemetry.Record, dispatched time.Time) {
-	if t.workload.Protocol == "" || t.worker.AuthMode != account.Subscription || t.affinity ||
+	if t.workload.Protocol == "" || t.worker.AuthMode != account.Subscription || t.affinity || t.reply != nil ||
 		rec.FirstMS == nil || rec.StartedAt.IsZero() || rec.Stream != t.workload.Stream ||
 		rec.Protocol != t.workload.Protocol || rec.Transport != "complete" || rec.Status != 200 {
 		return
