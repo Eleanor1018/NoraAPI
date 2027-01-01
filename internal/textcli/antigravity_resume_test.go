@@ -17,12 +17,15 @@ import (
 
 // Suspend a synthetic client call at the same exchange used by the MCP server.
 // Keep the real home lock, login probe, checkpoint and Runner.Run resume path.
-func pendingAgyCall(t *testing.T) (Runner, turn.Request, *toolJob) {
+func pendingAgyCall(t *testing.T, chain bool) (Runner, turn.Request, *toolJob) {
 	t.Helper()
 	r := agyProcessFixture(t).WithAgyMCP()
 	t.Cleanup(r.Close)
 	q := agyQuestion()
 	q.Tools = []json.RawMessage{json.RawMessage(`{"type":"function","name":"run_tests","parameters":{"type":"object"}}`)}
+	if chain {
+		q.Tools = append(q.Tools, json.RawMessage(`{"type":"function","name":"verify","parameters":{"type":"object"}}`))
+	}
 	login, err := os.Lstat(r.agyLoginFile())
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +46,13 @@ func pendingAgyCall(t *testing.T) (Runner, turn.Request, *toolJob) {
 		defer close(j.done)
 		defer s.close()
 		result, err := j.exchange(turn.Call{ID: "orig-id", Name: "run_tests", Arguments: "{}"})
+		if chain && err == nil && result == "receipt" {
+			result, err = j.exchange(turn.Call{ID: "next-id", Name: "verify", Arguments: "{}"})
+			if err == nil {
+				_ = j.send(turn.Event{Delta: result})
+			}
+			return
+		}
 		if err == nil {
 			_ = j.send(turn.Event{Delta: result})
 		}
@@ -71,7 +81,7 @@ func TestAgyResumeRetiresPendingJob(t *testing.T) {
 		{"expiry", turn.ErrInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, q, j := pendingAgyCall(t)
+			r, q, j := pendingAgyCall(t, false)
 			if err := r.BeforeRefresh(t.Context()); !errors.Is(err, turn.ErrBusy) {
 				t.Fatal("pending job did not guard account", err)
 			}
@@ -127,5 +137,43 @@ func TestAgyResumeRetiresPendingJob(t *testing.T) {
 				t.Fatal("accepted stale receipt", err)
 			}
 		})
+	}
+}
+
+// Simulate two independent HTTP request contexts. A cancelled first request
+// after its completed frame must not cancel the job serving the second.
+func TestAgyResuspendAndCorrectHistory(t *testing.T) {
+	r, q, j := pendingAgyCall(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, detach := context.WithCancel(ctx)
+	initial := j.expiry
+	var calls int
+	err := r.Run(first, q, func(e turn.Event) error {
+		if e.Call == nil || e.Call.Name != "verify" || e.Call.ID != "next-id" {
+			t.Fatal("expected second native function")
+		}
+		calls++
+		return nil
+	})
+	detach()
+	if err != nil || calls != 1 || r.sdk.pending != j || j.expiry == nil || j.expiry == initial {
+		t.Fatal("did not suspend original job again", err)
+	}
+	second := j.expiry
+	q.Input = append(q.Input, json.RawMessage(`{"type":"function_call","name":"verify","call_id":"next-id","arguments":"{}"}`), json.RawMessage(`{"type":"function_call_output","call_id":"next-id","output":"done"}`))
+	original := q.Input[len(q.Input)-3]
+	q.Input[len(q.Input)-3] = json.RawMessage(`{"type":"function_call_output","call_id":"orig-id","output":"changed"}`)
+	deny := func(turn.Event) error { t.Fatal("unexpected delivery"); return nil }
+	if err := r.Run(ctx, q, deny); !errors.Is(err, turn.ErrInvalid) || r.sdk.pending != j || j.expiry != second {
+		t.Fatal("history rewrite consumed or extended the deadline", err)
+	}
+	q.Input[len(q.Input)-3] = original
+	var reply string
+	if err := r.Run(ctx, q, func(e turn.Event) error { reply += e.Delta; return nil }); err != nil || reply != "done" || r.sdk.pending != nil {
+		t.Fatal("missing final receipt", err)
+	}
+	if err := r.Run(ctx, q, deny); !errors.Is(err, turn.ErrInvalid) {
+		t.Fatal("accepted repeated result", err)
 	}
 }
