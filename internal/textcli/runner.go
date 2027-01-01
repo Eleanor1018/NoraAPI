@@ -45,6 +45,7 @@ func (r Runner) Close() {
 }
 
 type session struct {
+	bridge     *agyMCP
 	dir, model string
 	env, args  []string
 	lock       *os.File
@@ -193,6 +194,8 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 		if r.sdk.pending != nil {
 			return turn.ErrBusy
 		}
+		// An unscoped text request may re-enter Run without reuse.
+		r.sdk = nil
 	}
 	if r.slot != nil {
 		return r.runAgy(ctx, q, emit)
@@ -273,7 +276,9 @@ func (r Runner) stream(ctx context.Context, s session, input []byte, emit turn.E
 		grace = time.AfterFunc(limit, func() { cancel(); _ = out.Close() })
 	}
 	if r.Provider == "antigravity" {
-		err = readAgyStream(out, s.model, emit, finished)
+		stream := newAgyStream(out, s.model)
+		stream.bridge = s.bridge
+		err = stream.readOne(emit, finished)
 	} else {
 		err = readStream(out, r.Provider, emit, observe, finished)
 	}

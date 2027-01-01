@@ -3,6 +3,7 @@ package textcli
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ type toolSlot struct {
 }
 type toolJob struct {
 	scope string
+	agy   *agyProcess
 	session
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -29,6 +31,13 @@ type toolJob struct {
 	err     error // read after done
 	match   handoff
 	expiry  *time.Timer
+}
+
+func (r Runner) WithAgyMCP() Runner {
+	if r.Provider == "antigravity" && r.Home != "" && r.Account != "" && r.Key == "" {
+		r.sdk = &toolSlot{}
+	}
+	return r
 }
 
 func (r Runner) WithClaudeSDK() Runner {
@@ -110,7 +119,7 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err = clientToolDeclaration(q.Tools)
+	tool, err := clientToolDeclaration(q.Tools)
 	if err != nil {
 		return err
 	}
@@ -134,6 +143,9 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			return turn.ErrInvalid
 		}
 		defer slot.discard()
+		if j.agy != nil && !j.agy.current(r) {
+			return turn.ErrUnavailable
+		}
 		if _, err = r.verifyToolSession(ctx, j.session, publish); err != nil {
 			return err
 		}
@@ -172,6 +184,15 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 		}
 		life, stop := context.WithTimeout(context.Background(), 10*time.Minute)
 		j = &toolJob{scope: q.Scope, session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
+		if r.Provider == "antigravity" {
+			login, e := os.Lstat(r.agyLoginFile())
+			if e != nil {
+				stop()
+				s.close()
+				return turn.ErrUnavailable
+			}
+			j.agy = &agyProcess{binary: r.Binary, home: r.Home, account: r.Account, login: login}
+		}
 		slot.pending = j
 		defer func() {
 			if j.expiry == nil {
@@ -182,6 +203,10 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 			defer close(j.done)
 			defer stop()
 			defer s.close()
+			if r.Provider == "antigravity" {
+				j.err = r.runAgyTool(life, s, input, tool, j)
+				return
+			}
 			j.err = r.runClaudeSDK(life, s, input, q.Tools, j.send, j.exchange, func(line []byte) error {
 				before := a
 				err := claudeSignal(line, &a)
@@ -202,7 +227,7 @@ func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, pu
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-j.done:
-			if errors.Is(j.err, account.ErrLogin) || errors.Is(j.err, account.ErrMismatch) {
+			if r.Provider == "claude" && (errors.Is(j.err, account.ErrLogin) || errors.Is(j.err, account.ErrMismatch)) {
 				return errors.Join(j.err, account.ErrRestartRequired)
 			}
 			return j.err

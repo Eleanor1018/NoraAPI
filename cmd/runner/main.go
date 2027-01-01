@@ -73,8 +73,9 @@ func selectCLI(provider, mode string) (verifiedRunner, error) {
 
 func runnerIdentity(provider string, verify bool) (worker.Identity, error) {
 	id := worker.Identity{
-		ClaudeSDK: os.Getenv("NORA_CLAUDE_SDK_TOOLS") == "1",
-		AuthMode:  os.Getenv("NORA_AUTH_MODE"), Provider: provider, ID: os.Getenv("NORA_WORKER_ID"),
+		AntigravityMCP: os.Getenv("NORA_AGY_MCP_TOOLS") == "1",
+		ClaudeSDK:      os.Getenv("NORA_CLAUDE_SDK_TOOLS") == "1",
+		AuthMode:       os.Getenv("NORA_AUTH_MODE"), Provider: provider, ID: os.Getenv("NORA_WORKER_ID"),
 		Seat: os.Getenv("NORA_SEAT"), Model: os.Getenv("NORA_MODEL"),
 	}
 	if raw := os.Getenv("NORA_MODELS"); raw != "" {
@@ -84,7 +85,7 @@ func runnerIdentity(provider string, verify bool) (worker.Identity, error) {
 		}
 	}
 	// Keep the legacy login-only check when no model was requested.
-	if verify && !id.ClaudeSDK && id.Model == "" && id.Models == nil {
+	if verify && !id.AntigravityMCP && !id.ClaudeSDK && id.Model == "" && id.Models == nil {
 		id.AuthMode = account.Mode(provider, id.AuthMode)
 		return id, nil
 	}
@@ -173,10 +174,19 @@ func startRunner(ctx context.Context, cli verifiedRunner, id worker.Identity, se
 	if verifyOnly {
 		return nil
 	}
-	if r, ok := cli.(textcli.Runner); ok && id.Provider == "antigravity" && os.Getenv("NORA_AGY_REUSE") == "1" {
-		warm := r.WithAgyReuse()
-		defer warm.Close()
-		cli = warm
+	if id.Provider == "antigravity" {
+		r, ok := cli.(textcli.Runner)
+		if !ok || id.AuthMode != account.Subscription {
+			return errors.New("Antigravity requires a subscription")
+		}
+		if os.Getenv("NORA_AGY_REUSE") == "1" {
+			r = r.WithAgyReuse()
+		}
+		if id.AntigravityMCP {
+			r = r.WithAgyMCP()
+		}
+		defer r.Close()
+		cli = r
 	}
 	if id.ClaudeSDK {
 		r, ok := cli.(textcli.Runner)

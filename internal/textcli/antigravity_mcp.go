@@ -214,3 +214,16 @@ func (m *agyMCP) validEnd(done bool) bool {
 	defer m.mu.Unlock()
 	return !m.blocked && done == m.returned && done == (m.call.ID != "")
 }
+
+func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tool clientTool, job *toolJob) error {
+	if job.agy == nil || !job.agy.current(r) || s.lock == nil {
+		return turn.ErrUnavailable
+	}
+	s.bridge = &agyMCP{tool: tool, exchange: job.exchange}
+	stop, err := s.bridge.start(ctx, &s)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	return r.stream(ctx, s, agyInput(input), job.send, nil)
+}

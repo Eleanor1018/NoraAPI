@@ -35,7 +35,8 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 func Runner(client worker.Client) Endpoint {
 	codex := client.Provider == "codex" || client.Provider == ""
 	return Endpoint{Probe: client.Probe, CheckModel: client.CheckModel, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
-		sdk := client.ClaudeSDK && client.Provider == "claude" && rec.Protocol == Anthropic
+		sdk := client.ClaudeSDK && client.Provider == "claude" && rec.Protocol == Anthropic ||
+			client.AntigravityMCP && client.Provider == "antigravity" && rec.Protocol == Responses
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
 			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
 			if !codex && len(req.Tools) != 0 && (!sdk || req.Scope == "" || len(req.Tools) != 1 || req.Effort != "" || req.ToolChoice == "none") {

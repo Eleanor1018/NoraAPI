@@ -90,7 +90,9 @@ func newAgyStream(out io.Reader, model string) *agyStream {
 }
 
 func readAgyStream(out io.Reader, model string, emit turn.Emit, finished func()) error {
-	stream := newAgyStream(out, model)
+	return newAgyStream(out, model).readOne(emit, finished)
+}
+func (stream *agyStream) readOne(emit turn.Emit, finished func()) error {
 	if _, err := stream.next(emit); err != nil {
 		return err
 	}
