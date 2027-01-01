@@ -38,5 +38,6 @@ Helium 续聊缓存读取从 8,847 降至 6,819，续聊输入从 17,658 降至 
 ## 本机验证
 
 - [七组交替测量](data/agy-loop-benchmark.csv)使用相同合成长历史、单核和 500 ms 采样。分别在 `1e6af68` 和 `4fd2bcc` 运行 `GOMAXPROCS=1 go test -run '^$' -bench '^BenchmarkAgyPrompt$' -benchtime=500ms -benchmem ./internal/textcli`。续聊中位耗时 53.56 → 53.74 微秒，仍为 29 次分配，CLI 输入 108 字节。完整输入中位耗时 801.82 → 796.29 微秒。
+- 上述大消息基准走原始字节比较。另用 [17 条小于 16 KiB 的消息](data/agy-history-benchmark.csv) 测量字段重排和转义。运行 `GOMAXPROCS=1 go test ./internal/textcli -run '^$' -bench '^BenchmarkAgyReserializedHistory$' -benchmem -benchtime=300ms -count=3`，原样、重排、转义、两者同时变化的中位数分别为 0.231、0.636、0.713、0.686 毫秒。每次均向 CLI 写入 108 字节。原样约分配 1.3 KB，后三组约分配 1.1 MB。保留续接会增加本地解析开销。
 - 受控测试中，白名单消息改变 JSON 字段顺序和转义后保留原进程，改角色后重新启动。工具交接仍核对原始请求。公网原题没有刻意重排 JSON。
 - 断网 Linux CLI 1.6.4 和受限 macOS CLI 1.6.7 配合模拟上游验证连续 8 次、重复 ID、串行和批量边界、第二次调用时取消。双模拟 Runner 验证交错任务、错投、排空以及并发回执。详见[工具使用与限制](antigravity-tools.md)。
