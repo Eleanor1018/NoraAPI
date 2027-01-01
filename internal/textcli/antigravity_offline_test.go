@@ -5,6 +5,7 @@ package textcli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -28,7 +30,8 @@ const agyOfflineModel = "gemini-4-neon-high"
 
 // Run agy with a synthetic profile and only loopback networking.
 // macOS uses a sandbox policy. Linux requires an isolated Docker network.
-func TestAntigravityOfflineCLI(t *testing.T) {
+func offlineAgyFixture(t *testing.T) Runner {
+	t.Helper()
 	cli := os.Getenv("NORA_ANTIGRAVITY_OFFLINE_CLI")
 	if cli == "" {
 		t.Skip("point NORA_ANTIGRAVITY_OFFLINE_CLI at the agy executable to test")
@@ -50,6 +53,11 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 	}
 	r := agyFixture(t)
 	r.Binary = cli
+	return r
+}
+
+func TestAntigravityOfflineCLI(t *testing.T) {
+	r := offlineAgyFixture(t)
 	const call = `{"functionCall":{"id":"offline-call-id","name":"manage_task","args":{"Action":"list"}}}`
 	const denied = "tool call denied by pre-tool hook: text only"
 	for _, tc := range []struct {
@@ -163,31 +171,27 @@ func TestAntigravityOfflineCLI(t *testing.T) {
 	}
 }
 
-func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest.Server, probeID bool) ([]byte, error) {
+func offlineAgyCommand(t *testing.T, ctx context.Context, r Runner, s session, server *httptest.Server) *exec.Cmd {
 	t.Helper()
-	var out []byte
-	var home string
-	err := r.withSession(agyOfflineModel, func(s session) error {
-		home = filepath.Dir(s.dir)
-		i := slices.Index(s.args, "--settings")
-		var settings map[string]any
-		if i < 0 || i+1 >= len(s.args) || json.Unmarshal([]byte(s.args[i+1]), &settings) != nil {
-			t.Fatal("missing agy settings")
+	i := slices.Index(s.args, "--settings")
+	var settings map[string]any
+	if i < 0 || i+1 >= len(s.args) || json.Unmarshal([]byte(s.args[i+1]), &settings) != nil {
+		t.Fatal("missing agy settings")
+	}
+	settings["modelProvider"] = "gemini"
+	data, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.args[i+1] = string(data)
+	s.env = append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL)
+	cmd := r.command(ctx, s.dir, s.env, s.args)
+	if runtime.GOOS == "darwin" {
+		i = slices.Index(cmd.Args, "-p")
+		if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
+			t.Fatal("missing agy sandbox")
 		}
-		settings["modelProvider"] = "gemini"
-		data, err := json.Marshal(settings)
-		if err != nil {
-			return err
-		}
-		s.args[i+1] = string(data)
-		s.env = append(s.env, "GEMINI_API_KEY=offline-fixture", "GOOGLE_GEMINI_BASE_URL="+server.URL)
-		cmd := r.command(ctx, s.dir, s.env, s.args)
-		if runtime.GOOS == "darwin" {
-			i = slices.Index(cmd.Args, "-p")
-			if cmd.Path != "/usr/bin/sandbox-exec" || i < 0 || i+1 >= len(cmd.Args) {
-				t.Fatal("missing agy sandbox")
-			}
-			cmd.Args[i+1] += fmt.Sprintf(`
+		cmd.Args[i+1] += fmt.Sprintf(`
 (deny network*)
 (allow network-bind network-inbound (local tcp "localhost:*"))
 (allow network-outbound (remote tcp "localhost:%d"))
@@ -195,7 +199,17 @@ func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest
 (deny file-read-data file-write* (subpath "/Users"))
 (allow file-read-data (literal (param "AGY")))
 `, server.Listener.Addr().(*net.TCPAddr).Port)
-		}
+	}
+	return cmd
+}
+
+func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest.Server, probeID bool) ([]byte, error) {
+	t.Helper()
+	var out []byte
+	var home string
+	err := r.withSession(agyOfflineModel, func(s session) error {
+		home = filepath.Dir(s.dir)
+		cmd := offlineAgyCommand(t, ctx, r, s, server)
 		input := agyInput([]byte("offline-prompt"))
 		var checkIDs func()
 		if probeID {
@@ -206,6 +220,7 @@ func runOfflineAgy(t *testing.T, ctx context.Context, r Runner, server *httptest
 		cmd.Stdin = bytes.NewReader(input)
 		var stderr probeBuffer
 		cmd.Stderr = &stderr
+		var err error
 		out, err = cmd.Output()
 		if cmd.Process != nil {
 			cleanupGroup(cmd)
@@ -274,5 +289,90 @@ func observeAgyHook(t *testing.T, home string) func() {
 				t.Fatal("hook did not surface the repeated synthetic call")
 			}
 		}
+	}
+}
+
+// Exercise the real CLI's retained history and cumulative counters against
+// synthetic loopback responses. No account login or vendor endpoint is used.
+func TestAntigravityOfflineContinuation(t *testing.T) {
+	r := offlineAgyFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n := requests.Add(1)
+		if n > 2 || req.Method != "POST" || req.URL.Path != "/v1beta/models/gemini-4-neon:streamGenerateContent" {
+			t.Error("unexpected model request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var body struct{ Contents json.RawMessage }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		for _, token := range []string{"offline-origin", "offline-rule", transcriptTask} {
+			if bytes.Count(body.Contents, []byte(token)) != 1 {
+				t.Errorf("turn %d missing or repeated original context: %s", n, token)
+			}
+		}
+		for _, token := range []string{"offline-answer", "offline-next"} {
+			if bytes.Count(body.Contents, []byte(token)) != int(n)-1 {
+				t.Errorf("turn %d unexpected count for %s", n, token)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"offline-answer"}]},"finishReason":"STOP"}],"usageMetadata":{"cachedContentTokenCount":%d,"promptTokenCount":%d,"candidatesTokenCount":3,"totalTokenCount":%d}}`+"\n\n", 12*n, 20*n, 20*n+3)
+	}))
+	defer server.Close()
+	err := r.withSession(agyOfflineModel, func(s session) error {
+		cmd := offlineAgyCommand(t, ctx, r, s, server)
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		defer func() {
+			cancel()
+			_ = in.Close()
+			_ = cmd.Wait()
+			cleanupGroup(cmd)
+		}()
+		stream := newAgyStream(out, agyOfflineModel)
+		q := agyQuestion()
+		q.Model, q.Instructions = agyOfflineModel, "offline-rule"
+		q.Input[0] = turn.TextMessage("user", "offline-origin")
+		var prev agyCheckpoint
+		for i := int64(1); i <= 2; i++ {
+			prompt, err := prev.prepare(q)
+			if err != nil || prompt.reuse != (i == 2) {
+				t.Fatal("wrong input path", err)
+			}
+			if _, err := in.Write(agyInput(prompt.input)); err != nil {
+				return err
+			}
+			var input, cached, total int64
+			reply, err := stream.next(func(e turn.Event) error {
+				if u := e.Usage; u != nil && u.Input != nil && u.Cached != nil && u.Total != nil {
+					input, cached, total = *u.Input, *u.Cached, *u.Total
+				}
+				return nil
+			})
+			if err != nil || strings.TrimSpace(reply) != "offline-answer" || input != 20*i || cached != 12*i || total != 20*i+3 {
+				t.Fatalf("turn %d input=%d cached=%d total=%d err=%v", i, input, cached, total, err)
+			}
+			prev = prompt.next
+			prev.reply = sha256.Sum256([]byte(reply))
+			q.Input = append(q.Input, turn.TextMessage("assistant", reply), turn.TextMessage("user", "offline-next"))
+		}
+		return nil
+	})
+	if err != nil || requests.Load() != 2 {
+		t.Fatal("unexpected number of offline requests", requests.Load(), err)
 	}
 }
