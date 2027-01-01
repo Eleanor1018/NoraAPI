@@ -40,7 +40,7 @@ func (p *Pool) ChangeRunner(id string, next *Worker) {
 		w.registered, w.replaced = p.revision, true
 		w.Account, w.LastSeen = nil, nil
 		w.Healthy, w.Online = false, false
-		w.unavailableUntil, w.limitedUntil = time.Time{}, time.Time{}
+		w.unavailableUntil, w.limitedUntil, w.waitingUntil = time.Time{}, time.Time{}, time.Time{}
 		w.ModelChecks = maps.Clone(w.ModelChecks)
 		maps.DeleteFunc(w.ModelChecks, func(m string, _ ModelCheck) bool { return !slices.Contains(w.models(), m) })
 		p.addRoute(w)

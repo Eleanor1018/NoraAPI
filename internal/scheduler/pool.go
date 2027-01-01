@@ -50,6 +50,7 @@ type Worker struct {
 	reserved         int                   // Uncharged RPM slots awaiting the final authorization check.
 	testing          bool
 	consecutive      int
+	waitingUntil     time.Time // A suspended CLI accepts only its own tool result.
 	unavailableUntil time.Time
 	limitedUntil     time.Time
 	Pending          bool       `json:"-"`
@@ -261,6 +262,7 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		}
 		if dispatched && t.owner != nil {
 			t.owner.used = true
+			w.waitingUntil = time.Time{}
 		}
 		if successful && emitted {
 			p.publishCall(t, id)
@@ -449,7 +451,7 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	peers := local[:0]
 	var second *Worker
 	available, throttled, saturated := false, false, false
-	reconnecting, blocked := false, false
+	reconnecting, blocked, waiting := false, false, false
 	now := time.Now()
 	for _, w := range workers {
 		if changed && t.rebound(w) {
@@ -463,6 +465,15 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			continue
 		}
 		skip := p.unavailable(w, t.model, now)
+		if skip == "" && t.owner == nil && now.Before(w.waitingUntil) {
+			// No active lease will wake waiters at CLI tool expiry. Let an
+			// unrelated turn use an idle peer or report backpressure now.
+			waiting = true
+			if preferred {
+				t.miss = "busy"
+			}
+			continue
+		}
 		switch skip {
 		case "offline":
 			reconnecting = reconnecting || w.Kind == Runner
@@ -502,6 +513,10 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 			}
 		}
 		peers = append(peers, w)
+	}
+	if !available && !saturated && waiting {
+		t.rejection, t.err = "upstream_busy", turn.ErrBusy
+		return true
 	}
 	if !available && !saturated && !throttled {
 		// A brief probe failure must not flush an existing queue. Its

@@ -52,6 +52,7 @@ func (p *Pool) publishCall(t *ticket, id [sha256.Size]byte) {
 	if t.require != 0 {
 		// The CLI enforces its own earlier deadline and full checkpoint.
 		h.expires = time.Now().Add(15 * time.Second)
+		t.worker.waitingUntil = h.expires
 	}
 	if old, ok := p.handoffs.Peek(key); ok && old.binding != h.binding {
 		// Two instances emitted the same ID for the same conversation.

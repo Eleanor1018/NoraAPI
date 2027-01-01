@@ -40,8 +40,9 @@ func (p *Pool) TryModelCheck(id, model string, revision uint64) (string, func(er
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[id]
+	now := time.Now()
 	if w == nil || w.ModelChecks == nil || w.RunnerRevision != revision || w.Pending || w.Busy ||
-		!slices.Contains(w.models(), model) || w.baseReadiness(model, time.Now()) != "" ||
+		!slices.Contains(w.models(), model) || now.Before(w.waitingUntil) || w.baseReadiness(model, now) != "" ||
 		w.Account == nil || w.Account.Login != account.Verified || !w.Account.ValidFor(w.models()) {
 		return "", nil
 	}

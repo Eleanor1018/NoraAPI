@@ -108,3 +108,37 @@ func TestCodexHistoryAndBusyHandoff(t *testing.T) {
 		}
 	})
 }
+
+func TestSuspendedRunnerDoesNotBlockItsReturn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, r := waitingTool(t)
+		fresh := r
+		fresh.ResultID = ""
+		var rec telemetry.Record
+		if err := p.Schedule(t.Context(), fresh, &rec, nil, accept); err != nil || rec.Backend != "other" || rec.AffinityMiss != "busy" {
+			t.Fatal("fresh dispatch", err, rec)
+		}
+		p.Drain("other", true)
+		if err := p.Schedule(t.Context(), fresh, nil, nil, accept); err != turn.ErrBusy || p.Status().Queued != 0 {
+			t.Fatal("fresh request blocked reply", err)
+		}
+		if _, finish := p.TryModelCheck("mcp", "m", 1); finish != nil {
+			t.Fatal("model check during suspended tool")
+		}
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Schedule(t.Context(), fresh, nil, nil, accept); err != nil {
+			t.Fatal("slot remained reserved after result", err)
+		}
+		p, r = waitingTool(t)
+		p.Drain("other", true)
+		time.Sleep(16 * time.Second)
+		if err := p.Schedule(t.Context(), fresh, nil, nil, accept); err != nil {
+			t.Fatal("expired CLI left reserved", err)
+		}
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+			t.Fatal("expired return", err)
+		}
+	})
+}
