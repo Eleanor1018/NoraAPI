@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +22,17 @@ func agyProcessFixture(t *testing.T) Runner {
 	t.Cleanup(r.Close)
 	const cli = `#!/bin/sh
 case "$*" in
-"login --status") echo 'Signed in as owner@example.org (Google OAuth).';exit 0;;
-"models") printf 'gemini-test\tGemini\n';exit 0;;
-"usage --json") exit 1;;
+"login --status")
+ printf x >> "$HOME/logins"
+ if [ -f "$HOME/logout" ]; then echo 'Error: not signed in' >&2;exit 1;fi
+ echo 'Signed in as owner@example.org (Google OAuth).';exit 0;;
+"models")
+ if [ -f "$HOME/delisted" ]; then printf 'gemini-other\tOther\n';exit 0;fi
+ printf 'gemini-test\tGemini\n';exit 0;;
+"usage --json")
+ if [ ! -f "$HOME/usage" ]; then exit 1;fi
+ read -r remaining < "$HOME/usage"
+ printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":%s}]}]}}}\n' "$remaining";exit 0;;
 esac
 echo '{"event":"init","conversation_id":"abc","init":{"model":"gemini-test"}}'
 n=0
@@ -94,10 +103,6 @@ func TestAgyProcessIsolation(t *testing.T) {
 	run(q, 0)
 	if r.slot.p != nil {
 		t.Fatal("retained anonymous session")
-	}
-	run(agyQuestion(), 0)
-	if a, err := r.Probe(ctx, q.Model, nil); err != nil || !a.CanDispatch("antigravity") || r.slot.p != nil {
-		t.Fatal("probe did not retire session", a, err)
 	}
 }
 
@@ -241,5 +246,116 @@ func TestAgyRejectsClientToolsBeforeLogin(t *testing.T) {
 				t.Fatal("client tools reached Runner", err)
 			}
 		})
+	}
+}
+
+func TestAgyProbePreservesContinuation(t *testing.T) {
+	r := agyProcessFixture(t)
+	q := agyQuestion()
+	run := func(cache int64) {
+		t.Helper()
+		var got int64 = -1
+		err := r.Run(t.Context(), q, func(e turn.Event) error {
+			if e.Usage != nil && e.Usage.Cached != nil && e.Usage.Input != nil {
+				got = *e.Usage.Cached
+				if *e.Usage.Input-got != 10 {
+					t.Fatal("wrong uncached input", *e.Usage.Input, got)
+				}
+			}
+			return nil
+		})
+		if err != nil || got != cache {
+			t.Fatal("unexpected continuation", err, got, cache)
+		}
+		q = followAgy(q, "more")
+	}
+	run(0)
+	p, idle := r.slot.p, r.slot.idle
+	home := filepath.Dir(p.dir)
+	models := []string{"gemini-other", q.Model}
+	if a, err := r.ProbeModels(t.Context(), models, nil); err != nil || !a.CanDispatchModel(r.Provider, q.Model) || a.Primary != nil {
+		t.Fatal("missing usage changed availability", a, err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "usage"), []byte("0.71\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var early account.Snapshot
+	a, err := r.ProbeModels(t.Context(), models, func(s account.Snapshot) { early = s })
+	if err != nil || !a.ValidFor(models) || !early.CanDispatchModel(r.Provider, q.Model) ||
+		early.Primary != nil || a.Primary == nil || *a.Primary.Used != 29 || a.Blocked() {
+		t.Fatal("missed catalog or weekly quota", early, a, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.ProbeModels(ctx, models, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled probe", err)
+	}
+	if r.slot.p != p || r.slot.idle != idle {
+		t.Fatal("probe lost the session or renewed its lease")
+	}
+	run(8)
+	run(8)
+	if got, err := os.ReadFile(filepath.Join(home, "logins")); err != nil || len(got) != 5 {
+		t.Fatal("expected three turn and two probe login checks", len(got), err)
+	}
+	if err := os.WriteFile(r.agyLoginFile(), []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run(0)
+	if r.slot.p == p {
+		t.Fatal("reused conversation across replaced credentials")
+	}
+}
+
+func TestAgyProbeRetiresIneligibleSession(t *testing.T) {
+	for _, tc := range []struct {
+		marker string
+		want   error
+	}{
+		{"logout", account.ErrLogin},
+		{"delisted", nil},
+		{"usage", nil},
+	} {
+		t.Run(tc.marker, func(t *testing.T) {
+			r := agyProcessFixture(t)
+			q := agyQuestion()
+			if err := r.Run(t.Context(), q, func(turn.Event) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Dir(r.slot.p.dir)
+			if err := os.WriteFile(filepath.Join(home, tc.marker), []byte("0\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			a, err := r.ProbeModels(t.Context(), []string{q.Model, "gemini-other"}, nil)
+			if !errors.Is(err, tc.want) || a.CanDispatchModel(r.Provider, q.Model) || r.slot.p != nil || r.slot.idle != nil {
+				t.Fatal("retained ineligible process", a, err)
+			}
+			if tc.marker == "usage" && (!a.Limited || a.Primary == nil || *a.Primary.Used != 100) {
+				t.Fatal("lost quota denial", a)
+			}
+			if tc.marker == "delisted" && !a.CanDispatchModel(r.Provider, "gemini-other") {
+				t.Fatal("lost sibling listing", a)
+			}
+			if _, err := os.Stat(home); !os.IsNotExist(err) {
+				t.Fatal("retained workspace")
+			}
+		})
+	}
+}
+
+func TestAgyTurnBudget(t *testing.T) {
+	r := agyProcessFixture(t)
+	q := agyQuestion()
+	for i := 1; i <= 16; i++ {
+		if err := r.Run(t.Context(), q, func(turn.Event) error { return nil }); err != nil {
+			t.Fatal(i, err)
+		}
+		if i < 16 && (r.slot.p == nil || r.slot.p.stream.turns != i) {
+			t.Fatal("unexpected rotation", i)
+		}
+		q = followAgy(q, "more")
+	}
+	if r.slot.p != nil || r.slot.idle != nil {
+		t.Fatal("exceeded the 16 turn budget")
 	}
 }

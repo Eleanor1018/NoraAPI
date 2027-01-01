@@ -25,12 +25,13 @@ type agySlot struct {
 
 type agyProcess struct {
 	session
-	cmd        *exec.Cmd
-	cancel     context.CancelFunc
-	in         io.WriteCloser
-	stream     *agyStream
-	login      os.FileInfo
-	checkpoint agyCheckpoint
+	cmd                   *exec.Cmd
+	cancel                context.CancelFunc
+	in                    io.WriteCloser
+	stream                *agyStream
+	login                 os.FileInfo
+	binary, home, account string
+	checkpoint            agyCheckpoint
 }
 
 type agyCheckpoint struct {
@@ -116,13 +117,26 @@ func (c agyCheckpoint) prepare(q turn.Request) (agyPrompt, error) {
 	return agyPrompt{input: input, next: next}, err
 }
 
+// A copied Runner may have switched profiles while sharing the slot. Bind
+// the running process to its original profile and the same login file.
+func (p *agyProcess) current(r Runner) bool {
+	if r.Provider != "antigravity" || r.Key != "" || r.Binary != p.binary || r.Home != p.home || r.Account != p.account {
+		return false
+	}
+	login, err := os.Lstat(r.agyLoginFile())
+	return err == nil && sameAgyLogin(login, p.login)
+}
+
 func (r Runner) startAgy(ctx context.Context, model string) (*agyProcess, error) {
 	s, err := r.openSession(model)
 	if err != nil {
 		return nil, err
 	}
 	live, cancel := context.WithCancel(context.Background())
-	p := &agyProcess{session: s, cancel: cancel, cmd: r.command(live, s.dir, s.env, s.args)}
+	p := &agyProcess{
+		session: s, cancel: cancel, cmd: r.command(live, s.dir, s.env, s.args),
+		binary: r.Binary, home: r.Home, account: r.Account,
+	}
 	defer func() {
 		if p.cmd.Process == nil {
 			cancel()
@@ -137,6 +151,9 @@ func (r Runner) startAgy(ctx context.Context, model string) (*agyProcess, error)
 		return nil, err
 	}
 	p.login = login
+	if !p.current(r) {
+		return nil, turn.ErrUnavailable
+	}
 	p.in, err = p.cmd.StdinPipe()
 	if err != nil {
 		return nil, turn.ErrUnavailable
@@ -166,7 +183,10 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, emit turn.Emit) erro
 		return turn.ErrUnavailable
 	}
 	if slot.idle != nil {
-		slot.idle.Stop()
+		// Its callback may be waiting behind a probe holding this mutex.
+		if !slot.idle.Stop() {
+			slot.discard()
+		}
 		slot.idle = nil
 	}
 	r.slot = nil
@@ -183,11 +203,8 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, emit turn.Emit) erro
 		}
 	}()
 	var prev agyCheckpoint
-	if p := slot.p; p != nil {
-		login, err := os.Lstat(r.agyLoginFile())
-		if err == nil && sameAgyLogin(login, p.login) {
-			prev = p.checkpoint
-		}
+	if p := slot.p; p != nil && p.current(r) {
+		prev = p.checkpoint
 	}
 	prompt, err := prev.prepare(q)
 	if err != nil {
@@ -198,6 +215,9 @@ func (r Runner) runAgy(ctx context.Context, q turn.Request, emit turn.Emit) erro
 	if prompt.reuse {
 		if err := r.agyIdentity(probeCtx, slot.p.session); err != nil {
 			return err
+		}
+		if !slot.p.current(r) {
+			return turn.ErrUnavailable
 		}
 	} else {
 		slot.discard()

@@ -156,6 +156,9 @@ func (r Runner) ProbeModels(ctx context.Context, models []string, publish func(a
 		if r.slot.closed {
 			return a, turn.ErrUnavailable
 		}
+		if p := r.slot.p; p != nil && p.current(r) {
+			return r.probeAgyProcess(ctx, p, models, publish)
+		}
 		r.slot.discard()
 	}
 	err = r.withSession("", func(s session) error {
