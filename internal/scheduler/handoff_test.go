@@ -280,3 +280,40 @@ func TestCancelledToolFrameReservesRunnerWithoutPublishing(t *testing.T) {
 		}
 	})
 }
+
+func TestSequentialHandoffsRenewOnlyTheNewCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, r := waitingTool(t)
+		for _, next := range []string{"second", "third"} {
+			time.Sleep(11 * time.Second)
+			r.CallID = new(string)
+			if err := p.Schedule(t.Context(), r, nil, nil, func(worker string) error {
+				if worker != "mcp" {
+					t.Fatal("leaked result", worker)
+				}
+				*r.CallID = next
+				return nil
+			}); err != nil {
+				t.Fatal("failed to advance", err)
+			}
+			r.CallID = nil
+			if err := p.Schedule(t.Context(), r, nil, nil, accept); err != turn.ErrInvalid {
+				t.Fatal("old receipt was reusable", err)
+			}
+			r.PriorCalls = append(r.PriorCalls, r.ResultID)
+			r.ResultID = next
+		}
+
+		for _, prior := range [][]string{nil, {"second", "private-call"}, {"fake", "second"}, {"private-call", "fake"}} {
+			bad := r
+			bad.PriorCalls = prior
+			if err := p.Schedule(t.Context(), bad, nil, nil, accept); err != turn.ErrInvalid {
+				t.Fatal("invalid call prefix reached Runner", prior, err)
+			}
+		}
+		time.Sleep(10 * time.Second)
+		if err := p.Schedule(t.Context(), r, nil, nil, accept); err != nil {
+			t.Fatal("lost final handoff", err)
+		}
+	})
+}

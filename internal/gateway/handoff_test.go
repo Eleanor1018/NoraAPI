@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -129,5 +130,47 @@ func TestLatestToolResult(t *testing.T) {
 		if json.Unmarshal([]byte(tc.body), &fields) != nil || runnerResult(tc.protocol, fields) != tc.want {
 			t.Fatal(tc)
 		}
+	}
+}
+
+func TestNativeResultSequence(t *testing.T) {
+	const use = `{"type":"function_call","call_id":"ID"}`
+	const reply = `{"type":"function_call_output","call_id":"ID"}`
+	const pair = use + "," + reply
+	const msg = `{"role":"user","content":"test"}`
+	items := make([]string, turn.MaxAgyCalls+1)
+	for i := range items {
+		items[i] = strings.ReplaceAll(pair, "ID", strconv.Itoa(i))
+	}
+	for _, tc := range []struct {
+		input string
+		count int
+	}{
+		{msg, 0},
+		{msg + "," + strings.Join(items[:turn.MaxAgyCalls], ","), turn.MaxAgyCalls},
+		{msg + "," + strings.Join(items, ","), -1},
+		{pair + "," + pair, -1},
+		{use + "," + items[0] + "," + reply, -1},
+		{pair + "," + use, -1},
+		{pair + "," + msg + "," + items[0], -1},
+		{items[0] + "," + use + "," + strings.ReplaceAll(reply, "ID", "0"), -1},
+		{strings.ReplaceAll(use, "function_call", "tool_use") + "," + reply, -1},
+	} {
+		calls, valid := nativeResults(backend.Responses, map[string]json.RawMessage{"input": json.RawMessage("[" + tc.input + "]")})
+		if valid != (tc.count >= 0) || valid && len(calls) != tc.count {
+			t.Fatal(tc.input, valid, calls)
+		}
+		if valid {
+			for i, id := range calls {
+				if id != strconv.Itoa(i) {
+					t.Fatal("changed order", calls)
+				}
+			}
+		}
+	}
+	const blocks = `{"type":"tool_use","id":"a"},{"type":"tool_result","tool_use_id":"a"}`
+	msgs := `[{"content":[` + blocks + "," + strings.ReplaceAll(blocks, `"a"`, `"b"`) + `]}]`
+	if _, ok := nativeResults(backend.Anthropic, map[string]json.RawMessage{"messages": json.RawMessage(msgs)}); ok {
+		t.Fatal("Claude SDK still has a single handoff")
 	}
 }

@@ -103,12 +103,14 @@ func (g *Gateway) dispatch(seat, protocol string) http.HandlerFunc {
 			if route.Provider == "codex" && session != "" {
 				routing.ResultID = runnerResult(protocol, fields)
 			} else if route.Provider != "codex" && (protocol == backend.Responses || protocol == backend.Anthropic) {
-				id, valid := nativeResult(protocol, fields)
-				if !valid || (a.require != 0 && session == "") || (id != "" && a.require == 0) {
+				calls, valid := nativeResults(protocol, fields)
+				if !valid || (a.require != 0 && session == "") || (len(calls) > 0 && a.require == 0) {
 					out.deny(r, "invalid_request")
 					return
 				}
-				routing.ResultID = id
+				if n := len(calls); n != 0 {
+					routing.ResultID, routing.PriorCalls = calls[n-1], calls[:n-1]
+				}
 			}
 			if session != "" {
 				r = backend.WithRunnerScope(r, session)
