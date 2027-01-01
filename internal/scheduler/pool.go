@@ -33,6 +33,8 @@ const (
 )
 
 type Worker struct {
+	ClaudeSDK        bool                  `json:"claude_sdk,omitempty"`
+	AntigravityMCP   bool                  `json:"antigravity_mcp,omitempty"`
 	ModelChecks      map[string]ModelCheck `json:"model_checks,omitzero"`
 	RunnerRevision   uint64                `json:"runner_revision,omitempty"`
 	Scheduling       Policy                `json:"scheduling"`
@@ -142,6 +144,7 @@ func (p *Pool) Extend(seats []Seat, workers []Worker) {
 			p.configureAPI(&w, spec)
 		} else {
 			w.Kind = Runner
+			w.ClaudeSDK, w.AntigravityMCP = spec.ClaudeSDK, spec.AntigravityMCP
 			w.RunnerRevision = spec.RunnerRevision
 			w.Models = slices.Clone(spec.Models)
 			if w.Provider == "" {

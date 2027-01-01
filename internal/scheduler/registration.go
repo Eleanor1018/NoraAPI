@@ -35,6 +35,7 @@ func (p *Pool) ChangeRunner(id string, next *Worker) {
 		delete(p.workers, id)
 	} else {
 		w.Model, w.Models = next.Model, slices.Clone(next.Models)
+		w.ClaudeSDK, w.AntigravityMCP = next.ClaudeSDK, next.AntigravityMCP
 		w.RunnerRevision = next.RunnerRevision
 		w.registered, w.replaced = p.revision, true
 		w.Account, w.LastSeen = nil, nil

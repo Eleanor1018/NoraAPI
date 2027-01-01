@@ -23,9 +23,10 @@ func (s *overlay) nextRegistration() uint64 {
 }
 
 type registrationChange struct {
-	Revision uint64   `json:"revision"`
-	Models   []string `json:"models"`
-	Rotate   bool     `json:"rotate_token"`
+	AntigravityMCP *bool    `json:"antigravity_mcp"`
+	Revision       uint64   `json:"revision"`
+	Models         []string `json:"models"`
+	Rotate         bool     `json:"rotate_token"`
 }
 
 func (g *Gateway) changeRegistration(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +35,7 @@ func (g *Gateway) changeRegistration(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	remove := r.Method == http.MethodDelete
-	hasChanges := in.Rotate || in.Models != nil
+	hasChanges := in.Rotate || in.Models != nil || in.AntigravityMCP != nil
 	if in.Revision == 0 || (remove && hasChanges) || (!remove && !hasChanges) ||
 		(in.Models != nil && (len(in.Models) == 0 || len(in.Models) > 32)) {
 		reject(w, 400)
@@ -66,15 +67,24 @@ func (g *Gateway) changeRegistration(w http.ResponseWriter, r *http.Request) {
 			delete(s.Activated, id)
 			delete(s.Draining, id)
 		} else {
+			changed := in.Rotate
+			if in.AntigravityMCP != nil {
+				if b.Provider != "antigravity" {
+					return nil, 400
+				}
+				changed = changed || b.AntigravityMCP != *in.AntigravityMCP
+				b.AntigravityMCP = *in.AntigravityMCP
+			}
 			if in.Models != nil {
 				models := make([]ModelMapping, len(in.Models))
 				for i, m := range in.Models {
 					models[i].Model = m
 				}
-				if !in.Rotate && slices.Equal(models, b.mappings()) {
-					return nil, 400
-				}
+				changed = changed || !slices.Equal(models, b.mappings())
 				b.Model, b.Models = "", models
+			}
+			if !changed {
+				return nil, 400
 			}
 			if in.Rotate {
 				result.Token = rand.Text() + rand.Text()

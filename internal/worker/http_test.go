@@ -543,3 +543,16 @@ func TestClaudeSDKGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityMCPIsPinned(t *testing.T) {
+	id := Identity{Provider: "antigravity", Model: "gemini-test"}
+	legacy := id.runPath()
+	id.AntigravityMCP = true
+	if p := id.runPath(); p == "" || p == legacy {
+		t.Fatal("MCP must pin even a single model")
+	}
+	id.Provider = "codex"
+	if _, err := id.Canonical(); err == nil {
+		t.Fatal("accepted another provider")
+	}
+}

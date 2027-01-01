@@ -22,6 +22,7 @@ const (
 // A public model on a seat has exactly one upstream protocol and billing path.
 // API replicas may have different vendor names for that public model.
 type Route struct {
+	AntigravityMCP                                    bool
 	ClaudeSDK                                         bool
 	Kind, Protocol, Provider, UpstreamModel, AuthMode string
 }

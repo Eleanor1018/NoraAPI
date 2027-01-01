@@ -47,23 +47,24 @@ type ModelMapping struct {
 }
 
 type BackendConfig struct {
-	ClaudeSDK     bool           `json:"claude_sdk,omitempty"`
-	Models        []ModelMapping `json:"models,omitempty"`
-	AuthMode      string         `json:"auth_mode,omitempty"`
-	BaseURL       string         `json:"base_url"`
-	UpstreamModel string         `json:"upstream_model"`
-	Capacity      int            `json:"capacity"`
-	RPM           int            `json:"rpm"`
-	ID            string         `json:"id"`
-	Seat          string         `json:"seat"`
-	Model         string         `json:"model"`
-	Kind          string         `json:"kind"`
-	Provider      string         `json:"provider"`
-	Protocol      string         `json:"protocol"`
-	Connection    string         `json:"connection"`
-	URL           string         `json:"url"`
-	SecretEnv     string         `json:"secret_env"`
-	Pending       bool           `json:"pending"`
+	AntigravityMCP bool           `json:"antigravity_mcp,omitempty"`
+	ClaudeSDK      bool           `json:"claude_sdk,omitempty"`
+	Models         []ModelMapping `json:"models,omitempty"`
+	AuthMode       string         `json:"auth_mode,omitempty"`
+	BaseURL        string         `json:"base_url"`
+	UpstreamModel  string         `json:"upstream_model"`
+	Capacity       int            `json:"capacity"`
+	RPM            int            `json:"rpm"`
+	ID             string         `json:"id"`
+	Seat           string         `json:"seat"`
+	Model          string         `json:"model"`
+	Kind           string         `json:"kind"`
+	Provider       string         `json:"provider"`
+	Protocol       string         `json:"protocol"`
+	Connection     string         `json:"connection"`
+	URL            string         `json:"url"`
+	SecretEnv      string         `json:"secret_env"`
+	Pending        bool           `json:"pending"`
 }
 
 type Gateway struct {
@@ -177,11 +178,14 @@ func LoadState(r io.Reader, db *store.Store, data []byte) (*Gateway, error) {
 
 func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 	b, token := entry.BackendConfig, entry.Secret
-	spec := scheduler.Worker{ID: b.ID, Seat: b.Seat, Model: b.Model, Kind: b.Kind, Provider: b.Provider, Protocol: b.Protocol, Connection: b.Connection, Pending: b.Pending}
+	spec := scheduler.Worker{ClaudeSDK: b.ClaudeSDK, AntigravityMCP: b.AntigravityMCP, ID: b.ID, Seat: b.Seat, Model: b.Model, Kind: b.Kind, Provider: b.Provider, Protocol: b.Protocol, Connection: b.Connection, Pending: b.Pending}
+	if b.AntigravityMCP && b.Kind != scheduler.Runner {
+		return spec, errors.New("Antigravity MCP requires a Runner")
+	}
 	if b.ClaudeSDK && (b.SecretEnv == "" || b.Kind != scheduler.Runner) {
 		return spec, errors.New("Claude SDK requires a statically configured Runner")
 	}
-	route := backend.Route{ClaudeSDK: b.ClaudeSDK, Kind: b.Kind, Protocol: b.Protocol, Provider: b.Provider, UpstreamModel: b.Model}
+	route := backend.Route{AntigravityMCP: b.AntigravityMCP, ClaudeSDK: b.ClaudeSDK, Kind: b.Kind, Protocol: b.Protocol, Provider: b.Provider, UpstreamModel: b.Model}
 	var ep backend.Endpoint
 	switch b.Kind {
 	case scheduler.API:
@@ -238,7 +242,7 @@ func (g *Gateway) register(entry binding) (scheduler.Worker, error) {
 		if b.Protocol != backend.Responses {
 			return spec, errors.New("unsupported runner protocol")
 		}
-		id := worker.Identity{ClaudeSDK: b.ClaudeSDK, AuthMode: spec.AuthMode, Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}
+		id := worker.Identity{AntigravityMCP: b.AntigravityMCP, ClaudeSDK: b.ClaudeSDK, AuthMode: spec.AuthMode, Provider: b.Provider, ID: b.ID, Seat: b.Seat, Model: b.Model}
 		if b.Models != nil {
 			id.Models = make([]string, len(b.Models))
 			for i, mapping := range b.Models {

@@ -17,6 +17,13 @@ import (
 )
 
 type scopeKey struct{}
+type callKey struct{}
+
+// WithRunnerCall records a handoff only for this dispatch. The scheduler
+// binds the opaque ID to the originating instance, never to a log record.
+func WithRunnerCall(r *http.Request, id *string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), callKey{}, id))
+}
 
 // WithRunnerScope binds the gateway decision to this request only.
 func WithRunnerScope(r *http.Request, scope string) *http.Request {
@@ -45,6 +52,11 @@ func Runner(client worker.Client) Endpoint {
 			err := client.Run(ctx, req, func(event turn.Event) error {
 				if !codex && (!sdk || len(req.Tools) == 0) && event.Call != nil {
 					return turn.ErrToolBlocked
+				}
+				if event.Call != nil {
+					if id, _ := r.Context().Value(callKey{}).(*string); id != nil {
+						*id = event.Call.ID
+					}
 				}
 				if event.Usage != nil {
 					rec.Usage = *event.Usage

@@ -159,3 +159,31 @@ func TestRotationDisconnectsAndReverifies(t *testing.T) {
 		t.Fatalf("new endpoint returned %d", res.Code)
 	}
 }
+
+func TestAntigravityToolRegistration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agy.db")
+	tokens(t)
+	g, h := loadDB(t, path)
+	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":1}`).Code != 201 {
+		t.Fatal("seat")
+	}
+	payload := `{"id":"home","seat":"s","kind":"runner","provider":"antigravity","protocol":"responses","connection":"reverse","model":"gemini-low","secret":"` + os.Getenv("SECRET") + `"}`
+	if call(h, "POST", "/admin/api/backends", "ADMIN", payload).Code != 201 {
+		t.Fatal("runner")
+	}
+	const enable = `{"revision":1,"antigravity_mcp":true}`
+	if call(h, "PUT", regPath, "ADMIN", enable).Code != 409 || call(h, "PUT", drainHome, "ADMIN", `{"draining":true}`).Code != 204 || call(h, "PUT", regPath, "ADMIN", enable).Code != 200 {
+		t.Fatal("must drain before enabling")
+	}
+	if err := g.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	g, h = loadDB(t, path)
+	w := g.pool.Status().Workers[0]
+	if !w.AntigravityMCP || w.RunnerRevision != 2 || !w.Draining || w.Online {
+		t.Fatalf("new identity not persisted: mcp=%t rev=%d drain=%t online=%t", w.AntigravityMCP, w.RunnerRevision, w.Draining, w.Online)
+	}
+	if call(h, "PUT", regPath, "ADMIN", enable).Code != 409 || call(h, "PUT", regPath, "ADMIN", `{"revision":2,"antigravity_mcp":false}`).Code != 200 || g.pool.Status().Workers[0].AntigravityMCP {
+		t.Fatal("failed to roll back")
+	}
+}

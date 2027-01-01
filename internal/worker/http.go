@@ -240,7 +240,7 @@ func (c Client) Probe(ctx context.Context) (*account.Snapshot, bool) {
 	got, err := h.Identity.Canonical()
 	want, expectedErr := c.Identity.Canonical()
 	if err != nil || expectedErr != nil || got.ID != want.ID || got.Seat != want.Seat ||
-		got.ClaudeSDK != want.ClaudeSDK || got.Provider != want.Provider || got.AuthMode != want.AuthMode || !slices.Equal(got.ModelIDs(), want.ModelIDs()) ||
+		got.AntigravityMCP != want.AntigravityMCP || got.ClaudeSDK != want.ClaudeSDK || got.Provider != want.Provider || got.AuthMode != want.AuthMode || !slices.Equal(got.ModelIDs(), want.ModelIDs()) ||
 		(h.Account != nil && (want.AuthMode != account.Subscription || !h.Account.ValidFor(want.ModelIDs()))) {
 		return nil, false
 	}

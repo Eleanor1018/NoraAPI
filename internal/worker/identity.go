@@ -12,13 +12,14 @@ import (
 )
 
 type Identity struct {
-	ClaudeSDK bool     `json:"claude_sdk,omitempty"`
-	AuthMode  string   `json:"auth_mode,omitempty"`
-	Provider  string   `json:"provider,omitempty"`
-	ID        string   `json:"id"`
-	Seat      string   `json:"seat"`
-	Model     string   `json:"model,omitempty"`
-	Models    []string `json:"models,omitempty"`
+	AntigravityMCP bool     `json:"antigravity_mcp,omitempty"`
+	ClaudeSDK      bool     `json:"claude_sdk,omitempty"`
+	AuthMode       string   `json:"auth_mode,omitempty"`
+	Provider       string   `json:"provider,omitempty"`
+	ID             string   `json:"id"`
+	Seat           string   `json:"seat"`
+	Model          string   `json:"model,omitempty"`
+	Models         []string `json:"models,omitempty"`
 }
 
 var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -30,6 +31,9 @@ func (id Identity) Canonical() (Identity, error) {
 		id.Provider = "codex" // pre-v0.5
 	}
 	id.AuthMode = account.Mode(id.Provider, id.AuthMode)
+	if id.AntigravityMCP && (id.Provider != "antigravity" || id.AuthMode != account.Subscription) {
+		return Identity{}, errors.New("Antigravity MCP requires an Antigravity subscription")
+	}
 	if id.ClaudeSDK && (id.Provider != "claude" || id.AuthMode != account.Subscription) {
 		return Identity{}, errors.New("Claude SDK requires a Claude subscription")
 	}
@@ -68,7 +72,7 @@ func (id Identity) runPath() string {
 	if err != nil {
 		return ""
 	}
-	if id.ClaudeSDK || len(id.Models) > 0 {
+	if id.AntigravityMCP || id.ClaudeSDK || len(id.Models) > 0 {
 		raw, _ := json.Marshal(id)
 		sum := sha256.Sum256(raw)
 		return "/internal/subscriptions/" + id.Provider + "/run/" + hex.EncodeToString(sum[:])
