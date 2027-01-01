@@ -207,3 +207,38 @@ func TestRejectedCheckpointPreservesOnlyOriginalWindow(t *testing.T) {
 		}
 	})
 }
+
+// Codex can reconstruct a turn from a new client request containing the
+// full history. No request is ever resent by the scheduler itself.
+func TestCodexExplicitHistoryRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, failure := range []error{turn.ErrBusy, turn.ErrUnavailable, nil} {
+			p := pool(2)
+			r := Routing{Seat: "a", Model: "m", Thread: "scope", Affinity: "scope", CallID: new(string)}
+			if err := p.Schedule(t.Context(), r, nil, nil, func(string) error {
+				*r.CallID = "original"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r.ResultID, r.CallID = *r.CallID, nil
+			var rec telemetry.Record
+			if failure != nil {
+				count := 0
+				err := p.Schedule(t.Context(), r, nil, nil, func(string) error {
+					count++
+					return failure
+				})
+				if err != failure || count != 1 {
+					t.Fatal("unexpected replay", err, count)
+				}
+			} else {
+				time.Sleep(16 * time.Second)
+			}
+			p.Drain("a1", true)
+			if err := p.Schedule(t.Context(), r, &rec, nil, accept); err != nil || rec.Backend != "a2" || rec.Selection == "handoff" {
+				t.Fatal("blocked explicit Codex history", failure, err, rec)
+			}
+		}
+	})
+}

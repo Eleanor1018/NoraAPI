@@ -15,6 +15,8 @@ type callKey struct {
 	id [sha256.Size]byte
 }
 
+const handoffLifetime = 15 * time.Second
+
 type handoff struct {
 	binding
 	expires time.Time
@@ -22,18 +24,19 @@ type handoff struct {
 }
 
 func (h *handoff) valid(now time.Time) bool {
-	return !h.used && (h.expires.IsZero() || now.Before(h.expires))
+	return !h.used && now.Before(h.expires)
 }
 
 // Resolve after thread serialization. A result can arrive before the
 // preceding stream releases its lease and publishes its call.
 func (p *Pool) pin(t *ticket, workers []*Worker) []*Worker {
 	h, ok := p.handoffs.Peek(*t.reply)
-	if !ok && t.require == 0 && t.owner == nil {
+	now := time.Now()
+	if t.require == 0 && t.owner == nil && (!ok || !now.Before(h.expires)) {
 		// Stateless Codex accepts client histories without a live call.
 		return workers
 	}
-	if !ok || !h.valid(time.Now()) || (t.owner != nil && t.owner != h) {
+	if !ok || !h.valid(now) || (t.owner != nil && t.owner != h) {
 		t.err, t.rejection = turn.ErrInvalid, "invalid_request"
 		return nil
 	}
@@ -48,13 +51,13 @@ func (p *Pool) pin(t *ticket, workers []*Worker) []*Worker {
 
 func (p *Pool) publishCall(t *ticket, id [sha256.Size]byte) {
 	key := callKey{t.thread, id}
-	h := &handoff{binding: binding{t.worker, t.registration}}
+	now := time.Now()
+	h := &handoff{binding: binding{t.worker, t.registration}, expires: now.Add(handoffLifetime)}
 	if t.require != 0 {
 		// The CLI enforces its own earlier deadline and full checkpoint.
-		h.expires = time.Now().Add(15 * time.Second)
 		t.worker.waitingUntil = h.expires
 	}
-	if old, ok := p.handoffs.Peek(key); ok && old.binding != h.binding {
+	if old, ok := p.handoffs.Peek(key); ok && now.Before(old.expires) && old.binding != h.binding {
 		// Two instances emitted the same ID for the same conversation.
 		// An ambiguous reply must never be delivered to either one.
 		h.used = true

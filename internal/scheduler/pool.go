@@ -265,8 +265,14 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		// transport is ambiguous and must still consume the handoff.
 		rejected := t.require != 0 && err == turn.ErrInvalid
 		if dispatched && t.owner != nil && !rejected {
-			t.owner.used = true
-			w.waitingUntil = time.Time{}
+			if t.require == 0 && (!successful || err != nil || ctx.Err() != nil) {
+				// A fresh Codex request can rebuild from its full input.
+				// Never retry the failed request here.
+				p.handoffs.Remove(*t.reply)
+			} else {
+				t.owner.used = true
+				w.waitingUntil = time.Time{}
+			}
 		}
 		if successful && emitted {
 			p.publishCall(t, id)
