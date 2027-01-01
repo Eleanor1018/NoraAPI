@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -177,5 +178,43 @@ func TestRunnerCancellationWinsOverEmptyTerminal(t *testing.T) {
 	err := Runner(client).Execute(w, r, []byte(`{"model":"m","input":"hi","stream":true}`), &rec)
 	if err != context.Canceled || rec.Reason != "" || rec.EmptyCause != "" || rec.Outcome == telemetry.Completed || w.Body.Len() != 0 {
 		t.Fatalf("unexpected outcome after cancellation, err=%v record=%+v", err, rec)
+	}
+}
+
+func TestAntigravityFunctionInventory(t *testing.T) {
+	var names []string
+	for i := 0; i < turn.MaxAgyTools+1; i++ {
+		names = append(names, fmt.Sprintf(`{"type":"function","name":"tool%d","parameters":{"type":"object"}}`, i))
+	}
+	const call = `{"event":{"call":{"call_id":"client-call","name":"tool1","arguments":"{}"}}}`
+	for _, item := range []struct {
+		name   string
+		tools  []string
+		frames string
+		want   error
+	}{
+		{"all", names[:turn.MaxAgyTools], call, nil},
+		{"too many", names, "", turn.ErrLocalInvalid},
+		{"duplicate", []string{names[1], names[1]}, "", turn.ErrLocalInvalid},
+		{"not a function", []string{names[1], `{"type":"custom","name":"other"}`}, "", turn.ErrLocalInvalid},
+		{"undeclared", names[:1], call, turn.ErrToolBlocked},
+		{"parallel", names[:2], call + call, turn.ErrToolBlocked},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			client := worker.Client{Identity: worker.Identity{Provider: "antigravity", AntigravityMCP: true, Model: "m"}, URL: "http://runner"}
+			calls := 0
+			client.Transport = runnerTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				defer r.Body.Close()
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(item.frames + `{"end":"ok"}`))}, nil
+			})
+			body := []byte(`{"model":"m","input":"run","stream":true,"tools":[` + strings.Join(item.tools, ",") + `]}`)
+			req := WithRunnerScope(httptest.NewRequest("POST", "/v1/responses", nil), strings.Repeat("a", 64))
+			rec := telemetry.Record{Protocol: Responses, StartedAt: time.Now()}
+			err := Runner(client).Execute(httptest.NewRecorder(), req, body, &rec)
+			if err != item.want || (calls == 0) != (item.want == turn.ErrLocalInvalid) || calls > 1 {
+				t.Fatal(err, calls)
+			}
+		})
 	}
 }

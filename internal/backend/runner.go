@@ -3,9 +3,11 @@ package backend
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,17 +32,45 @@ func WithRunnerScope(r *http.Request, scope string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), scopeKey{}, scope))
 }
 
+// Validate the advertised inventory before dispatch. Schema and CLI policy
+// validation stay with the Runner that installs the functions.
+func agyFunctions(tools []json.RawMessage) ([]string, error) {
+	if len(tools) > turn.MaxAgyTools {
+		return nil, turn.ErrLocalInvalid
+	}
+	names := make([]string, 0, len(tools))
+	for _, raw := range tools {
+		var tool struct{ Type, Name string }
+		if json.Unmarshal(raw, &tool) != nil || tool.Type != "function" || tool.Name == "" || slices.Contains(names, tool.Name) {
+			return nil, turn.ErrLocalInvalid
+		}
+		names = append(names, tool.Name)
+	}
+	return names, nil
+}
+
 // Runner applies CLI-specific validation and event translation only on
 // this path. Responses sent by native APIs never pass through turn.Event.
 func Runner(client worker.Client) Endpoint {
 	codex := client.Provider == "codex" || client.Provider == ""
 	return Endpoint{Probe: client.Probe, CheckModel: client.CheckModel, Execute: func(w http.ResponseWriter, r *http.Request, body []byte, rec *telemetry.Record) error {
-		sdk := client.ClaudeSDK && client.Provider == "claude" && rec.Protocol == Anthropic ||
-			client.AntigravityMCP && client.Provider == "antigravity" && rec.Protocol == Responses
+		claude := client.ClaudeSDK && client.Provider == "claude" && rec.Protocol == Anthropic
+		agy := client.AntigravityMCP && client.Provider == "antigravity" && rec.Protocol == Responses
 		run := func(ctx context.Context, _ string, req turn.Request, emit turn.Emit) error {
 			req.Scope, _ = r.Context().Value(scopeKey{}).(string)
-			if !codex && len(req.Tools) != 0 && (!sdk || req.Scope == "" || len(req.Tools) != 1 || req.Effort != "" || req.ToolChoice == "none") {
-				return turn.ErrLocalInvalid
+			var functions []string
+			if !codex && len(req.Tools) != 0 {
+				switch {
+				case req.Scope == "" || req.Effort != "" || req.ToolChoice == "none":
+					return turn.ErrLocalInvalid
+				case agy:
+					var err error
+					if functions, err = agyFunctions(req.Tools); err != nil {
+						return err
+					}
+				case !claude || len(req.Tools) != 1:
+					return turn.ErrLocalInvalid
+				}
 			}
 			var path *telemetry.RunnerPath
 			if codex {
@@ -51,12 +81,15 @@ func Runner(client worker.Client) Endpoint {
 			}
 			var hasOutput bool
 			err := client.Run(ctx, req, func(event turn.Event) error {
-				if !codex && (!sdk || len(req.Tools) == 0) && event.Call != nil {
-					return turn.ErrToolBlocked
-				}
-				if event.Call != nil {
+				if c := event.Call; c != nil {
+					if !codex && len(req.Tools) == 0 {
+						return turn.ErrToolBlocked
+					}
+					if agy && (hasOutput || c.Custom || c.Namespace != "" || !slices.Contains(functions, c.Name)) {
+						return turn.ErrToolBlocked
+					}
 					if id, _ := r.Context().Value(callKey{}).(*string); id != nil {
-						*id = event.Call.ID
+						*id = c.ID
 					}
 				}
 				if event.Usage != nil {
