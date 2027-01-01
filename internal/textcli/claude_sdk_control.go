@@ -20,24 +20,24 @@ const (
 var sdkCallID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var sdkToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
 
-type claudeSDKTool struct {
+type clientTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Schema      json.RawMessage `json:"inputSchema"`
 }
 
-func (t claudeSDKTool) wireName() string { return "mcp__" + claudeSDKHost + "__" + t.Name }
+func (t clientTool) wireName() string { return "mcp__" + claudeSDKHost + "__" + t.Name }
 
 // ValidateClaudeSDKTools limits this opt-in bridge to one ordinary function.
 // Never accept a permission expression, server config or executable here.
 func ValidateClaudeSDKTools(tools []json.RawMessage) error {
-	_, err := claudeSDKDeclaration(tools)
+	_, err := clientToolDeclaration(tools)
 	return err
 }
 
-func claudeSDKDeclaration(tools []json.RawMessage) (claudeSDKTool, error) {
+func clientToolDeclaration(tools []json.RawMessage) (clientTool, error) {
 	if len(tools) != 1 || len(tools[0]) > 64<<10 || !json.Valid(tools[0]) {
-		return claudeSDKTool{}, turn.ErrInvalid
+		return clientTool{}, turn.ErrInvalid
 	}
 	var f struct {
 		Type, Name, Description string
@@ -48,16 +48,16 @@ func claudeSDKDeclaration(tools []json.RawMessage) (claudeSDKTool, error) {
 	dec.DisallowUnknownFields()
 	if dec.Decode(&f) != nil || f.Type != "function" || f.Strict ||
 		!sdkToolName.MatchString(f.Name) || strings.Contains(f.Name, "__") {
-		return claudeSDKTool{}, turn.ErrInvalid
+		return clientTool{}, turn.ErrInvalid
 	}
 	var schema struct {
 		Type       string
 		Properties map[string]json.RawMessage
 	}
 	if json.Unmarshal(f.Parameters, &schema) != nil || schema.Type != "object" {
-		return claudeSDKTool{}, turn.ErrInvalid
+		return clientTool{}, turn.ErrInvalid
 	}
-	return claudeSDKTool{f.Name, f.Description, f.Parameters}, nil
+	return clientTool{f.Name, f.Description, f.Parameters}, nil
 }
 
 // The SDK transports MCP over stdin/stdout. No socket, subprocess, user
@@ -80,7 +80,7 @@ type claudeControl struct {
 
 type claudeMCP struct {
 	in          *json.Encoder
-	tool        claudeSDKTool
+	tool        clientTool
 	ids         map[string]bool
 	call        *turn.Call
 	callRequest string
@@ -128,7 +128,7 @@ func (m *claudeMCP) control(id string, req claudeControl) error {
 		if rpc.Method != "tools/list" || rpc.ID == nil || *rpc.ID != 1 {
 			return turn.ErrToolBlocked
 		}
-		return m.respond(id, *rpc.ID, map[string]any{"tools": []claudeSDKTool{m.tool}})
+		return m.respond(id, *rpc.ID, map[string]any{"tools": []clientTool{m.tool}})
 	case 4:
 		if rpc.Method != "tools/call" || rpc.ID == nil || *rpc.ID != 2 || rpc.Params.Name != m.tool.Name ||
 			!sdkCallID.MatchString(rpc.Params.Meta.ToolID) || len(rpc.Params.Arguments) == 0 || rpc.Params.Arguments[0] != '{' {

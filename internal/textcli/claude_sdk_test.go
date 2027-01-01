@@ -77,7 +77,7 @@ func TestClaudeSDKTranscript(t *testing.T) {
 		{"length cutoff", change("end_turn", "max_tokens"), 1, turn.ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tool, err := claudeSDKDeclaration([]json.RawMessage{json.RawMessage(sdkDeclaration)})
+			tool, err := clientToolDeclaration([]json.RawMessage{json.RawMessage(sdkDeclaration)})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,12 +12,12 @@ import (
 
 // One process can wait for one client-side result. No HTTP callbacks, gateway
 // credentials or request contexts survive the handoff.
-type claudeSlot struct {
+type toolSlot struct {
 	mu      sync.Mutex
-	pending *claudeJob
+	pending *toolJob
 	closed  bool
 }
-type claudeJob struct {
+type toolJob struct {
 	scope string
 	session
 	ctx     context.Context
@@ -33,7 +33,7 @@ type claudeJob struct {
 
 func (r Runner) WithClaudeSDK() Runner {
 	if r.Provider == "claude" && r.Home != "" && r.Account != "" && r.Key == "" {
-		r.sdk = &claudeSlot{}
+		r.sdk = &toolSlot{}
 	}
 	return r
 }
@@ -49,7 +49,7 @@ func (r Runner) BeforeRefresh(context.Context) error {
 	return nil
 }
 
-func (s *claudeSlot) discard() {
+func (s *toolSlot) discard() {
 	if j := s.pending; j != nil {
 		s.pending = nil
 		if j.expiry != nil {
@@ -60,7 +60,7 @@ func (s *claudeSlot) discard() {
 	}
 }
 
-func (j *claudeJob) send(e turn.Event) error {
+func (j *toolJob) send(e turn.Event) error {
 	select {
 	case <-j.ctx.Done():
 		return j.ctx.Err()
@@ -69,7 +69,7 @@ func (j *claudeJob) send(e turn.Event) error {
 	}
 }
 
-func (j *claudeJob) exchange(c turn.Call) (string, error) {
+func (j *toolJob) exchange(c turn.Call) (string, error) {
 	if err := j.send(turn.Event{Call: &c}); err != nil {
 		return "", err
 	}
@@ -81,9 +81,12 @@ func (j *claudeJob) exchange(c turn.Call) (string, error) {
 	}
 }
 
-func (r Runner) verifyClaude(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {
+func (r Runner) verifyToolSession(ctx context.Context, s session, publish func(account.Snapshot)) (account.Snapshot, error) {
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if r.Provider == "antigravity" {
+		return account.Snapshot{}, r.agyIdentity(check, s)
+	}
 	a, err := r.claudeProbe(check, s.dir, s.env)
 	if err != nil {
 		return a, err
@@ -99,12 +102,16 @@ func (r Runner) verifyClaude(ctx context.Context, s session, publish func(accoun
 
 // RunObserved holds the slot mutex during foreground work. When exchange
 // suspends the CLI, only an exact continuation may consume the pending call.
-func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, publish func(account.Snapshot)) (err error) {
+func (r Runner) toolTurn(ctx context.Context, q turn.Request, emit turn.Emit, publish func(account.Snapshot)) (err error) {
 	slot := r.sdk
-	if slot.closed || !handoffScope.MatchString(q.Scope) || q.ToolChoice != "" && q.ToolChoice != "auto" || ValidateClaudeSDKTools(q.Tools) != nil {
+	if slot.closed || !handoffScope.MatchString(q.Scope) || q.ToolChoice != "" && q.ToolChoice != "auto" {
 		return turn.ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err = clientToolDeclaration(q.Tools)
+	if err != nil {
 		return err
 	}
 	j := slot.pending
@@ -127,7 +134,7 @@ func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, pub
 			return turn.ErrInvalid
 		}
 		defer slot.discard()
-		if _, err = r.verifyClaude(ctx, j.session, publish); err != nil {
+		if _, err = r.verifyToolSession(ctx, j.session, publish); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
@@ -147,17 +154,24 @@ func (r Runner) sdkTurn(ctx context.Context, q turn.Request, emit turn.Emit, pub
 		if err != nil {
 			return err
 		}
+		// Release the text session's isolated home lock before starting a
+		// tool job. A pending job owns the home until completion or expiry.
+		if r.slot != nil {
+			r.slot.mu.Lock()
+			r.slot.discard()
+			r.slot.mu.Unlock()
+		}
 		s, err := r.openSession(q.Model)
 		if err != nil {
 			return err
 		}
-		a, err := r.verifyClaude(ctx, s, publish)
+		a, err := r.verifyToolSession(ctx, s, publish)
 		if err != nil {
 			s.close()
 			return err
 		}
 		life, stop := context.WithTimeout(context.Background(), 10*time.Minute)
-		j = &claudeJob{scope: q.Scope, session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
+		j = &toolJob{scope: q.Scope, session: s, ctx: life, cancel: stop, updates: make(chan account.Snapshot), events: make(chan turn.Event), result: make(chan string), done: make(chan struct{})}
 		slot.pending = j
 		defer func() {
 			if j.expiry == nil {

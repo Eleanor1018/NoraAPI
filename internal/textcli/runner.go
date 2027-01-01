@@ -23,7 +23,7 @@ import (
 )
 
 type Runner struct {
-	sdk                   *claudeSlot
+	sdk                   *toolSlot
 	slot                  *agySlot
 	Provider, Binary, Key string
 	Home, Account         string // Dedicated local profile and expected identity for subscription runs.
@@ -185,7 +185,7 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 			return turn.ErrUnavailable
 		}
 		if len(q.Tools) > 0 {
-			return r.sdkTurn(ctx, q, emit, publish)
+			return r.toolTurn(ctx, q, emit, publish)
 		}
 		if r.sdk.pending != nil {
 			return turn.ErrBusy

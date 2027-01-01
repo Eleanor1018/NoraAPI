@@ -17,7 +17,7 @@ import (
 // the profile lock. All standard Claude isolation flags in s.args stay active.
 // exchange owns client authorization and must stop when ctx is canceled.
 func (r Runner) runClaudeSDK(ctx context.Context, s session, input []byte, tools []json.RawMessage, emit turn.Emit, exchange func(turn.Call) (string, error), observe func([]byte) error) error {
-	tool, err := claudeSDKDeclaration(tools)
+	tool, err := clientToolDeclaration(tools)
 	if err != nil {
 		return err
 	}

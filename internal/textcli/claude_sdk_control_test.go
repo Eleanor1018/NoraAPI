@@ -37,7 +37,7 @@ func TestClaudeSDKToolDeclaration(t *testing.T) {
 func TestClaudeSDKMCPControl(t *testing.T) {
 	const call = `{"subtype":"mcp_message","server_name":"nora","message":{"jsonrpc":"2.0","method":"tools/call","id":2,"params":{"name":"client","arguments":{},"_meta":{"claudecode/toolUseId":"toolu_x"}}}}`
 	var out bytes.Buffer
-	m := claudeMCP{in: json.NewEncoder(&out), tool: claudeSDKTool{Name: "client"}}
+	m := claudeMCP{in: json.NewEncoder(&out), tool: clientTool{Name: "client"}}
 	if m.initialize() != nil {
 		t.Fatal("initialize")
 	}
