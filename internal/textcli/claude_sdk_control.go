@@ -1,10 +1,7 @@
 package textcli
 
 import (
-	"bytes"
 	"encoding/json"
-	"regexp"
-	"strings"
 
 	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
@@ -16,49 +13,6 @@ const (
 	// Keep the entire reply inline so the CLI need not persist a large result.
 	ClaudeSDKMaxOutput = 8192
 )
-
-var sdkCallID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var sdkToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
-
-type clientTool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Schema      json.RawMessage `json:"inputSchema"`
-}
-
-func (t clientTool) wireName() string { return "mcp__" + claudeSDKHost + "__" + t.Name }
-
-// ValidateClaudeSDKTools limits this opt-in bridge to one ordinary function.
-// Never accept a permission expression, server config or executable here.
-func ValidateClaudeSDKTools(tools []json.RawMessage) error {
-	_, err := clientToolDeclaration(tools)
-	return err
-}
-
-func clientToolDeclaration(tools []json.RawMessage) (clientTool, error) {
-	if len(tools) != 1 || len(tools[0]) > 64<<10 || !json.Valid(tools[0]) {
-		return clientTool{}, turn.ErrInvalid
-	}
-	var f struct {
-		Type, Name, Description string
-		Parameters              json.RawMessage
-		Strict                  bool
-	}
-	dec := json.NewDecoder(bytes.NewReader(tools[0]))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&f) != nil || f.Type != "function" || f.Strict ||
-		!sdkToolName.MatchString(f.Name) || strings.Contains(f.Name, "__") {
-		return clientTool{}, turn.ErrInvalid
-	}
-	var schema struct {
-		Type       string
-		Properties map[string]json.RawMessage
-	}
-	if json.Unmarshal(f.Parameters, &schema) != nil || schema.Type != "object" {
-		return clientTool{}, turn.ErrInvalid
-	}
-	return clientTool{f.Name, f.Description, f.Parameters}, nil
-}
 
 // The SDK transports MCP over stdin/stdout. No socket, subprocess, user
 // command or external server is registered by the Runner.
