@@ -191,12 +191,12 @@ func (r Runner) RunObserved(ctx context.Context, q turn.Request, emit turn.Emit,
 			return turn.ErrBusy
 		}
 	}
+	if r.slot != nil {
+		return r.runAgy(ctx, q, emit)
+	}
 	input, err := buildTranscript(q)
 	if err != nil {
 		return err
-	}
-	if r.slot != nil {
-		return r.runAgy(ctx, q, input, emit)
 	}
 	return r.withSession(q.Model, func(s session) error {
 		if r.Provider == "antigravity" {
