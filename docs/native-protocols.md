@@ -49,7 +49,7 @@ Runner 仍以 `protocol=responses` 注册。网关根据厂商和认证方式开
 
 - 这三类订阅默认的文本通道只接收[明确支持的字段](../internal/bridge/text.go)。工具声明、工具历史、图片、思考块、采样控制、结构化输出等在调用 Runner 前返回原生 400。客户端自动附加这些字段时也会被拒绝。模型或协议无权使用时返回 404。
 - 每个文本增量即时刷新，只有 Runner 确认结束才发送 `message_stop` 或 `STOP`。流中失败返回原生错误事件。断开会取消生成并归还租约。用量来自 Runner 的归一化快照，日志保留缺失值。Messages 将缓存读取单列，尚未收到计数时协议中的输入和输出数为零。
-- [Claude](../internal/textcli/claude.go) 禁用内置工具及外部 MCP 配置，[Gemini](../internal/textcli/gemini.go) 使用拒绝工具的策略，[Antigravity](../internal/textcli/antigravity.go) 使用纯文本 agent 和调用前拦截。普通文本通道中的意外工具事件按失败处理。只有 [Claude SDK 实验通道](claude-tools.md)在网关和实例都明确授权时才允许一次工具暂停与回传。[Gemini 的 ID 冲突](gemini-tools.md)和 [Antigravity 的回传限制](antigravity-tools.md)仍阻止工具交接。
+- [Claude](../internal/textcli/claude.go) 禁用内置工具及外部 MCP 配置，[Gemini](../internal/textcli/gemini.go) 使用拒绝工具的策略，[Antigravity](../internal/textcli/antigravity.go) 使用纯文本 agent 和调用前拦截。普通文本通道中的意外工具事件按失败处理。网关和实例都明确授权时，[Claude SDK](claude-tools.md) 可在 Messages 交接一次工具，[Antigravity MCP](antigravity-tools.md) 可在流式 Responses 交接一次工具。Gemini generateContent 订阅入口仍只接收文本，见 [Gemini CLI 的 ID 冲突](gemini-tools.md)。
 - Codex 的原生桥接只在终态确认后交付本轮声明过的函数。调用 ID 不能与历史重复。工具审批和执行留在客户端。直连 API 保留原生请求和响应格式。
 
 ## 离线复测

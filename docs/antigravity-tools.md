@@ -1,8 +1,27 @@
 # Antigravity 订阅 Runner 的工具边界
 
-**继续只接收文本。** 本机的 Antigravity CLI 可以作为客户端调用支持工具的 Codex 路由。本页验证的是另一条路径，即 NoraAPI 把 `agy` 放在远端 Runner 上。这里要求客户端自己审批和执行工具，Runner 必须能把结果按原调用 ID 交还同一轮。当前适配器未证明这条路径可用。
+## Responses 客户端工具
 
-## 回环结果
+默认文本配置保持关闭。单独开启后，Linux 上的 `agy 1.6.4` 可通过原生 MCP 暂停一次，等待客户端执行函数并按原 ID 回传。该能力限流式 `POST /v1/responses`。不接受并行工具、多个声明、强制选择、客户端指定的 MCP 服务器或命令。
+
+### 启用与回退
+
+1. Gateway、Runner 都升级后，确认对应 Google 订阅和模型清单。等现有会话回填完成，排空目标实例。静态后端设 `antigravity_mcp: true`。托管实例在管理 API 调用 `PUT /admin/api/workers/{id}/registration`，提交当前 `revision` 与 `"antigravity_mcp": true`。保留原实例凭据和模型，不旋转平台 Key。陈旧版本和非排空变更均拒绝。
+2. 在该实例启用 `NORA_AGY_MCP_TOOLS=1` 并重启 Runner。两端能力属于注册身份的一部分，必须匹配才能通过心跳和接收请求。核实在线、健康、账号和授权清单再解除排空。回退时先排空，使用最新版本号关闭授权，再关闭实例开关。降级网关前先撤销新字段。
+3. 客户端发送稳定的 `Thread-Id`、`stream: true` 和一个普通 `function` 声明。选择默认或 `auto`，参数定义的顶层为对象。读取完成的 `function_call`，校验参数，在本机审批和执行。保持模型、线程、工具声明和历史不变，追加该调用和一个匹配的 `function_call_output`，结果为非空文本，至多 8,192 字节。Runner 在交接后最多等待 15 秒。一个交接支持一对调用和结果，后续多步工具对话仍需扩展。
+
+### 如何验证调用
+
+- 每个工具任务使用临时 HOME、独立 CLI 进程和仅监听回环地址的 [MCP HTTP 端点](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)。仅为本任务生成随机认证头，拒绝浏览器 Origin、额外服务器和未声明的工具。代理只提供声明及回传，不在远端执行用户函数。
+- 受限钩子通过私有管道接收 `PreToolUse`。检查会话、步骤、声明名和参数，保留原生调用 ID。MCP `tools/call` 还要独立匹配会话与参数。JSON-RPC 请求号仅用于回复 CLI，不能当作客户端调用 ID。普通回答不会被解析成工具请求。
+- 网关按作用域和调用 ID 摘要绑定原注册实例。回填核对原始历史、参数、登录身份和单次使用状态。CLI 的工具完成事件、步骤、回执和回答终态都必须吻合。工具阶段的模型前言不会混入回填历史。取消、超时或失败回收进程，等待期间其他任务不能复用该槽位。
+- 真实 CLI 与模拟上游在 Linux 1.6.4 断网容器、macOS 1.6.7 受限环境中分别验证了原生 ID 和随机回执。生产版本仍锁定 1.6.4。复测入口为 `TestAntigravityOfflineCLIMCP`，与下文回环使用相同环境。线上结果与原先的[编程基线](coding-comparison.md)分开记录。
+
+## 默认文本模式的既有对照
+
+以下记录没有加载 MCP 桥接器，验证普通标准输入为何无法承载原生回执。
+
+### 回环结果
 
 2026-12-31 在断网的 Linux amd64 容器运行[部署固定版本 1.6.4](antigravity.md)，并在 macOS arm64 分别运行 1.6.5 和 1.6.6。每版 9 组全部通过，每组只收到一次模型请求。三版均使用空白临时 HOME、模拟登录文件、模拟 Gemini 凭据和回环上游。Linux 仅保留回环网卡，macOS 沙箱仅放行测试端口。未使用真实订阅或额度。
 
@@ -18,7 +37,7 @@
 
 这些结果限于当前 `stream-json` 配置。钩子能看见参数和 ID，仍缺少受支持的客户端工具声明、暂停和成功回传路径。不能用拒绝原因传递结果，也不能把新的用户消息当作工具回执。未启用外部 MCP 服务。
 
-## 错误和复测
+### 错误和复测
 
 - 工具声明、调用历史和结果在登录检查前按无效输入拒绝。错序、重放和完整配对的历史同样拒绝。
 - 已核对会话的工具步骤或带有 `tool_info` 的步骤触发 `turn.ErrToolBlocked`，即使步骤本身是 `ERROR`。停止继续发送，丢弃复用进程。流中可能已经有早先的可见文字，整轮仍按失败处理。
@@ -44,7 +63,7 @@ GOPROXY=off NORA_ANTIGRAVITY_OFFLINE_CLI="$(command -v agy)" \
     --tmpfs /tmp:mode=1777,size=512m --cap-drop ALL --security-opt no-new-privileges \
     --log-driver none -v "$dir/probe:/offline:ro" --entrypoint /offline \
     -e NORA_ANTIGRAVITY_OFFLINE_CLI=/usr/local/bin/agy "${AGY_TEST_IMAGE:?}" \
-    -test.run '^TestAntigravityOfflineCLI$' -test.v
+    -test.run '^TestAntigravityOffline' -test.v
 )
 ```
 

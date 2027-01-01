@@ -21,7 +21,7 @@
 
 第一阶段验收基线为 [29b4db4d](https://github.com/Eleanor1018/NoraAPI/tree/29b4db4d)。[空回复回归与公网复测](codex-tool-reliability.md)中 10 次本机命令及最终答复全部匹配，历史空消息仍需追踪。[双项目验收](fleet-acceptance.md)覆盖了两台主机、两端官方 CLI、公网 WSS、撤权和取消。该阶段的双 Runner 实验使用回环模拟上游。
 
-第二阶段已部署 [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58)，包括并发调整和工具拒绝诊断。[Claude](claude-tools.md) 通过隔离的真实 CLI 单次工具往返，线上默认关闭。[Gemini](gemini-tools.md) 和 [Antigravity](antigravity-tools.md) 保持文本模式。两个独立 Codex Free 账号已通过[公网双实例验收](fleet-acceptance.md#公网双实例实测)，覆盖同主机双容器的并发、排空与断连。[Antigravity Linux 实例](antigravity.md#linux-公网验收)已用真实 Google 登录验证 Responses 与 Gemini 文本入口。Claude 和独立 Gemini CLI 仍待真实账号验收。
+第二阶段已部署 [e55eeb58](https://github.com/Eleanor1018/NoraAPI/tree/e55eeb58)，包括并发调整和工具拒绝诊断。[Claude](claude-tools.md) 通过隔离的真实 CLI 单次工具往返，线上默认关闭。[Gemini CLI](gemini-tools.md) 保持文本模式。后续 [Antigravity MCP](antigravity-tools.md) 新增双端可选的单函数交接。两个独立 Codex Free 账号已通过[公网双实例验收](fleet-acceptance.md#公网双实例实测)，覆盖同主机双容器的并发、排空与断连。[Antigravity Linux 实例](antigravity.md#linux-公网验收)已用真实 Google 登录验证 Responses 与 Gemini 文本入口。Claude 和独立 Gemini CLI 仍待真实账号验收。
 
 实测 Luna 通过指定实例的试调用。测试 Runner 的 Free 登录对 Sol 返回明确的 `modelNotFound`，另一登录直连成功。按实例和模型分别判断可用性。不要从单个账号推断全部订阅权益。试调与明确拒绝记录保留至 Gateway 重启，具体操作见[订阅试调](control-plane.md#逐模型试调与实例变更)。
 
