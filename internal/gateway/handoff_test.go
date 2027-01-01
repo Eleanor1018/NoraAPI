@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
@@ -17,7 +18,8 @@ import (
 	"github.com/Eleanor1018/NoraAPI/internal/worker"
 )
 
-func TestAntigravityBoundToolReturn(t *testing.T) {
+func newAntigravityPair(t *testing.T, run func(string, turn.Request, turn.Emit) error) (*Gateway, http.Handler) {
+	t.Helper()
 	tokens(t)
 	g, err := Load(strings.NewReader(bootstrap))
 	if err != nil {
@@ -27,24 +29,11 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 	if call(h, "POST", "/admin/api/seats", "ADMIN", `{"id":"s","capacity":2}`).Code != 201 {
 		t.Fatal("seat")
 	}
-	const callID = "private-call"
-	var calls atomic.Int32
 	for _, name := range []string{"east", "west"} {
 		id := worker.Identity{ID: name, Seat: "s", Model: "m", Provider: "antigravity", AuthMode: account.Subscription, AntigravityMCP: true}
 		secret := os.Getenv("SECRET") + name
 		runner := fleetRunner(func(_ context.Context, r turn.Request, emit turn.Emit) error {
-			calls.Add(1)
-			if name != "east" || len(r.Scope) != 64 || len(r.Tools) != 1 || r.Model != "m" {
-				return turn.ErrInvalid
-			}
-			if len(r.Input) == 1 {
-				return emit(turn.Event{Call: &turn.Call{ID: callID, Name: "run_tests", Arguments: "{}"}})
-			}
-			var result struct{ Output string }
-			if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &result) != nil || len(result.Output) > 8192 {
-				return turn.ErrInvalid
-			}
-			return emit(turn.Event{Delta: result.Output})
+			return run(name, r, emit)
 		})
 		srv := httptest.NewServer(worker.Handler(id, secret, runner))
 		t.Cleanup(srv.Close)
@@ -56,28 +45,27 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 		g.pool.ObserveRunner(name, &account.Snapshot{Login: account.Verified, CheckedAt: 1, Listed: &listed}, true)
 	}
 	newKey(t, h, "CLIENT", `"models":["m"]`)
-	history := []json.RawMessage{turn.TextMessage("user", "Use run_tests once")}
-	send := func(thread string, want int) string {
-		t.Helper()
-		raw, _ := json.Marshal(history)
-		body := `{"model":"m","stream":true,"tools":[{"type":"function","name":"run_tests","parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}],"input":` + string(raw) + `}`
-		r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+os.Getenv("CLIENT"))
-		r.Header.Set("Thread-Id", thread)
-		out := httptest.NewRecorder()
-		h.ServeHTTP(out, r)
-		if out.Code != want {
-			t.Fatalf("HTTP %d want %d", out.Code, want)
-		}
-		return out.Body.String()
-	}
-	const thread = "private-thread"
-	first := send(thread, 200)
+	return g, h
+}
+
+func postToolHistory(h http.Handler, thread, tools string, history []json.RawMessage) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(history)
+	body := `{"model":"m","stream":true,"tools":` + tools + `,"input":` + string(raw) + `}`
+	r := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+os.Getenv("CLIENT"))
+	r.Header.Set("Thread-Id", thread)
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, r)
+	return out
+}
+
+func completedTool(t *testing.T, body, callID string) json.RawMessage {
+	t.Helper()
 	var terminal struct {
 		Type     string
 		Response struct{ Output []json.RawMessage }
 	}
-	for line := range strings.SplitSeq(first, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if data, ok := strings.CutPrefix(line, "data: "); ok && json.Unmarshal([]byte(data), &terminal) == nil && terminal.Type == "response.completed" {
 			break
 		}
@@ -85,8 +73,40 @@ func TestAntigravityBoundToolReturn(t *testing.T) {
 	if terminal.Type != "response.completed" || len(terminal.Response.Output) != 1 || !strings.Contains(string(terminal.Response.Output[0]), callID) {
 		t.Fatal("missing tool handoff")
 	}
+	return terminal.Response.Output[0]
+}
+
+func TestAntigravityBoundToolReturn(t *testing.T) {
+	const callID = "private-call"
+	var calls atomic.Int32
+	g, h := newAntigravityPair(t, func(name string, r turn.Request, emit turn.Emit) error {
+		calls.Add(1)
+		if name != "east" || len(r.Scope) != 64 || len(r.Tools) != 1 || r.Model != "m" {
+			return turn.ErrInvalid
+		}
+		if len(r.Input) == 1 {
+			return emit(turn.Event{Call: &turn.Call{ID: callID, Name: "run_tests", Arguments: "{}"}})
+		}
+		var result struct{ Output string }
+		if len(r.Input) != 3 || json.Unmarshal(r.Input[2], &result) != nil || len(result.Output) > 8192 {
+			return turn.ErrInvalid
+		}
+		return emit(turn.Event{Delta: result.Output})
+	})
+	history := []json.RawMessage{turn.TextMessage("user", "Use run_tests once")}
+	send := func(thread string, want int) string {
+		t.Helper()
+		const tools = `[{"type":"function","name":"run_tests","parameters":{"type":"object","properties":{},"additionalProperties":false,"required":[]}}]`
+		out := postToolHistory(h, thread, tools, history)
+		if out.Code != want {
+			t.Fatalf("HTTP %d want %d", out.Code, want)
+		}
+		return out.Body.String()
+	}
+	const thread = "private-thread"
+	first := completedTool(t, send(thread, 200), callID)
 	receipt := rand.Text()
-	history = append(history, terminal.Response.Output[0], json.RawMessage(`{"type":"function_call_output","call_id":"`+callID+`","output":"`+receipt+`"}`))
+	history = append(history, first, json.RawMessage(`{"type":"function_call_output","call_id":"`+callID+`","output":"`+receipt+`"}`))
 	send("wrong-scope", 400)
 	history = append(history, turn.TextMessage("user", "extra"))
 	send(thread, 400)
@@ -172,5 +192,75 @@ func TestNativeResultSequence(t *testing.T) {
 	msgs := `[{"content":[` + blocks + "," + strings.ReplaceAll(blocks, `"a"`, `"b"`) + `]}]`
 	if _, ok := nativeResults(backend.Anthropic, map[string]json.RawMessage{"messages": json.RawMessage(msgs)}); ok {
 		t.Fatal("Claude SDK still has a single handoff")
+	}
+}
+
+// Two independent tasks use a single thread. Both compete for affinity,
+// but only their own ordered checkpoints can grant a continuation.
+func TestAntigravityInterleavedHandoffs(t *testing.T) {
+	const tools = `[{"type":"function","name":"read","parameters":{"type":"object"}},{"type":"function","name":"test","parameters":{"type":"object"}}]`
+	const thread = "shared-thread"
+	var dispatches atomic.Int32
+	g, h := newAntigravityPair(t, func(name string, r turn.Request, emit turn.Emit) error {
+		dispatches.Add(1)
+		if len(r.Tools) != 2 || len(r.Input) == 0 || !strings.Contains(string(r.Input[0]), name) {
+			return turn.ErrInvalid
+		}
+		switch len(r.Input) {
+		case 1:
+			return emit(turn.Event{Call: &turn.Call{ID: name + "-read", Name: "read", Arguments: "{}"}})
+		case 3:
+			return emit(turn.Event{Call: &turn.Call{ID: name + "-test", Name: "test", Arguments: "{}"}})
+		case 5:
+			return emit(turn.Event{Delta: name + "-done"})
+		}
+		return turn.ErrInvalid
+	})
+	send := func(history []json.RawMessage) *httptest.ResponseRecorder {
+		return postToolHistory(h, thread, tools, history)
+	}
+	step := func(history []json.RawMessage, id string) []json.RawMessage {
+		t.Helper()
+		out := send(history)
+		item := completedTool(t, out.Body.String(), id)
+		result := json.RawMessage(`{"type":"function_call_output","call_id":"` + id + `","output":"` + rand.Text() + `"}`)
+		return append(history, item, result)
+	}
+
+	a := step([]json.RawMessage{turn.TextMessage("user", "east")}, "east-read")
+	b := step([]json.RawMessage{turn.TextMessage("user", "west")}, "west-read")
+	a = step(a, "east-test")
+	b = step(b, "west-test")
+	spliced := append(a[:3:3], b[3:]...)
+	if send(spliced).Code != 400 || send(a[:3]).Code != 400 || dispatches.Load() != 4 {
+		t.Fatal("spliced or old reply reached a Runner")
+	}
+	g.pool.Drain("east", true)
+	if out := send(b); out.Code != 200 || !strings.Contains(out.Body.String(), "west-done") {
+		t.Fatal("west lost its pending job")
+	}
+	if send(a).Code != 503 || dispatches.Load() != 5 {
+		t.Fatal("moved the east result to the now idle west replica")
+	}
+	g.pool.Drain("east", false)
+	replies := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() { replies <- send(a) }()
+	}
+	first, second := <-replies, <-replies
+	if first.Code != 200 {
+		first, second = second, first
+	}
+	if first.Code != 200 || !strings.Contains(first.Body.String(), "east-done") || second.Code != 400 || dispatches.Load() != 6 {
+		t.Fatal("expected exactly one delivery", first.Code, second.Code, dispatches.Load())
+	}
+	rows := requestLog(t, h, "?outcome=completed", thread, "east-test", "west-test").Items
+	if len(rows) != 6 {
+		t.Fatal("missing completed requests", len(rows))
+	}
+	for _, r := range rows[:4] {
+		if r.Selection != "handoff" || r.Candidates != 1 {
+			t.Fatal("not a bound handoff", r)
+		}
 	}
 }
