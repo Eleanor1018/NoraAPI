@@ -79,9 +79,8 @@ func (slot *agySlot) expireAfter(d time.Duration) {
 	slot.idle = timer
 }
 
-// Hash the original, length-delimited items in one pass. A matching prefix
-// was validated on an earlier turn. Re-parsing it would also lose distinctions
-// such as the boundary between two input_text parts. Never retain the text.
+// Hash length-delimited items without flattening part boundaries. A matching
+// prefix was validated on an earlier turn. Never retain the original text.
 func (c agyCheckpoint) prepare(q turn.Request) (agyPrompt, error) {
 	h := sha256.New()
 	var size [8]byte
@@ -99,7 +98,7 @@ func (c agyCheckpoint) prepare(q turn.Request) (agyPrompt, error) {
 		if match && i == c.items {
 			match = [sha256.Size]byte(h.Sum(nil)) == c.history
 		}
-		write(raw)
+		write(agyHistoryItem(raw))
 	}
 	next := agyCheckpoint{items: len(q.Input), history: [sha256.Size]byte(h.Sum(nil))}
 	if match {

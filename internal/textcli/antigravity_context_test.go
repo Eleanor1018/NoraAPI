@@ -109,3 +109,62 @@ func TestAgyPromptDelta(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyEquivalentHistory(t *testing.T) {
+	// Gateways compact JSON, but SDKs do not preserve object order or escapes.
+	const a = `{"type":"message","role":"user","content":[{"type":"input_text","text":"first\nsecond"},{"type":"input_text","text":"雪"}]}`
+	const b = `{ "content": [ { "text":"first\nsecond", "type":"input_text" }, {"type":"input_text","text":"\u96ea"} ], "role":"user","type":"message" }`
+	q := agyQuestion()
+	q.Input = []json.RawMessage{json.RawMessage(a), json.RawMessage(`{"role":"assistant","content":"yes"}`), turn.TextMessage("user", "unchanged")}
+	first, err := (agyCheckpoint{}).prepare(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := first.next
+	prev.reply = sha256.Sum256([]byte("ok"))
+	q = followAgy(q, "continue")
+	q.Input[0] = json.RawMessage(b)
+	q.Input[1] = json.RawMessage(`{"content":"y\u0065s","role":"assistant"}`)
+	second, err := prev.prepare(q)
+	if err != nil || !second.reuse || bytes.Contains(second.input, []byte("first")) {
+		t.Fatal("lost continuation after equivalent encoding", err)
+	}
+	second.next.reply = sha256.Sum256([]byte("ok"))
+	third := followAgy(q, "and continue")
+	third.Input[0] = json.RawMessage(a)
+	third.Input[3] = json.RawMessage(`{"role":"assistant","content":[{"text":"ok","type":"output_text"}],"type":"message"}`)
+	if p, err := second.next.prepare(third); err != nil || !p.reuse {
+		t.Fatal("lost incremental checkpoint", err)
+	}
+	for _, changed := range []string{
+		strings.Replace(a, "first", "edit", 1),
+		strings.Replace(a, "user", "developer", 1),
+		strings.Replace(a, "message", "function_call", 1),
+		strings.Replace(a, `"type":"message"`, `"id":"new","type":"message"`, 1),
+		strings.Replace(a, `"type":"message"`, `"type":"function_call","type":"message"`, 1),
+		strings.Replace(a, `"role":"user"`, `"Role":"developer","role":"user"`, 1),
+		strings.Replace(a, `"text":"雪"`, `"text":"other","text":"雪"`, 1),
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"first"},{"type":"input_text","text":"second\n雪"}]}`,
+	} {
+		q.Input[0] = json.RawMessage(changed)
+		if got, _ := prev.prepare(q); got.reuse {
+			t.Fatal("resumed an altered history", changed)
+		}
+	}
+}
+
+func TestAgyUnfamiliarItemsStayExact(t *testing.T) {
+	for _, raw := range []string{
+		`{"content":"message","role":"user","role":"user"}`,
+		`{"content":"message","Role":"user","role":"user"}`,
+		`{"content":"message","role":"user","id":1}`,
+		`{"content":"message","role":"user"}{}`,
+		`{"content":"\uD800","role":"user"}`,
+		`{"content":[{"text":"a","te\u0078t":"b","type":"input_text"}],"role":"user"}`,
+		`{"content":"` + strings.Repeat("large", 4096) + `","role":"user"}`,
+	} {
+		if !bytes.Equal(agyHistoryItem([]byte(raw)), []byte(raw)) {
+			t.Fatal("normalized an ambiguous or oversized item")
+		}
+	}
+}
