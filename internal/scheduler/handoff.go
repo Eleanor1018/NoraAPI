@@ -15,6 +15,16 @@ type callKey struct {
 	id [sha256.Size]byte
 }
 
+// Fold ordered IDs into one bounded key. An omitted, substituted or reordered
+// earlier call cannot redirect the latest result. The original Runner checks
+// the contents of each pair independently against its checkpoint.
+func appendCall(prefix [sha256.Size]byte, id string) [sha256.Size]byte {
+	h := sha256.New()
+	h.Write(prefix[:])
+	h.Write([]byte(id))
+	return [sha256.Size]byte(h.Sum(nil))
+}
+
 const handoffLifetime = 15 * time.Second
 
 type handoff struct {

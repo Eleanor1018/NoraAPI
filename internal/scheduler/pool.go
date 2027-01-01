@@ -84,6 +84,7 @@ type Routing struct {
 	// ResultID is supplied by the client. CallID receives the ID actually
 	// emitted by the Runner during this synchronous dispatch.
 	ResultID             string
+	PriorCalls           []string // Earlier calls from this same native job, in order.
 	CallID               *string
 	Require              Capability
 	Workload             Workload
@@ -209,7 +210,11 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	key := route{r.Seat, r.Model}
 	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload, require: r.Require}
 	if r.ResultID != "" && t.session != "" {
-		t.reply = &callKey{t.thread, sha256.Sum256([]byte(r.ResultID))}
+		var history [sha256.Size]byte
+		for _, id := range r.PriorCalls {
+			history = appendCall(history, id)
+		}
+		t.reply = &callKey{t.thread, appendCall(history, r.ResultID)}
 	}
 	err = p.acquire(ctx, t)
 	if record != nil {
@@ -232,7 +237,10 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		delivered := observed && finished && err == nil && ctx.Err() == nil
 		var id [sha256.Size]byte
 		if delivered {
-			id = sha256.Sum256([]byte(*r.CallID))
+			if t.require == AntigravityMCP && t.reply != nil {
+				id = t.reply.id
+			}
+			id = appendCall(id, *r.CallID)
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()

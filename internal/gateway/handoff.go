@@ -3,8 +3,10 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 
 	"github.com/Eleanor1018/NoraAPI/internal/backend"
+	"github.com/Eleanor1018/NoraAPI/internal/turn"
 )
 
 // Only the newly appended result identifies a continuation. A history may
@@ -66,18 +68,19 @@ func tailItem(raw json.RawMessage, dst any) bool {
 	return json.Unmarshal(item, dst) == nil
 }
 
-// Claude and Antigravity suspend one call and only accept one appended pair.
-// Reject a missing, parallel or trailing result before it can be mistaken
-// for a fresh tool request and be sent to another available replica.
-func nativeResult(protocol string, fields map[string]json.RawMessage) (string, bool) {
-	var pending, reply string
+// Once a tool is called the client can append only complete, ordered pairs.
+// Each new Antigravity pair resumes a different suspension of the same job.
+// Claude SDK Messages still permits a single handoff.
+func nativeResults(protocol string, fields map[string]json.RawMessage) ([]string, bool) {
+	var calls []string
+	var pending string
 	observe := func(kind, id string) bool {
-		if reply != "" {
-			return false
-		}
 		switch kind {
 		case "function_call", "tool_use":
-			if pending != "" || id == "" {
+			if pending != "" || id == "" || len(calls) == turn.MaxAgyCalls || slices.Contains(calls, id) {
+				return false
+			}
+			if protocol == backend.Anthropic && len(calls) != 0 {
 				return false
 			}
 			pending = id
@@ -85,11 +88,12 @@ func nativeResult(protocol string, fields map[string]json.RawMessage) (string, b
 			if pending == "" || pending != id {
 				return false
 			}
-			reply = id
+			calls = append(calls, id)
+			pending = ""
 		case "custom_tool_call", "custom_tool_call_output", "additional_tools":
 			return false
 		default:
-			return pending == ""
+			return pending == "" && len(calls) == 0
 		}
 		return true
 	}
@@ -101,7 +105,7 @@ func nativeResult(protocol string, fields map[string]json.RawMessage) (string, b
 			ID   string `json:"call_id"`
 		}
 		valid = visitItems(fields["input"], func(in item) bool {
-			return observe(in.Type, in.ID)
+			return in.Type != "tool_use" && in.Type != "tool_result" && observe(in.Type, in.ID)
 		})
 	case backend.Anthropic:
 		type message struct{ Content json.RawMessage }
@@ -117,11 +121,11 @@ func nativeResult(protocol string, fields map[string]json.RawMessage) (string, b
 				if b.Type == "tool_result" {
 					return observe(b.Type, b.Ref)
 				}
-				return observe(b.Type, b.ID)
+				return b.Type != "function_call" && b.Type != "function_call_output" && observe(b.Type, b.ID)
 			})
 		})
 	}
-	return reply, valid && pending == reply
+	return calls, valid && pending == ""
 }
 
 func visitItems[T any](raw json.RawMessage, visit func(T) bool) bool {
