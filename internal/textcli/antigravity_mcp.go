@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -22,15 +23,27 @@ import (
 // One private, short-lived MCP endpoint per job. The CLI supplies the
 // original model call ID via PreToolUse, not via its JSON-RPC request ID.
 type agyMCP struct {
-	tools                         []clientTool
-	token, host                   string
-	exchange                      func(turn.Call) (string, error)
-	mu                            sync.Mutex
-	conversation                  string
-	call                          turn.Call
-	step                          int
-	dispatched, returned, blocked bool
-	output                        string
+	tools       []clientTool
+	token, host string
+	exchange    func(turn.Call) (string, error)
+	releaseHook func() error
+
+	mu                  sync.Mutex
+	conversation        string
+	pending             turn.Call
+	dispatched, blocked bool
+	steps               []agyStep
+	confirmed           int
+}
+
+// The stdout stream and local MCP endpoint run independently. Keep a
+// bounded receipt per step until stdout has verified the ordered results.
+// Neither arguments nor outputs need to remain in the receipt list.
+type agyStep struct {
+	id           string
+	index        int
+	call, output [sha256.Size]byte
+	returned     bool
 }
 
 type agyArguments struct {
@@ -56,7 +69,8 @@ func (m *agyMCP) authorize(raw []byte) bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.blocked || m.call.ID != "" || json.Unmarshal(raw, &hook) != nil ||
+	if m.blocked || len(m.steps) >= turn.MaxAgyCalls || json.Unmarshal(raw, &hook) != nil ||
+		(m.conversation != "" && m.conversation != hook.ConversationID) ||
 		hook.HookEventName != "PreToolUse" || hook.ConversationID == "" ||
 		hook.ConversationID != hook.RootConversationID || hook.StepIdx <= 0 ||
 		hook.ToolCall.Name != "call_mcp_tool" || !sdkCallID.MatchString(hook.ToolCall.ID) ||
@@ -65,26 +79,41 @@ func (m *agyMCP) authorize(raw []byte) bool {
 		return false
 	}
 	call := turn.Call{ID: hook.ToolCall.ID, Name: hook.ToolCall.Args.ToolName, Arguments: argsOrEmpty(hook.ToolCall.Args.Arguments)}
-	if _, err := callDigest(call); err != nil {
+	digest, err := callDigest(call)
+	if err != nil || slices.ContainsFunc(m.steps, func(s agyStep) bool {
+		return !s.returned || hook.StepIdx <= s.index || s.id == call.ID
+	}) {
 		m.blocked = true
 		return false
 	}
-	m.conversation, m.step, m.call = hook.ConversationID, hook.StepIdx, call
+	m.conversation, m.pending, m.dispatched = hook.ConversationID, call, false
+	m.steps = append(m.steps, agyStep{id: call.ID, index: hook.StepIdx, call: digest})
 	return true
 }
 
 func (m *agyMCP) take(name, conversation string, args json.RawMessage) (turn.Call, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c := turn.Call{ID: m.call.ID, Name: name, Arguments: argsOrEmpty(args)}
-	a, err := callDigest(c)
-	b, _ := callDigest(m.call)
-	if err != nil || m.blocked || m.dispatched || c.ID == "" || conversation != m.conversation || a != b {
+	digest, err := callDigest(turn.Call{ID: m.pending.ID, Name: name, Arguments: argsOrEmpty(args)})
+	if err != nil || m.blocked || m.dispatched || len(m.steps) == 0 || conversation != m.conversation || digest != m.steps[len(m.steps)-1].call {
 		m.blocked = true
 		return turn.Call{}, false
 	}
 	m.dispatched = true
-	return m.call, true
+	return m.pending, true
+}
+
+func (m *agyMCP) complete(value string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.blocked || !m.dispatched || m.pending.ID == "" || (m.releaseHook != nil && m.releaseHook() != nil) {
+		m.blocked = true
+		return false
+	}
+	step := &m.steps[len(m.steps)-1]
+	step.output, step.returned = sha256.Sum256([]byte(value)), true
+	m.pending = turn.Call{}
+	return true
 }
 
 // agy negotiates the streamable HTTP JSON subset. No browser clients,
@@ -139,13 +168,10 @@ func (m *agyMCP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		value, err := m.exchange(c)
-		if err != nil || r.Context().Err() != nil {
+		if err != nil || r.Context().Err() != nil || !m.complete(value) {
 			w.WriteHeader(503)
 			return
 		}
-		m.mu.Lock()
-		m.returned, m.output = true, value
-		m.mu.Unlock()
 		res["result"] = map[string]any{"content": []map[string]string{{"type": "text", "text": value}}}
 	default:
 		res["error"] = map[string]any{"code": -32601, "message": "Method not found"}
@@ -215,15 +241,22 @@ func (m *agyMCP) start(ctx context.Context, s *session) (func(), error) {
 func (m *agyMCP) confirm(conversation string, step int, params agyArguments, output string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c := turn.Call{ID: m.call.ID, Name: params.ToolName, Arguments: argsOrEmpty(params.Arguments)}
-	a, err := callDigest(c)
-	b, _ := callDigest(m.call)
-	return err == nil && a == b && !m.blocked && m.returned && m.conversation == conversation && m.step == step && params.ServerName == "nora" && output == m.output
+	if m.blocked || m.confirmed >= len(m.steps) || m.conversation != conversation || params.ServerName != "nora" {
+		return false
+	}
+	expected := m.steps[m.confirmed]
+	digest, err := callDigest(turn.Call{ID: expected.id, Name: params.ToolName, Arguments: argsOrEmpty(params.Arguments)})
+	if err != nil || !expected.returned || expected.index != step || expected.call != digest || expected.output != sha256.Sum256([]byte(output)) {
+		return false
+	}
+	m.confirmed++
+	return true
 }
+
 func (m *agyMCP) validEnd(done bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.blocked && done == m.returned && done == (m.call.ID != "")
+	return !m.blocked && m.confirmed == len(m.steps) && done == (m.confirmed > 0)
 }
 
 func (r Runner) runAgyTool(ctx context.Context, s session, input []byte, tools []clientTool, job *toolJob) error {

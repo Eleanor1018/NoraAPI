@@ -127,7 +127,7 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 			// A denied tool can produce ERROR followed by SUCCESS. Classify
 			// the step before checking its state or emitting any text.
 			if s.Type == "tool" || s.ToolInfo != nil {
-				if a.bridge == nil || toolDone || s.Type != "tool" || s.ToolInfo == nil || s.ToolName != "call_mcp_tool" || s.ToolInfo.Name != s.ToolName {
+				if a.bridge == nil || s.Type != "tool" || s.ToolInfo == nil || s.ToolName != "call_mcp_tool" || s.ToolInfo.Name != s.ToolName {
 					return "", turn.ErrToolBlocked
 				}
 				switch s.State {
@@ -156,9 +156,9 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 					return "", turn.ErrUnavailable
 				}
 				text.WriteString(s.Delta)
-				// A preamble must not become part of the exact call + result
-				// history. Emit the answer on the attached return request only.
-				if a.bridge != nil && !toolDone {
+				// Any intermediate response can be a preamble to another
+				// tool. Only the final suffix belongs to the client.
+				if a.bridge != nil {
 					continue
 				}
 				if err := emit(turn.Event{Delta: s.Delta}); err != nil {
@@ -174,10 +174,8 @@ func (a *agyStream) next(emit turn.Emit) (string, error) {
 				if !a.bridge.validEnd(toolDone) || strings.TrimSpace(r.Response[before:]) == "" {
 					return "", turn.ErrToolBlocked
 				}
-				if !toolDone {
-					if err := emit(turn.Event{Delta: r.Response}); err != nil {
-						return "", err
-					}
+				if err := emit(turn.Event{Delta: r.Response[before:]}); err != nil {
+					return "", err
 				}
 			}
 			if u := r.Usage.delta(a.usage, a.turns == 0); u != nil {
