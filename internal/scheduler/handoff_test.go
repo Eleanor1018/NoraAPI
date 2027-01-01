@@ -142,3 +142,41 @@ func TestSuspendedRunnerDoesNotBlockItsReturn(t *testing.T) {
 		}
 	})
 }
+
+func TestReplyQueuedBeforeCallRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := mixedRunners()
+		p.limit = 3
+		var call string
+		request := Routing{Seat: "s", Model: "m", Thread: "scope", Affinity: "scope", Require: AntigravityMCP, CallID: &call}
+		var done [3]chan error
+		var records [3]telemetry.Record
+		err := p.Schedule(t.Context(), request, nil, nil, func(string) error {
+			call = "actual"
+			// A fast client may send a reply while the terminal frame is
+			// still flushing. Queue a forged ID first, then race a replay.
+			for i, id := range []string{"forged", call, call} {
+				reply := request
+				reply.CallID, reply.ResultID = nil, id
+				done[i] = make(chan error, 1)
+				go func() { done[i] <- p.Schedule(t.Context(), reply, &records[i], nil, accept) }()
+				synctest.Wait()
+			}
+			if p.Status().Queued != 3 {
+				t.Fatal("reply bypassed the active thread")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []error{turn.ErrInvalid, nil, turn.ErrInvalid} {
+			if got := <-done[i]; got != want || (records[i].Backend == "mcp") != (want == nil) {
+				t.Fatal(i, got, records[i])
+			}
+		}
+		if status := p.Status(); status.Queued != 0 || status.Seats[0].Active != 0 {
+			t.Fatal("leaked queued reply")
+		}
+	})
+}
