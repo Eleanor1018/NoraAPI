@@ -168,3 +168,35 @@ func TestAgyUnfamiliarItemsStayExact(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyReserializedHistoryRetainsProcess(t *testing.T) {
+	r := agyProcessFixture(t)
+	run := func(q turn.Request, want int64) {
+		t.Helper()
+		var cached int64 = -1
+		err := r.Run(t.Context(), q, func(e turn.Event) error {
+			if e.Usage != nil && e.Usage.Cached != nil {
+				cached = *e.Usage.Cached
+			}
+			return nil
+		})
+		if err != nil || cached != want {
+			t.Fatal("wrong continuation", err, cached, want)
+		}
+	}
+	q := agyQuestion()
+	run(q, 0)
+	original := r.slot.p
+	q = followAgy(q, "second")
+	q.Input[0] = json.RawMessage(`{"content":[{"text":"\u006friginal","type":"input_text"}],"role":"user","type":"message"}`)
+	run(q, 8)
+	if r.slot.p != original {
+		t.Fatal("recreated CLI on equivalent history")
+	}
+	q = followAgy(q, "third")
+	q.Input[0] = json.RawMessage(`{"content":[{"text":"original","type":"input_text"}],"role":"developer","type":"message"}`)
+	run(q, 0)
+	if r.slot.p == original {
+		t.Fatal("reused CLI after role change")
+	}
+}
