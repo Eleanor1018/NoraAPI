@@ -79,11 +79,13 @@ type thread struct {
 // Routing is supplied by the gateway after authorization. Only Thread
 // serializes requests. Affinity never grants access or blocks an idle peer.
 type Routing struct {
+	Workload             Workload
 	Seat, Model, Project string
 	Thread, Affinity     string
 }
 
 type ticket struct {
+	workload Workload
 	thread
 	retired         []string // Only populated on retirement while queued.
 	round           uint64
@@ -113,6 +115,7 @@ type Pool struct {
 	routes   map[route][]*Worker
 	active   map[thread]bool
 	affinity *simplelru.LRU[thread, binding]
+	latency  *simplelru.LRU[series, *recent]
 	credits  map[route]map[*Worker]int64
 	queue    []*ticket
 	rates    map[string]*rate.Limiter
@@ -121,7 +124,8 @@ type Pool struct {
 // New accepts a validated inventory. Runners need a probe. Direct APIs are eligible without a billable probe.
 func New(seats []Seat, workers []Worker, limit int, wait time.Duration) *Pool {
 	cache, _ := simplelru.NewLRU[thread, binding](16384, nil)
-	p := &Pool{start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
+	latency, _ := simplelru.NewLRU[series, *recent](4096, nil)
+	p := &Pool{latency: latency, start: time.Now(), limit: limit, wait: wait, seats: map[string]*Seat{},
 		workers: map[string]*Worker{}, rates: map[string]*rate.Limiter{}, routes: map[route][]*Worker{}, active: map[thread]bool{}, affinity: cache, credits: map[route]map[*Worker]int64{}}
 	p.Extend(seats, workers)
 	return p
@@ -191,7 +195,7 @@ func (p *Pool) RunChecked(ctx context.Context, seat, model, session string, reco
 func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record, check, run func(string) error) (err error) {
 	start := time.Now()
 	key := route{r.Seat, r.Model}
-	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project}
+	t := &ticket{thread: thread{key, r.Thread}, sticky: thread{key, r.Affinity}, project: r.Project, workload: r.Workload}
 	err = p.acquire(ctx, t)
 	if record != nil {
 		record.QueueMS = time.Since(start).Milliseconds()
@@ -206,13 +210,14 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 	if err != nil {
 		return err
 	}
-	started, finished := false, false
+	var started time.Time
+	finished := false
 	defer func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		w := t.worker
 		successful := finished && err == nil
-		dispatched := started && !errors.Is(err, turn.ErrLocalInvalid)
+		dispatched := !started.IsZero() && !errors.Is(err, turn.ErrLocalInvalid)
 		if record != nil && !dispatched {
 			record.Backend, record.Affinity = "", false
 			record.Selection, record.AffinityMiss = "", ""
@@ -221,6 +226,9 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 			successful = finished && record.Outcome == telemetry.Completed
 			if successful {
 				w.Completed++
+				if err == nil && ctx.Err() == nil {
+					p.observeFirst(t, record, started)
+				}
 			} else {
 				w.Failed++
 			}
@@ -258,7 +266,7 @@ func (p *Pool) Schedule(ctx context.Context, r Routing, record *telemetry.Record
 		}
 		return rejected
 	}
-	started = true
+	started = time.Now()
 	err = run(t.worker.ID)
 	finished = true
 	return err
@@ -475,7 +483,10 @@ func (p *Pool) try(t *ticket, queued bool) bool {
 	if len(peers) == 0 || s.Active >= s.Capacity {
 		return false
 	}
-	best, reason := p.pick(t.route, peers)
+	best, reason := p.fastest(t, peers, now), "latency"
+	if best == nil {
+		best, reason = p.pick(t.route, peers)
+	}
 	t.affinity = best == prior.worker && best.registered == prior.registration
 	if t.affinity {
 		reason = "affinity"
